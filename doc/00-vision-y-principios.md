@@ -8,8 +8,8 @@ hacen que el reloj, el visualizador de audio y las letras cambien de posición, 
 fondo. En Linux con KDE Plasma 6 los fondos de Wallpaper Engine se ven gracias a
 `wallpaper-engine-kde-plugin`, pero:
 
-- las playlists que creas en Wallpaper Engine no sirven de nada: el plugin solo rota al azar sobre
-  toda la biblioteca;
+- las playlists que creas en Wallpaper Engine solo sirven como filtro de la rotación al azar del
+  plugin: se pierden el orden y el intervalo;
 - el escritorio (colores, widgets) no reacciona al fondo.
 
 ## Usuario

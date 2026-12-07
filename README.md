@@ -3,7 +3,7 @@
 **Temas de escritorio para KDE Plasma 6 construidos a partir de las playlists de Wallpaper Engine.**
 *Desktop themes for KDE Plasma 6 built from Wallpaper Engine playlists (Linux).*
 
-> Estado: **planificación**. Todavía no hay código. El plan está en [`doc/`](doc/).
+> Estado: **en desarrollo**. Ver [`doc/estado-implementacion.md`](doc/estado-implementacion.md).
 
 ## La idea
 
@@ -25,8 +25,8 @@ widget opcional.
 
 ## Por qué hace falta
 
-- El plugin de KDE **no lee las playlists de Wallpaper Engine**: solo elige fondos al azar de toda la
-  biblioteca, con un filtro.
+- El plugin de KDE usa las playlists de Wallpaper Engine solo como **filtro** de su rotación al azar:
+  no respeta el orden ni el intervalo de la playlist, y no cambia nada más del escritorio.
 - Wallpaper Engine en Linux (Steam + Proton) guarda las playlists, pero no tiene escritorio en el que
   aplicarlas.
 - Hay herramientas que sacan colores del fondo (kde-material-you-colors, pywal, matugen), pero ninguna

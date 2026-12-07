@@ -1,0 +1,19 @@
+#!/bin/sh
+# Pre-commit de wallpaper-temas-kde: comprobaciones comunes de Normas + lint rápido solo de lo preparado.
+# Norma: ../Normas/githooks/README.md · Saltarlo una vez, con motivo: git commit --no-verify
+N="$(git rev-parse --show-toplevel)/../Normas/githooks/comun.sh"
+if [ -f "$N" ]; then
+  . "$N"
+  normas_comun || exit 1
+else
+  echo "⚠ pre-commit: no encuentro ../Normas; corro solo lo de wallpaper-temas-kde" >&2
+fi
+preparados() { git diff --cached --name-only --diff-filter=ACMR | grep -E "$1" || true; }
+
+py=$(preparados '\.py$')
+if [ -n "$py" ]; then
+  R=ruff; [ -x .venv/bin/ruff ] && R=.venv/bin/ruff
+  # shellcheck disable=SC2086
+  $R format --check $py && $R check $py || { echo "pre-commit: ruff falló (arregla con: ruff format . && ruff check --fix .)" >&2; exit 1; }
+fi
+exit 0
