@@ -191,7 +191,7 @@ class Servicio:
             raise ErrorDeUsuario("no hay fondo actual")
         activo.tema = activo.tema.con_pieza(destino, widget, pieza)
         guardar_tema(activo.tema, activo.ruta)
-        return self.evento_actual()
+        return self._difundir_actual()
 
     def borrar_piezas(self, fondo_id: str | None = None) -> Evento:
         activo = self._requiere_activo()
@@ -203,6 +203,13 @@ class Servicio:
                 por_fondo={**activo.tema.por_fondo, destino: replace(ajuste, piezas={})},
             )
             guardar_tema(activo.tema, activo.ruta)
+        return self._difundir_actual()
+
+    def mostrar_ui(self, abrir: str) -> Evento:
+        """Pide a los widgets abrir el selector o el modo edición (atajos de teclado, pruebas)."""
+        if abrir not in ("selector", "editar", "barra", "nada"):
+            raise ErrorDeUsuario(f"no sé abrir «{abrir}»")
+        self._notificar({"tipo": "ui", "abrir": abrir})
         return self.evento_actual()
 
     # --- consultas --------------------------------------------------------------------------
@@ -219,6 +226,7 @@ class Servicio:
                 fondos, _ = fondos_de(playlist)
                 total = len(fondos)
                 previas = [str(f.vista_previa) for f in fondos[:4] if f.vista_previa]
+            reloj = tema.widgets.get("reloj")
             lista.append(
                 {
                     "nombre": nombre,
@@ -227,6 +235,14 @@ class Servicio:
                     "fondos": total,
                     "previas": previas,
                     "activo": self._activo is not None and self._activo.ruta == ruta,
+                    "variante": tema.colores.variante,
+                    "intervalo_min": tema.reproduccion.intervalo_min
+                    or (playlist.ajustes.intervalo_min if playlist else None),
+                    "acento_fijo": tema.colores.acento.hex
+                    if tema.colores.modo == "fijo" and tema.colores.acento
+                    else None,
+                    "reloj": (reloj.estilo or "clasico") if reloj and reloj.activo else None,
+                    "vtuber": tema.vtuber is not None,
                 }
             )
         return {"tipo": "temas", "temas": lista}
@@ -266,6 +282,11 @@ class Servicio:
         }
 
     # --- interno ----------------------------------------------------------------------------
+
+    def _difundir_actual(self) -> Evento:
+        evento = self.evento_actual()
+        self._notificar(evento)
+        return evento
 
     def _requiere_activo(self) -> _Activo:
         if self._activo is None:

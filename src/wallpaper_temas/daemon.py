@@ -82,6 +82,7 @@ def despachar(servicio: Servicio, datos: dict[str, object]) -> Evento:
         "guardar_pieza": lambda: servicio.guardar_pieza(*pieza_desde(datos), fondo_id=fondo_id),
         "borrar_piezas": lambda: servicio.borrar_piezas(fondo_id),
         "fondos": servicio.fondos,
+        "ui": lambda: servicio.mostrar_ui(_texto(datos, "abrir")),
     }
     if not isinstance(accion, str) or accion not in acciones:
         raise ErrorDeUsuario(f"acción desconocida: {accion!r}")

@@ -83,6 +83,8 @@ def _remoto(accion: str) -> Callable[[argparse.Namespace, Rutas], int]:
             datos["tema"] = args.tema
         if accion == "ir_a":
             datos["fondo"] = args.fondo
+        if accion == "ui":
+            datos["abrir"] = args.abrir
         print(describir(pedir(args.puerto, accion, datos)))
         return 0
 
@@ -133,6 +135,13 @@ def construir_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("ir", help="pone un fondo concreto de la playlist")
     p.add_argument("fondo", help="id del Workshop")
     p.set_defaults(funcion=_remoto("ir_a"))
+
+    for orden, ayuda, abrir in (
+        ("elegir", "abre el selector de temas en el widget del escritorio", "selector"),
+        ("colocar", "activa o desactiva el modo de colocar widgets", "editar"),
+    ):
+        sp = sub.add_parser(orden, help=ayuda)
+        sp.set_defaults(funcion=_remoto("ui"), abrir=abrir)
 
     p = sub.add_parser("demonio", help="arranca el servicio (lo usa systemd)")
     p.set_defaults(funcion=_demonio)

@@ -1,0 +1,19 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Aluiscard-develop"
+            }
+        ],
+        "Category": "Date and Time",
+        "Description": "Reloj y música que cambian con cada fondo de Wallpaper Engine; elige temas a partir de tus playlists",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "com.github.aluiscard.temas",
+        "License": "MIT",
+        "Name": "Temas de Wallpaper Engine",
+        "Version": "0.1.0",
+        "Website": "https://github.com/Aluiscard-develop/wallpaper-temas-kde"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPackageStructure": "Plasma/Applet"
+}

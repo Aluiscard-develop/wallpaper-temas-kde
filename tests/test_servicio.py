@@ -125,6 +125,7 @@ def test_guardar_y_borrar_piezas(m: Montaje) -> None:
     assert evento["piezas"] == {
         "reloj": {"x": 0.3, "y": 0.4, "estilo": "tech", "color": "#ffffff", "escala": 1.0}
     }
+    assert m.eventos[-1] == evento  # los demás widgets también se enteran
     tema = cargar_tema(m.rutas.temas / "noche.yaml")
     assert tema.por_fondo["111"].piezas["reloj"].estilo == "tech"
     m.servicio.siguiente()
@@ -138,6 +139,9 @@ def test_temas_y_fondos(m: Montaje) -> None:
     assert isinstance(lista, list)
     assert lista[0]["nombre"] == "Noche" and lista[0]["fondos"] == 3
     assert lista[0]["activo"] is False
+    assert lista[0]["intervalo_min"] == 15  # el de la playlist
+    assert lista[0]["variante"] == "oscuro" and lista[0]["acento_fijo"] is None
+    assert lista[0]["reloj"] == "clasico"
     m.servicio.activar("Noche")
     assert m.servicio.temas()["temas"][0]["activo"] is True  # type: ignore[index]  # lista de dicts
     fondos = m.servicio.fondos()["fondos"]
@@ -149,3 +153,10 @@ def test_tema_de_playlist_borrada(m: Montaje) -> None:
     guardar_tema(tema_nuevo("Roto", "No existe"), m.rutas.temas / "roto.yaml")
     with pytest.raises(ErrorDeUsuario, match="no existe la playlist"):
         m.servicio.activar("Roto")
+
+
+def test_mostrar_ui_avisa_a_los_widgets(m: Montaje) -> None:
+    m.servicio.mostrar_ui("selector")
+    assert m.eventos[-1] == {"tipo": "ui", "abrir": "selector"}
+    with pytest.raises(ErrorDeUsuario):
+        m.servicio.mostrar_ui("borrar")
