@@ -1,0 +1,12 @@
+[Unit]
+Description=Temas de KDE a partir de playlists de Wallpaper Engine
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+
+[Service]
+ExecStart=%h/.local/bin/temas demonio
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

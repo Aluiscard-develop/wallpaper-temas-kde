@@ -4,8 +4,8 @@
 |---|---|---|
 | 0 — Cimientos y pruebas de concepto | hecho | Ver resultados abajo |
 | 1 — Leer Wallpaper Engine | hecho | `temas playlists [-d]`, `temas nuevo`, `temas temas`. Real: «Fondoslinux» 55 fondos + 12 desinstalados |
-| 2 — Reproducir la playlist en KDE | pendiente | |
-| 3 — Paleta y colores de Plasma | pendiente | |
+| 2 — Reproducir la playlist en KDE | hecho | Demonio + `activar/siguiente/anterior/ir/estado/desactivar`. Probado en el escritorio real: cambio en ~0,4 s y `desactivar` restaura fondos, aleatorio, esquema y acento |
+| 3 — Paleta y colores de Plasma | hecho | Acento + esquema `WallpaperTemasA/B` + Konsole. Contraste comprobado con pruebas de propiedades |
 | 4 — Plasmoid de widgets | pendiente | |
 | 5 — Layouts por fondo | pendiente | |
 | 6 — Selector de temas | pendiente | |

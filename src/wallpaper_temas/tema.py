@@ -65,10 +65,10 @@ class Reproduccion:
 
 @dataclass(frozen=True)
 class Vtuber:
-    carpeta: Path | None = None
-    personaje: str | None = None
+    """Open-LLM-VTuber: carpeta de la instalación, donde está `backgrounds/`."""
+
+    carpeta: Path
     fondo_auto: bool = True
-    servidor: str = "ws://127.0.0.1:12393/client-ws"
 
 
 @dataclass(frozen=True)
@@ -216,12 +216,9 @@ def interpretar_tema(datos: object) -> Tema:
     vtuber: Vtuber | None = None
     if "vtuber" in raiz.datos:
         vt = raiz.sub("vtuber")
-        carpeta = vt.texto("carpeta")
         vtuber = Vtuber(
-            carpeta=Path(carpeta).expanduser() if carpeta else None,
-            personaje=vt.texto("personaje"),
-            fondo_auto=vt.texto("fondo", "auto") == "auto",
-            servidor=vt.texto("servidor") or Vtuber.servidor,
+            carpeta=Path(vt.obligatorio("carpeta")).expanduser(),
+            fondo_auto=vt.opcion("fondo", ("auto", "no"), "auto") == "auto",
         )
 
     return Tema(
@@ -293,14 +290,10 @@ def tema_a_dict(t: Tema) -> dict[str, object]:
         },
     }
     if t.vtuber is not None:
-        datos["vtuber"] = _sin_nulos(
-            {
-                "carpeta": str(t.vtuber.carpeta) if t.vtuber.carpeta else None,
-                "personaje": t.vtuber.personaje,
-                "fondo": "auto" if t.vtuber.fondo_auto else "no",
-                "servidor": t.vtuber.servidor,
-            }
-        )
+        datos["vtuber"] = {
+            "carpeta": str(t.vtuber.carpeta),
+            "fondo": "auto" if t.vtuber.fondo_auto else "no",
+        }
     return _sin_nulos(datos)
 
 

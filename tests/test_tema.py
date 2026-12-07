@@ -37,7 +37,6 @@ por_fondo:
     variante: claro
 vtuber:
   carpeta: ~/vt
-  personaje: mi_personaje
   fondo: auto
 """
 
@@ -54,7 +53,7 @@ def test_interpretar_completo() -> None:
     assert tema.por_fondo["1616446193"].variante == "claro"
     assert tema.vtuber is not None
     assert tema.vtuber.carpeta == Path("~/vt").expanduser()
-    assert tema.vtuber.servidor.endswith("/client-ws")
+    assert tema.vtuber.fondo_auto is True
 
 
 def test_minimo_tiene_valores_por_defecto() -> None:

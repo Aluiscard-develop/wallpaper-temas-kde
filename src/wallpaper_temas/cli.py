@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from wallpaper_temas import __version__
+from wallpaper_temas.cliente import pedir
+from wallpaper_temas.daemon import ejecutar_demonio, puerto
 from wallpaper_temas.errores import ErrorDeSistema, ErrorDeUsuario
 from wallpaper_temas.rutas import Rutas
 from wallpaper_temas.tema import guardar_tema, listar_temas, nombre_de_archivo, tema_nuevo
@@ -50,6 +54,52 @@ def _nuevo(args: argparse.Namespace, rutas: Rutas) -> int:
     return 0
 
 
+def describir(evento: dict[str, object]) -> str:
+    if evento.get("tipo") != "fondo":
+        return "Ningún tema activo."
+    fondo = evento.get("fondo")
+    paleta = evento.get("paleta")
+    titulo = fondo.get("titulo") if isinstance(fondo, dict) else "?"
+    fid = fondo.get("id") if isinstance(fondo, dict) else "?"
+    lineas = [
+        f"Tema: {evento.get('tema')}  (playlist «{evento.get('playlist')}»)",
+        f"Fondo {evento.get('posicion')}/{evento.get('total')}: {titulo}  [{fid}]",
+    ]
+    restante = evento.get("segundos_restantes")
+    if isinstance(restante, int):
+        lineas.append(f"Siguiente en {restante // 60} min {restante % 60} s")
+    if isinstance(paleta, dict):
+        lineas.append(
+            f"Colores: acento {paleta.get('acento')} ({paleta.get('origen')}), "
+            f"variante {paleta.get('variante')}"
+        )
+    return "\n".join(lineas)
+
+
+def _remoto(accion: str) -> Callable[[argparse.Namespace, Rutas], int]:
+    def ejecutar_accion(args: argparse.Namespace, rutas: Rutas) -> int:
+        datos: dict[str, object] = {}
+        if accion == "activar":
+            datos["tema"] = args.tema
+        if accion == "ir_a":
+            datos["fondo"] = args.fondo
+        print(describir(pedir(args.puerto, accion, datos)))
+        return 0
+
+    return ejecutar_accion
+
+
+def _demonio(args: argparse.Namespace, rutas: Rutas) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        asyncio.run(ejecutar_demonio(rutas, args.puerto))
+    except KeyboardInterrupt:
+        pass
+    except OSError as error:
+        raise ErrorDeUsuario(f"no puedo escuchar en el puerto {args.puerto}: {error}") from error
+    return 0
+
+
 def construir_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="temas",
@@ -69,6 +119,27 @@ def construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--playlist", required=True)
     p.add_argument("--nombre", help="nombre del tema (por defecto, el de la playlist)")
     p.set_defaults(funcion=_nuevo)
+
+    p = sub.add_parser("activar", help="activa un tema (necesita el demonio)")
+    p.add_argument("tema", help="nombre del tema o de su archivo")
+    p.set_defaults(funcion=_remoto("activar"))
+    for orden, ayuda, accion in (
+        ("siguiente", "pasa al siguiente fondo", "siguiente"),
+        ("anterior", "vuelve al fondo anterior", "anterior"),
+        ("estado", "muestra el tema y el fondo actuales", "estado"),
+        ("desactivar", "desactiva el tema y deja el escritorio como estaba", "desactivar"),
+    ):
+        sub.add_parser(orden, help=ayuda).set_defaults(funcion=_remoto(accion))
+    p = sub.add_parser("ir", help="pone un fondo concreto de la playlist")
+    p.add_argument("fondo", help="id del Workshop")
+    p.set_defaults(funcion=_remoto("ir_a"))
+
+    p = sub.add_parser("demonio", help="arranca el servicio (lo usa systemd)")
+    p.set_defaults(funcion=_demonio)
+
+    for nombre, sp in sub.choices.items():
+        if nombre not in ("playlists", "temas", "nuevo"):
+            sp.add_argument("--puerto", type=int, default=puerto(), help=argparse.SUPPRESS)
 
     return parser
 
