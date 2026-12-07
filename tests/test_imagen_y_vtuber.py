@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from wallpaper_temas.imagen import muestra_de, muestrear, paleta_para
@@ -87,3 +89,25 @@ def test_vtuber_sin_configurar_no_hace_nada(tmp_path: Path) -> None:
     )
     VtuberAplicador(tmp_path).aplicar(_fondo(_gif(tmp_path / "q.gif")), paleta, sin_carpeta)
     assert not (tmp_path / "no").exists()
+
+
+def test_vtuber_usa_un_fotograma_si_es_video(tmp_path: Path) -> None:
+    (tmp_path / "vt" / "backgrounds").mkdir(parents=True)
+    tema = interpretar_tema(
+        {"nombre": "a", "playlist": "p", "vtuber": {"carpeta": str(tmp_path / "vt")}}
+    )
+    llamadas: list[list[str]] = []
+
+    def ffmpeg_falso(args: Sequence[str], timeout: float = 15) -> str:
+        llamadas.append(list(args))
+        Image.new("RGB", (1920, 1080), (1, 2, 3)).save(args[-1], "JPEG")
+        return ""
+
+    video = Fondo("9", "V", "video", tmp_path / "9", "v.mp4", _gif(tmp_path / "p.gif"), None)
+    paleta = construir_paleta("oscuro", Rgb(200, 0, 0), "prueba")
+    VtuberAplicador(tmp_path, ffmpeg_falso).aplicar(video, paleta, tema)
+    if not llamadas:
+        pytest.skip("ffmpeg no está instalado")
+    assert llamadas[0][0] == "ffmpeg" and str(tmp_path / "9" / "v.mp4") in llamadas[0]
+    with Image.open(tmp_path / "vt" / "backgrounds" / ARCHIVO_FONDO) as imagen:
+        assert imagen.size == (1920, 1080)
