@@ -141,6 +141,8 @@ Item {
                 model: pieza.colores
 
                 delegate: QQC2.AbstractButton {
+                    id: muestra
+
                     required property string modelData
 
                     implicitWidth: 26
@@ -155,7 +157,7 @@ Item {
                     background: Rectangle {
                         radius: width / 2
                         color: modelData === "" ? "transparent" : modelData
-                        border.width: pieza.colorElegido === modelData || parent.visualFocus ? 3 : 1
+                        border.width: pieza.colorElegido === modelData || muestra.visualFocus ? 3 : 1
                         border.color: pieza.colorElegido === modelData ? "white" : Qt.rgba(1, 1, 1, 0.5)
 
                         Kirigami.Icon {

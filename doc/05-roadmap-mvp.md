@@ -49,7 +49,8 @@ cambie de colores con cada fondo y que un widget de reloj/música se adapte por 
 - **Depende de:** Hito 4 (puede ir en paralelo con el 5).
 
 ### Hito 7 — Integración Open-LLM-VTuber (opcional)
-- **Objetivo:** personaje y fondo del VTuber por tema; paleta al frontend.
+- **Objetivo:** el escenario del VTuber usa el fondo actual y recibe la paleta. (El cambio de
+  personaje se descartó: ver arquitectura §7.)
 - **Depende de:** Hito 3.
 
 ## Grafo de dependencias

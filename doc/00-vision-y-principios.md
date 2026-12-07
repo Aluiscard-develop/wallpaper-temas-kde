@@ -20,8 +20,8 @@ mano cada vez. El primer usuario es el autor (CachyOS, Wayland, RTX 2060 Super).
 
 ## Propuesta
 
-Un **tema** = una playlist de Wallpaper Engine + reglas de color + widgets + (opcional) un personaje
-VTuber. Eliges el tema; el sistema hace el resto en cada cambio de fondo.
+Un **tema** = una playlist de Wallpaper Engine + reglas de color + widgets + (opcional) el escenario
+de Open-LLM-VTuber con el fondo actual. Eliges el tema; el sistema hace el resto en cada cambio de fondo.
 
 ## Principios
 

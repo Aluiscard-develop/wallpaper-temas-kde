@@ -1,8 +1,8 @@
 # Arquitectura e investigación técnica
 
 Investigación hecha el 2026-12-07 sobre una instalación real (CachyOS, Plasma 6 Wayland,
-`wallpaper-engine-kde-plugin-git 0.8.0.r760`, Wallpaper Engine por Steam + Proton). Lo marcado
-**[verificar]** se comprueba en el Hito 0 antes de construir encima.
+`wallpaper-engine-kde-plugin-git 0.8.0.r760`, Wallpaper Engine por Steam + Proton). Los puntos que
+había que verificar se comprobaron en el Hito 0 (ver `estado-implementacion.md`).
 
 ## 1. Referencia: el proyecto de Windhawk
 
@@ -41,7 +41,7 @@ ajuste manual por fondo que la sobrescribe.
 
 - La clave de primer nivel es el usuario de WE (`steamuser`); puede haber varias.
 - Las rutas son de Windows bajo Proton: `Z:/` = `/`. El id del Workshop es la carpeta padre.
-- `delay` está en minutos con `mode: timer` **[verificar los otros modos: `daytime`, al iniciar…]**.
+- `delay` está en minutos con `mode: timer`. Otros modos (por hora del día…) se tratan como `timer` (P-03).
 - Fondos propios o del editor viven en `wallpaper_engine/projects/myprojects/` y
   `projects/defaultprojects/`.
 - Wallpaper Engine guarda copias `config.json.bak-*`: se lee el archivo, nunca se escribe.
@@ -72,7 +72,8 @@ Además tiene un **modo global** (todas las pantallas con el mismo fondo):
 - Archivo `~/.config/wekde/global.json` (`enabled`, `WallpaperSource`, `WallpaperWorkShopId`,
   `RandomizeWallpaper`, `SwitchTimer`…).
 - Cuando cambia, el plugin avisa por D-Bus: interfaz `com.github.catsout.wallpaperEngineKde.Sync`,
-  señal `GlobalConfigChanged`, y cada pantalla recarga **[verificar ruta del objeto D-Bus]**.
+  señal `GlobalConfigChanged`, y cada pantalla recarga. No se usa: con el modo global activo el
+  demonio avisa de que hay que desactivarlo.
 
 Dos formas de cambiar el fondo:
 
@@ -90,15 +91,20 @@ recalcula la paleta igual.
 
 ## 4. Paleta
 
-Orden de fuentes para cada fondo:
+Orden de fuentes para el acento de cada fondo:
 
-1. Ajuste manual guardado en el tema para ese fondo (gana siempre).
-2. `schemecolor` del `project.json`, como semilla.
-3. Imagen `preview` (primer fotograma si es gif) → color dominante.
+1. `por_fondo.<id>.acento` del tema (ajuste manual).
+2. `colores.acento` si el tema tiene `modo: fijo`.
+3. Vista previa (primer fotograma si es gif): se reduce a 16 colores (median cut de Pillow) y gana el
+   que más puntúa en croma × √proporción, descartando casi negros, casi blancos y grises.
+4. `schemecolor` del `project.json` (los 89 fondos instalados lo traen, pero muchos son negro o gris).
+5. Azul por defecto.
 
-Algoritmo: **Material You** (cuantización + puntuación, librería `materialyoucolor` de Python, la que
-usa kde-material-you-colors) para tener esquemas claro/oscuro coherentes; contraste comprobado con
-WCAG (texto ≥ 4.5:1). Resultado en caché por id + fecha de modificación.
+Los tonos (fondo, superficie, botón, texto…) se generan en **OKLCH** con el matiz del acento y un
+croma bajo, y se corrigen hasta cumplir contraste WCAG: texto ≥ 7:1, texto inactivo ≥ 4.5:1,
+acento ≥ 3:1, texto sobre acento ≥ 4.5:1 (comprobado con pruebas de propiedades). Se descartó
+`materialyoucolor` para no añadir una dependencia: con OKLCH basta y queda todo probado.
+La muestra de cada vista previa se guarda en caché por id + fecha de modificación.
 
 Fondos animados: la vista previa representa bien el fondo en la mayoría de casos. Capturar
 fotogramas en vivo (KWin ScreenShot2) queda fuera del MVP.
@@ -117,53 +123,62 @@ Alternativa considerada: delegar en **kde-material-you-colors**. Lee el fondo po
 Plasma y, para plugins que no conoce, por captura de pantalla. Se puede ofrecer como «aplicador
 externo» opcional, pero no como dependencia: no entiende `schemecolor`, ni playlists, ni widgets.
 
-## 6. Widgets adaptativos: plasmoid «Temas»
+## 6. Widgets adaptativos: plasmoid «Temas de Wallpaper Engine»
 
-Plasmoid QML (Plasma 6), sin fondo (`Plasmoid.backgroundHints: NoBackground`), que se conecta al
-demonio por `ws://127.0.0.1:<puerto>`. El demonio le manda `{fondo, paleta, layout}` y el widget:
+Plasmoid QML (Plasma 6, `com.github.aluiscard.temas`), sin fondo, conectado al demonio por
+`ws://127.0.0.1:47821` (QtWebSockets; no manda cabecera Origin, así que pasa el filtro del demonio).
 
-- se pinta con la paleta del fondo (no solo con el esquema global);
-- cambia de estilo y posición según el layout guardado para ese fondo;
-- tiene un modo edición (atajo) para mover y ajustar, y guarda el resultado **en el tema, por fondo**,
-  como Clock-s.
+- Recibe `{"tipo": "fondo", tema, fondo, paleta, widgets, piezas, …}` en cada cambio y se repinta.
+- **Reloj** (clásico, póster, tech, mínimo) y **música** (módulo privado `org.kde.plasma.private.mpris`,
+  el mismo del widget multimedia de Plasma; puede cambiar entre versiones de Plasma).
+- **Barra** al pasar el ratón: tema y fondo actuales, anterior/siguiente, «Colocar widgets» y selector.
+- **Colocar widgets**: cada pieza se arrastra y tiene una barra con estilo, tamaño y colores (automático,
+  acento, dominantes claros del fondo, blanco). Cada cambio manda `guardar_pieza` y se guarda en
+  `por_fondo.<id>` del tema; el demonio lo difunde a todos los widgets.
+- **Selector**: tarjetas de temas (miniaturas, variante, intervalo, acento fijo, VTuber) y rejilla de
+  fondos de la playlist para saltar a uno.
+- `temas elegir` / `temas colocar` mandan `{"tipo": "ui"}` a los widgets: sirven para atajos de
+  teclado.
 
-Widgets previstos: reloj/fecha (MVP), música MPRIS (MVP), VTuber (opcional), visualizador de audio y
-letras (V2).
-
-Nota: el scripting de Plasma no permite fijar la geometría de un widget (`setGeometry` no hace
-nada). Por eso la posición se resuelve **dentro** del plasmoid: un solo plasmoid a pantalla completa
-y transparente coloca sus piezas donde dice el layout **[verificar que la transparencia no tapa los
-clics del escritorio]**.
+El scripting de Plasma no permite fijar la geometría de un widget (`setGeometry` no hace nada), así
+que la posición se resuelve dentro del plasmoid: las piezas se colocan en fracciones del área del
+widget. Abierto: si un widget grande tapa los clics a los iconos del escritorio (P-05).
 
 ## 7. Integración con Open-LLM-VTuber
 
-Se toma de Open-LLM-VTuber la forma del servicio: backend Python con FastAPI, config en YAML,
-WebSocket hacia la interfaz y carpetas de recursos (`characters/`, `backgrounds/`). Integración
-opcional por tema:
+Con `vtuber.carpeta`, en cada cambio de fondo se escribe `backgrounds/wallpaper-temas.jpg` (fotograma
+del vídeo a resolución completa con `ffmpeg`; si no, la vista previa, que suele medir 160–256 px) y
+`wallpaper-temas.json` con la paleta. El frontend lista `backgrounds/` y se elige ese archivo una vez.
 
-- `vtuber.personaje`: el personaje (YAML de `characters/`) que se activa con el tema.
-- `vtuber.fondo: auto`: copia la vista previa del fondo actual a `backgrounds/` para que el escenario
-  web del VTuber combine con el escritorio.
-- La paleta se pasa al frontend del VTuber (CSS custom properties) y, opcionalmente, como «ambiente»
-  al prompt del personaje.
+Descartado: cambiar de personaje por tema. El mensaje `switch-config` de Open-LLM-VTuber solo cambia la
+configuración de la conexión que lo envía, no la de la pestaña del VTuber abierta.
 
-Cuidado con la VRAM: el fondo de WE y el stack VTuber local comparten la RTX 2060 Super. Si el VTuber
-está activo, el tema puede pedir pausar o elegir fondos `video` en lugar de `scene`.
+Cuidado con la VRAM: el fondo de WE y el stack VTuber local comparten la RTX 2060 Super (P-06).
 
 ## 8. Componentes
 
 ```
 src/wallpaper_temas/
-  we/            lector de config.json y project.json (solo lectura)
-  motor/         interfaz «MotorDeFondo» + implementación KDE (scripting de Plasma)
-  paleta/        extracción, caché, contraste
-  aplicadores/   kde_colores, acento, konsole, websocket_widgets, vtuber
-  temas/         carga y validación de temas YAML
-  daemon.py      bucle: temporizador de playlist + vigilancia de cambios
-  cli.py         `temas listar | activar <tema> | siguiente | anterior | desactivar | estado`
-plasmoid/        com.github.aluiscard.temas (QML)
-systemd/         wallpaper-temas.service (servicio de usuario)
+  we.py           lectura de config.json y project.json (solo lectura)          puro
+  tema.py         temas YAML: validación, guardado, piezas por fondo            puro + E/S de archivo
+  reproductor.py  orden de la playlist (bolsa aleatoria, historial)             puro
+  color.py        sRGB ↔ OKLCH, contraste WCAG                                  puro
+  paleta.py       acento y tonos de la interfaz                                 puro
+  esquema_kde.py  .colors de KDE y .colorscheme de Konsole                      puro
+  imagen.py       muestreo de la vista previa con Pillow + caché
+  motor_kde.py    control del plugin por qdbus6 evaluateScript
+  aplicadores.py  colores de Plasma (kwriteconfig6, plasma-apply-colorscheme) y Konsole
+  vtuber.py       fondo y paleta para Open-LLM-VTuber
+  estado.py       tema activo y copia para deshacer (~/.local/state/wallpaper-temas)
+  servicio.py     orquestación (síncrona, con dobles en las pruebas)
+  daemon.py       WebSocket + temporizadores (asyncio)
+  cliente.py, cli.py
+plasmoid/         com.github.aluiscard.temas (QML)
+systemd/          wallpaper-temas.service (servicio de usuario)
 ```
+
+Regla de dependencia: los módulos marcados «puro» no lanzan procesos ni usan red. Todo lo que toca el
+sistema entra en `servicio.py` por `MotorDeFondo` y `Aplicador` (Protocol).
 
 ## Fuentes
 
