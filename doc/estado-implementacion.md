@@ -3,7 +3,7 @@
 | Hito | Estado | Notas |
 |---|---|---|
 | 0 — Cimientos y pruebas de concepto | hecho | Ver resultados abajo |
-| 1 — Leer Wallpaper Engine | pendiente | |
+| 1 — Leer Wallpaper Engine | hecho | `temas playlists [-d]`, `temas nuevo`, `temas temas`. Real: «Fondoslinux» 55 fondos + 12 desinstalados |
 | 2 — Reproducir la playlist en KDE | pendiente | |
 | 3 — Paleta y colores de Plasma | pendiente | |
 | 4 — Plasmoid de widgets | pendiente | |
