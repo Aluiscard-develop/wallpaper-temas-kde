@@ -2,19 +2,47 @@
 
 ## Gestor en Rust (actual)
 
-Plan escrito (`doc/00`, `01`, `02`, `05`, ADR 0002). Ningún hito empezado.
+| Hito | Estado | Verificado con |
+|---|---|---|
+| R0 — Cimientos | hecho | Workspace, CI y hooks de Cargo; pruebas de concepto abajo |
+| R1 — Leer la biblioteca | hecho | `wegestor fondos`: 105 fondos (Workshop + proyectos); `playlists`: «Fondoslinux», 55 instalados y 12 que faltan |
+| R2 — Poner un fondo | hecho | `wegestor poner` en el escritorio real: 0,02 s, 4,3 MB de pico; respaldo en `estado.json` |
+| R3 — Rotador | hecho | Escritorio real: reproducir en la pantalla 1, siguiente/anterior, cambio a mano detectado, retoma tras reiniciar |
+| R4 — Ventana: biblioteca | hecho | Capturas; miniaturas en caché |
+| R5 — Buscar y filtrar | hecho | Prueba de interfaz (texto, tipo, etiqueta) |
+| R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
+| R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
+| R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
-| Hito | Estado |
-|---|---|
-| R0 — Cimientos | pendiente |
-| R1 — Leer la biblioteca | pendiente |
-| R2 — Poner un fondo | pendiente |
-| R3 — Rotador | pendiente |
-| R4 — Ventana: biblioteca | pendiente |
-| R5 — Buscar y filtrar | pendiente |
-| R6 — Ventana: reproducir | pendiente |
-| R7 — Playlists propias | pendiente |
-| R8 — Empaquetado y medida | pendiente |
+Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
+--workspace` → 36 pruebas en verde (núcleo 21, kde 7, servicio y socket 6, miniaturas 1, interfaz 1
+con dos recorridos).
+
+### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)
+
+| Proceso | RSS | CPU en reposo | Notas |
+|---|---|---|---|
+| `wegestor rotador` | 4,3 MB | 0 ticks en 30 s | 2 hilos; mira `appletsrc` con un `stat` cada 5 s |
+| `wegestor poner` | 4,3 MB de pico | — | 0,02 s |
+| `wegestor-ventana` (software) | 50 MB | 0 ticks en 10 s | 105 fondos con miniatura |
+| `wegestor-ventana` (femtovg) | 256 MB + 29 MiB de VRAM | — | por eso se usa el renderizador por software |
+| `wegestor-ventana --selector` | 65 MB | — | vistas previas grandes del actual y sus vecinos |
+
+### Pruebas de concepto de R0
+
+- **zbus 6** ya no tiene API bloqueante: se usa `zbus::block_on` con una conexión por llamada. Sin
+  runtime residente; el rotador se queda en 2 hilos.
+- **Slint**: `ListView` solo crea las filas visibles (la rejilla son filas de N tarjetas). El
+  renderizador por software gasta 5 veces menos memoria que femtovg con el driver de NVIDIA.
+- El backend de pruebas de Slint necesita `with_debug_info(true)` (solo en debug) para encontrar
+  elementos por etiqueta accesible, y solo se puede iniciar una vez por proceso.
+
+### Pendiente de probar a mano
+
+No hay forma de simular ratón ni teclado reales en la sesión: los clics en la ventana y las teclas
+del selector están probados con el backend de pruebas de Slint (mismo código .slint), y el atajo se
+invocó por D-Bus en KWin, no pulsándolo.
 
 ## Versión Python «temas» (sustituida)
 

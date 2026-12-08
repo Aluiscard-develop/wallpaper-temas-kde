@@ -37,11 +37,11 @@ mínimo en segundo plano:
    `project.json`. Las playlists propias viven en la config de `wegestor`.
 2. **El fondo lo pinta el plugin.** `wegestor` solo cambia su configuración por la API de scripting
    de Plasma; nada de parches al plugin.
-3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wegestor detener` la
-   devuelve tal cual (fondo, rotación al azar).
-4. **Consumo mínimo.** Sin red, sin telemetría. Objetivos medibles (se comprueban en el Hito R8):
-   rotador < 5 MB de RSS y ~0 % de CPU en reposo; ventana < 100 MB con la biblioteca completa; nada
-   residente de la ventana al cerrarla.
+3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wegestor restaurar` la
+   devuelve tal cual (fondo, rotación al azar). `detener` solo para la playlist.
+4. **Consumo mínimo.** Sin red, sin telemetría. Objetivos medibles, cumplidos en R8 (ver
+   `estado-implementacion.md`): rotador < 5 MB de RSS y ~0 % de CPU en reposo; ventana < 100 MB con
+   la biblioteca completa; nada residente de la ventana al cerrarla.
 5. **Sin colores ni widgets.** El recoloreado de Plasma, el reloj y el VTuber de la versión Python
    quedan fuera.
 

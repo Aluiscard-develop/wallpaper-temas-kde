@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Selector de fondos
+GenericName=Selector de fondos de Wallpaper Engine
+Comment=Elegir con el teclado el fondo de la pantalla activa
+Exec=@BIN@/wegestor-ventana --selector
+Icon=@ICONO@
+Terminal=false
+Categories=Utility;DesktopSettings;
+X-KDE-Shortcuts=Ctrl+Alt+Shift+W

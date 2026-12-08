@@ -7,5 +7,7 @@
 | P-03 | Playlists de WE con `mode` distinto de `timer` | Se tratan como `timer` | abierta |
 | P-04 | Reproducir una playlist en una sola pantalla y otra en la otra | MVP: una playlist para las pantallas elegidas; dos a la vez, V2 | abierta |
 | P-05 | ¿Animar las vistas previas gif al pasar el ratón? | No en el MVP (Slint no anima gifs; cuesta memoria) | abierta |
-| P-06 | ¿Icono en la bandeja? | No en el MVP (elegiste solo ventana) | abierta |
-| P-07 | Guía de prácticas de Rust en `Normas/practicas/` | Escribirla en R0 | abierta |
+| P-06 | ¿Icono en la bandeja? | No: el selector con atajo cubre el acceso rápido | abierta |
+| P-07 | Guía de prácticas de Rust en `Normas/practicas/` | Mientras tanto, reglas en el `CLAUDE.md` del proyecto | abierta |
+| P-08 | ¿Arrancar el rotador con la sesión? | `instalar.sh` lo instala sin activarlo; se activa con `systemctl --user enable --now wegestor` | abierta |
+| P-09 | Selector con más estilos (rejilla, hexágonos) | Solo carrusel en el MVP | abierta |

@@ -4,7 +4,7 @@ PartOf=graphical-session.target
 After=plasma-plasmashell.service
 
 [Service]
-ExecStart=%h/.cargo/bin/wegestor rotador
+ExecStart=%h/.local/bin/wegestor rotador
 Restart=on-failure
 RestartSec=5
 

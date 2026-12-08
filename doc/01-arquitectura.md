@@ -2,8 +2,8 @@
 
 Investigación hecha el 2026-12-07 sobre una instalación real (CachyOS, Plasma 6 Wayland,
 `wallpaper-engine-kde-plugin-git 0.8.0.r760`, Wallpaper Engine por Steam + Proton). Lo de §1 y §2
-está comprobado con la versión Python; lo marcado **[verificar]** se comprueba en Rust antes de
-construir encima.
+está comprobado con la versión Python; lo que había que verificar en Rust se midió en R0–R4
+(ver `estado-implementacion.md`).
 
 ## 1. Dónde están los datos de Wallpaper Engine
 
@@ -92,20 +92,27 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
   `~/.local/state/wegestor/estado.json`: tras reiniciar, retoma la playlist.
 - Cada pocos segundos lee `WallpaperWorkShopId`: si cambió a mano, lo anota y sigue desde ahí.
 - Servicio de usuario de systemd (`wegestor.service`) atado a `graphical-session.target`.
-- zbus usa su propio ejecutor interno; **[verificar]** cuánta memoria y cuántos hilos añade la API
-  bloqueante (`zbus::blocking`). Si se pasa del objetivo, alternativa: `qdbus6` como subproceso.
+- zbus 6 no tiene API bloqueante: `zbus::block_on` con una conexión por llamada. Medido: el rotador
+  ocupa 4,3 MB con 2 hilos.
 
 ### Ventana
 
-- Slint con renderizador por software o femtovg **[verificar]** cuál gasta menos con ~100
-  miniaturas.
-- Miniaturas: primer fotograma de la vista previa reducido a 256 px y guardado en
-  `~/.cache/wegestor/miniaturas/<id>-<mtime>.png`; Slint solo lee PNG (sin activar
-  `image-default-formats`). Se generan bajo demanda, en un hilo aparte.
-- Lista virtualizada **[verificar]** que `ListView` de Slint solo crea las filas visibles; la
-  rejilla se monta como filas de N tarjetas.
+- Slint con renderizador por software: 50 MB frente a 256 MB + VRAM con femtovg (medido).
+- Miniaturas: primer fotograma de la vista previa reducido a 192 px y guardado en
+  `~/.cache/wegestor/miniaturas/<id>-<mtime>.png`; se decodifican con el crate `image` y
+  se pasan a Slint como píxeles. Se generan en un hilo aparte.
+- `ListView` de Slint solo crea las filas visibles; la rejilla se monta como filas de N tarjetas.
 - Habla con el rotador por el socket; si no está, poner un fondo suelto funciona igual (llama a
   `kde` directamente).
+
+### Selector (atajo de teclado)
+
+`wegestor-ventana --selector` abre a pantalla completa un carrusel con el fondo elegido en grande y
+los vecinos a los lados. Para saber la **pantalla activa** se cruzan tres fuentes por posición:
+`org.kde.KWin.activeOutputName` (D-Bus) da la salida con el foco, `kscreen-doctor -j` su posición,
+y `screenGeometry(i)` en el scripting de Plasma la de cada pantalla. Si falla, actúa en todas.
+El atajo es un servicio de kglobalaccel (`[services][wegestor-selector.desktop] _launch`), que
+lanza el `.desktop` al pulsarlo.
 
 ### Playlists propias
 

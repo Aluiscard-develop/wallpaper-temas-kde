@@ -43,6 +43,10 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R9 — Selector con atajo (pedido durante R8)
+- `wegestor-ventana --selector`: carrusel a pantalla completa en la pantalla activa, manejado con el
+  teclado. Atajo global Ctrl+Alt+Mayús+W.
+
 ### R8 — Empaquetado y medida
 - `cargo install`, `.desktop` con icono, unidad de systemd, README de uso.
 - Medir y anotar: RSS/CPU del rotador en reposo, RSS de la ventana con la biblioteca completa.
@@ -52,5 +56,5 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ```
 R0 → R1 → R2 → R3 → R6 → R7
           └──→ R4 → R5 ┘
-R8 al final
+R8 al final; R9 después de R4
 ```
