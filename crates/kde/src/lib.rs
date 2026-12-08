@@ -19,6 +19,12 @@ pub trait Shell {
     fn evaluar(&self, script: &str) -> Resultado<String>;
 }
 
+impl<T: Shell + ?Sized> Shell for Box<T> {
+    fn evaluar(&self, script: &str) -> Resultado<String> {
+        (**self).evaluar(script)
+    }
+}
+
 /// Habla con plasmashell por el bus de sesión. Abre una conexión por llamada: los cambios son
 /// cada varios minutos y así no queda ningún hilo de zbus vivo entre medias.
 #[derive(Debug, Default, Clone, Copy)]

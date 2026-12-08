@@ -1,0 +1,773 @@
+//! La ventana del gestor. Se abre cuando hace falta y, al cerrarla, no deja nada en memoria; el
+//! rotador es otro proceso.
+
+mod miniaturas;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use kde::{Plasma, Shell};
+use nucleo::filtro::Filtro;
+use nucleo::propias::{self, Origen, Playlist, Propias};
+use nucleo::protocolo::{EstadoRotador, Peticion};
+use nucleo::reproductor::Xorshift;
+use nucleo::rutas::Rutas;
+use nucleo::we::{self, Ajustes, Biblioteca, Orden, Tipo};
+use nucleo::{Error, Resultado};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
+use wegestor::{Servicio, cliente, segundos_monotonos, semilla};
+
+#[allow(unsafe_code, clippy::all, clippy::pedantic)] // código generado por Slint
+mod interfaz {
+    slint::include_modules!();
+}
+pub use interfaz::{ItemPlaylist, Tarjeta, Ventana};
+
+/// Crea el acceso a plasmashell. En la ventana real, D-Bus; en las pruebas, un doble.
+pub type Fabrica = Rc<dyn Fn() -> Box<dyn Shell>>;
+
+pub struct Opciones {
+    pub rutas: Rutas,
+    pub shell: Fabrica,
+    /// Generar miniaturas en segundo plano (las pruebas no lo necesitan).
+    pub miniaturas: bool,
+}
+
+struct App {
+    rutas: Rutas,
+    shell: Fabrica,
+    biblioteca: Biblioteca,
+    playlists: Vec<Playlist>,
+    etiquetas: Vec<String>,
+    pantallas: Vec<i32>,
+    filtro: Filtro,
+    vista: Option<usize>,
+    pantalla: Option<i32>,
+    miniaturas: HashMap<String, Image>,
+    tarjetas: Rc<VecModel<Tarjeta>>,
+    estado: EstadoRotador,
+    rotador: bool,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+fn con_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.borrow_mut().as_mut().map(f))
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+fn plasma(rutas: &Rutas, shell: &Fabrica) -> Plasma<Box<dyn Shell>> {
+    Plasma::nuevo(shell(), rutas.global_del_plugin(), home())
+}
+
+fn mostrar(ui: &Ventana, resultado: Resultado<String>) {
+    match resultado {
+        Ok(texto) => {
+            ui.set_mensaje(texto.into());
+            ui.set_mensaje_error(false);
+        }
+        Err(e) => {
+            ui.set_mensaje(e.to_string().into());
+            ui.set_mensaje_error(true);
+        }
+    }
+}
+
+impl App {
+    fn nueva(rutas: Rutas, shell: Fabrica) -> Self {
+        let mut app = Self {
+            rutas,
+            shell,
+            biblioteca: Biblioteca::default(),
+            playlists: Vec::new(),
+            etiquetas: Vec::new(),
+            pantallas: Vec::new(),
+            filtro: Filtro::default(),
+            vista: None,
+            pantalla: None,
+            miniaturas: HashMap::new(),
+            tarjetas: Rc::new(VecModel::default()),
+            estado: EstadoRotador::default(),
+            rotador: false,
+        };
+        app.recargar_biblioteca();
+        app
+    }
+
+    fn recargar_biblioteca(&mut self) {
+        self.biblioteca = Biblioteca::leer(&self.rutas.carpetas_de_fondos());
+        self.etiquetas = self
+            .biblioteca
+            .etiquetas()
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+    }
+
+    /// Relee las playlists; devuelve el aviso si alguna no se pudo leer.
+    fn recargar_playlists(&mut self) -> Option<String> {
+        let mut aviso = None;
+        let de_we = we::leer_playlists(&self.rutas.config_we()).unwrap_or_else(|e| {
+            aviso = Some(e.to_string());
+            Vec::new()
+        });
+        let mias = Propias::leer(&self.rutas.playlists_propias()).unwrap_or_else(|e| {
+            aviso = Some(e.to_string());
+            Propias::default()
+        });
+        let anterior = self
+            .vista
+            .and_then(|i| self.playlists.get(i))
+            .map(|p| (p.nombre.clone(), p.origen));
+        self.playlists = propias::todas(&de_we, &mias);
+        self.vista = anterior.and_then(|(n, o)| {
+            self.playlists
+                .iter()
+                .position(|p| p.nombre == n && p.origen == o)
+        });
+        aviso
+    }
+
+    fn ids_visibles(&self) -> Vec<String> {
+        let fondos: Vec<&we::Fondo> = match self.vista.and_then(|i| self.playlists.get(i)) {
+            Some(p) => self.biblioteca.resolver(&p.ids).0,
+            None => self.biblioteca.fondos().iter().collect(),
+        };
+        self.filtro
+            .aplicar(fondos)
+            .into_iter()
+            .map(|f| f.id.clone())
+            .collect()
+    }
+
+    fn tarjeta(&self, id: &str) -> Option<Tarjeta> {
+        let f = self.biblioteca.por_id(id)?;
+        Some(Tarjeta {
+            id: id.into(),
+            titulo: f.titulo.as_str().into(),
+            tipo: f.tipo.nombre().into(),
+            etiquetas: f.etiquetas.join(", ").into(),
+            miniatura: self.miniaturas.get(id).cloned().unwrap_or_default(),
+            actual: self.estado.fondo.as_ref().is_some_and(|a| a.id == id),
+        })
+    }
+
+    fn pintar(&self, ui: &Ventana) {
+        let tarjetas: Vec<Tarjeta> = self
+            .ids_visibles()
+            .iter()
+            .filter_map(|id| self.tarjeta(id))
+            .collect();
+        self.tarjetas.set_vec(tarjetas);
+        ui.set_total(i32::try_from(self.biblioteca.len()).unwrap_or(i32::MAX));
+        let sonando = self.estado.reproduccion.as_ref();
+        let items: Vec<ItemPlaylist> = self
+            .playlists
+            .iter()
+            .map(|p| {
+                let (hay, faltan) = self.biblioteca.resolver(&p.ids);
+                let mut detalle = format!(
+                    "{} · {} fondos · {} min",
+                    if p.origen == Origen::We {
+                        "WE"
+                    } else {
+                        "propia"
+                    },
+                    hay.len(),
+                    p.ajustes.intervalo_min
+                );
+                if !faltan.is_empty() {
+                    let _ = write!(detalle, " · {} faltan", faltan.len());
+                }
+                ItemPlaylist {
+                    nombre: p.nombre.as_str().into(),
+                    detalle: detalle.into(),
+                    propia: p.origen == Origen::Propia,
+                    sonando: sonando.is_some_and(|r| r.nombre == p.nombre && r.origen == p.origen),
+                }
+            })
+            .collect();
+        ui.set_playlists(ModelRc::new(VecModel::from(items)));
+        let propias: Vec<SharedString> = self
+            .playlists
+            .iter()
+            .filter(|p| p.origen == Origen::Propia)
+            .map(|p| p.nombre.as_str().into())
+            .collect();
+        ui.set_propias(ModelRc::new(VecModel::from(propias)));
+
+        let vista = self.vista.and_then(|i| self.playlists.get(i));
+        ui.set_vista(vista.map_or(-1, |_| i32::try_from(self.vista.unwrap_or(0)).unwrap_or(-1)));
+        if let Some(p) = vista {
+            ui.set_vista_titulo(p.nombre.as_str().into());
+            let origen = if p.origen == Origen::We {
+                "Playlist de Wallpaper Engine (solo lectura)"
+            } else {
+                "Playlist propia"
+            };
+            ui.set_vista_detalle(
+                format!(
+                    "{origen} · cada {} min · {}",
+                    p.ajustes.intervalo_min,
+                    p.ajustes.orden.nombre()
+                )
+                .into(),
+            );
+            ui.set_vista_propia(p.origen == Origen::Propia);
+            ui.set_vista_sonando(
+                sonando.is_some_and(|r| r.nombre == p.nombre && r.origen == p.origen),
+            );
+            ui.set_vista_intervalo(i32::try_from(p.ajustes.intervalo_min).unwrap_or(30));
+            ui.set_vista_orden(i32::from(p.ajustes.orden == Orden::Secuencial));
+        } else {
+            ui.set_vista_titulo("Biblioteca".into());
+            ui.set_vista_detalle("Todos los fondos instalados de Wallpaper Engine".into());
+            ui.set_vista_propia(false);
+            ui.set_vista_sonando(false);
+        }
+        self.pintar_estado(ui);
+    }
+
+    fn pintar_estado(&self, ui: &Ventana) {
+        ui.set_rotador_activo(self.rotador);
+        ui.set_reproduciendo(self.estado.reproduccion.is_some());
+        ui.set_hay_respaldo(self.estado.hay_respaldo);
+        let titulo = self
+            .estado
+            .fondo
+            .as_ref()
+            .map_or_else(|| "Sin fondo conocido".to_owned(), |f| f.titulo.clone());
+        ui.set_estado_titulo(titulo.into());
+        let detalle = match (&self.estado.reproduccion, self.rotador) {
+            (Some(r), _) => format!(
+                "{} · {}/{} · siguiente en {} min {:02} s",
+                r.nombre,
+                r.lugar,
+                r.total,
+                r.segundos_restantes / 60,
+                r.segundos_restantes % 60
+            ),
+            (None, true) => "Rotador en marcha, sin playlist".to_owned(),
+            (None, false) => "Rotador parado: las playlists no avanzan".to_owned(),
+        };
+        ui.set_estado_detalle(detalle.into());
+        let seleccion = ui.get_seleccion();
+        let titulo = self
+            .biblioteca
+            .por_id(&seleccion)
+            .map_or_else(String::new, |f| {
+                format!("{} · {} · {}", f.titulo, f.tipo.nombre(), f.id)
+            });
+        ui.set_seleccion_titulo(titulo.into());
+    }
+
+    /// Marca la tarjeta del fondo actual sin rehacer el modelo.
+    fn marcar_actual(&self) {
+        let actual = self.estado.fondo.as_ref().map(|f| f.id.as_str());
+        for i in 0..self.tarjetas.row_count() {
+            if let Some(mut t) = self.tarjetas.row_data(i) {
+                let es = Some(t.id.as_str()) == actual;
+                if t.actual != es {
+                    t.actual = es;
+                    self.tarjetas.set_row_data(i, t);
+                }
+            }
+        }
+    }
+
+    /// Pregunta al rotador; `false` si no está en marcha.
+    fn consultar(&mut self) -> bool {
+        match cliente::pedir(&self.rutas.socket(), Peticion::Estado) {
+            Ok(Some(estado)) => {
+                self.estado = estado;
+                self.rotador = true;
+            }
+            _ => self.rotador = false,
+        }
+        self.rotador
+    }
+
+    /// Envía una petición al rotador; sin rotador, `poner` y `restaurar` se hacen aquí mismo.
+    fn pedir(&mut self, peticion: Peticion) -> Resultado<()> {
+        if let Some(estado) = cliente::pedir(&self.rutas.socket(), peticion.clone())? {
+            self.estado = estado;
+            self.rotador = true;
+            return Ok(());
+        }
+        self.rotador = false;
+        if !matches!(peticion, Peticion::Poner { .. } | Peticion::Restaurar) {
+            return Err(Error::usuario(
+                "el rotador no está en marcha: pulsa «Iniciar rotador»",
+            ));
+        }
+        let mut servicio = Servicio::nuevo(
+            self.rutas.clone(),
+            plasma(&self.rutas, &self.shell),
+            Box::new(Xorshift::nuevo(semilla())),
+        );
+        self.estado = servicio.atender(peticion, segundos_monotonos())?;
+        Ok(())
+    }
+
+    fn editar_propias(
+        &mut self,
+        cambio: impl FnOnce(&mut Propias) -> Resultado<()>,
+    ) -> Resultado<()> {
+        let ruta = self.rutas.playlists_propias();
+        let mut propias = Propias::leer(&ruta)?;
+        cambio(&mut propias)?;
+        propias.guardar(&ruta)?;
+        let _ = cliente::pedir(&self.rutas.socket(), Peticion::Recargar);
+        self.recargar_playlists();
+        Ok(())
+    }
+
+    fn vista_propia(&self) -> Resultado<String> {
+        self.vista
+            .and_then(|i| self.playlists.get(i))
+            .filter(|p| p.origen == Origen::Propia)
+            .map(|p| p.nombre.clone())
+            .ok_or_else(|| Error::usuario("elige antes una playlist propia"))
+    }
+}
+
+/// Genera las miniaturas en un hilo y las va pasando a la interfaz.
+fn cargar_miniaturas(ui: &Ventana, pendientes: Vec<(String, PathBuf)>, cache: PathBuf) {
+    let debil = ui.as_weak();
+    let _ = std::thread::Builder::new()
+        .name("miniaturas".into())
+        .spawn(move || {
+            for (id, previa) in pendientes {
+                let Some(rgba) = miniaturas::miniatura(&cache, &id, &previa) else {
+                    continue;
+                };
+                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                    rgba.as_raw(),
+                    rgba.width(),
+                    rgba.height(),
+                );
+                let debil = debil.clone();
+                let enviado = slint::invoke_from_event_loop(move || {
+                    if debil.upgrade().is_none() {
+                        return;
+                    }
+                    let imagen = Image::from_rgba8(buffer);
+                    con_app(|app| {
+                        for i in 0..app.tarjetas.row_count() {
+                            if let Some(mut t) = app.tarjetas.row_data(i)
+                                && t.id == id.as_str()
+                            {
+                                t.miniatura = imagen.clone();
+                                app.tarjetas.set_row_data(i, t);
+                            }
+                        }
+                        app.miniaturas.insert(id, imagen);
+                    });
+                });
+                if enviado.is_err() {
+                    return;
+                }
+            }
+        });
+}
+
+fn iniciar_rotador() -> Resultado<String> {
+    let systemd = std::process::Command::new("systemctl")
+        .args(["--user", "start", "wegestor.service"])
+        .stderr(std::process::Stdio::null())
+        .status();
+    if systemd.is_ok_and(|s| s.success()) {
+        return Ok("Rotador iniciado con systemd.".into());
+    }
+    let junto = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("wegestor")));
+    let programa = junto
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("wegestor"));
+    std::process::Command::new(programa)
+        .arg("rotador")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| Error::sistema(format!("no se pudo lanzar el rotador: {e}")))?;
+    std::thread::sleep(Duration::from_millis(300));
+    Ok("Rotador iniciado (sin systemd: se parará al cerrar la sesión).".into())
+}
+
+/// Envoltorio para los callbacks: da la ventana y el estado de la app, si siguen vivos.
+type Accion<'a> = &'a dyn Fn(&Ventana, &mut App);
+
+fn con_ui(ui: &Ventana) -> impl Fn(Accion) + Clone + 'static {
+    let debil = ui.as_weak();
+    move |f: Accion| {
+        if let Some(ui) = debil.upgrade() {
+            con_app(|app| f(&ui, app));
+        }
+    }
+}
+
+fn conectar(ui: &Ventana) {
+    conectar_filtros(ui);
+    conectar_reproduccion(ui);
+    conectar_playlists(ui);
+}
+
+fn conectar_filtros(ui: &Ventana) {
+    let con_ui = con_ui(ui);
+
+    let c = con_ui.clone();
+    ui.on_buscar(move |texto| {
+        c(&|ui, app| {
+            app.filtro.texto = texto.to_string();
+            app.pintar(ui);
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_filtrar_tipo(move |i| {
+        c(&|ui, app| {
+            app.filtro.tipos = usize::try_from(i - 1)
+                .ok()
+                .and_then(|i| Tipo::TODOS.get(i))
+                .copied()
+                .into_iter()
+                .collect();
+            app.pintar(ui);
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_filtrar_etiqueta(move |i| {
+        c(&|ui, app| {
+            app.filtro.etiquetas = usize::try_from(i - 1)
+                .ok()
+                .and_then(|i| app.etiquetas.get(i))
+                .cloned()
+                .into_iter()
+                .collect();
+            app.pintar(ui);
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_elegir_pantalla(move |i| {
+        c(&|_, app| {
+            app.pantalla = usize::try_from(i - 1)
+                .ok()
+                .and_then(|i| app.pantallas.get(i))
+                .copied();
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_abrir_vista(move |i| {
+        c(&|ui, app| {
+            app.vista = usize::try_from(i).ok();
+            ui.set_mensaje("".into());
+            app.pintar(ui);
+        });
+    });
+}
+
+fn conectar_reproduccion(ui: &Ventana) {
+    let con_ui = con_ui(ui);
+    let c = con_ui.clone();
+    ui.on_poner(move |id| {
+        c(&|ui, app| {
+            let pantalla = app.pantalla;
+            let r = app.pedir(Peticion::Poner {
+                fondo: id.to_string(),
+                pantalla,
+            });
+            app.marcar_actual();
+            app.pintar_estado(ui);
+            mostrar(ui, r.map(|()| "Fondo puesto.".into()));
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_reproducir(move || {
+        c(&|ui, app| {
+            let Some(p) = app.vista.and_then(|i| app.playlists.get(i)).cloned() else {
+                return;
+            };
+            let peticion = Peticion::Reproducir {
+                playlist: p.nombre.clone(),
+                origen: Some(p.origen),
+                pantalla: app.pantalla,
+            };
+            let r = app.pedir(peticion);
+            app.pintar(ui);
+            mostrar(ui, r.map(|()| format!("Reproduciendo «{}».", p.nombre)));
+        });
+    });
+    for (registrar, peticion, texto) in [
+        (
+            Ventana::on_siguiente as fn(&Ventana, _),
+            Peticion::Siguiente,
+            "",
+        ),
+        (
+            Ventana::on_anterior as fn(&Ventana, _),
+            Peticion::Anterior,
+            "",
+        ),
+        (
+            Ventana::on_detener as fn(&Ventana, _),
+            Peticion::Detener,
+            "Playlist detenida; el fondo se queda.",
+        ),
+        (
+            Ventana::on_restaurar as fn(&Ventana, _),
+            Peticion::Restaurar,
+            "Escritorio restaurado como estaba.",
+        ),
+    ] {
+        let c = con_ui.clone();
+        registrar(ui, move || {
+            c(&|ui, app| {
+                let r = app.pedir(peticion.clone());
+                app.pintar(ui);
+                mostrar(ui, r.map(|()| texto.to_owned()));
+            });
+        });
+    }
+    let c = con_ui.clone();
+    ui.on_iniciar_rotador(move || {
+        c(&|ui, app| {
+            let r = iniciar_rotador();
+            app.consultar();
+            app.pintar_estado(ui);
+            mostrar(ui, r);
+        });
+    });
+}
+
+fn conectar_playlists(ui: &Ventana) {
+    let con_ui = con_ui(ui);
+    let c = con_ui.clone();
+    ui.on_crear_playlist(move |nombre| {
+        c(&|ui, app| {
+            let nombre = nombre.trim().to_owned();
+            let r = app.editar_propias(|p| p.crear(&nombre));
+            if r.is_ok() {
+                app.vista = app
+                    .playlists
+                    .iter()
+                    .position(|p| p.origen == Origen::Propia && p.nombre == nombre);
+            }
+            app.pintar(ui);
+            mostrar(
+                ui,
+                r.map(|()| {
+                    format!("Playlist «{nombre}» creada: añade fondos desde la biblioteca.")
+                }),
+            );
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_renombrar_playlist(move |nuevo| {
+        c(&|ui, app| {
+            let r = app.vista_propia().and_then(|viejo| {
+                let nuevo = nuevo.trim().to_owned();
+                app.editar_propias(|p| p.renombrar(&viejo, &nuevo))?;
+                app.vista = app
+                    .playlists
+                    .iter()
+                    .position(|p| p.origen == Origen::Propia && p.nombre == nuevo);
+                Ok("Playlist renombrada.".to_owned())
+            });
+            app.pintar(ui);
+            mostrar(ui, r);
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_borrar_playlist(move || {
+        c(&|ui, app| {
+            let r = app.vista_propia().and_then(|nombre| {
+                app.editar_propias(|p| p.borrar(&nombre))?;
+                app.vista = None;
+                Ok(format!("Playlist «{nombre}» borrada."))
+            });
+            app.pintar(ui);
+            mostrar(ui, r);
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_ajustar_playlist(move |intervalo, orden| {
+        c(&|ui, app| {
+            let ajustes = Ajustes {
+                intervalo_min: u32::try_from(intervalo).unwrap_or(30),
+                orden: if orden == 1 {
+                    Orden::Secuencial
+                } else {
+                    Orden::Aleatorio
+                },
+            };
+            let r = app
+                .vista_propia()
+                .and_then(|nombre| app.editar_propias(|p| p.ajustar(&nombre, ajustes)));
+            app.pintar(ui);
+            mostrar(ui, r.map(|()| "Ajustes guardados.".into()));
+        });
+    });
+    conectar_fondos_de_playlist(ui);
+}
+
+fn conectar_fondos_de_playlist(ui: &Ventana) {
+    let con_ui = con_ui(ui);
+    let c = con_ui.clone();
+    ui.on_anadir_a(move |indice, id| {
+        c(&|ui, app| {
+            let propias: Vec<String> = app
+                .playlists
+                .iter()
+                .filter(|p| p.origen == Origen::Propia)
+                .map(|p| p.nombre.clone())
+                .collect();
+            let r = usize::try_from(indice)
+                .ok()
+                .and_then(|i| propias.get(i))
+                .ok_or_else(|| Error::usuario("elige la playlist de destino"))
+                .and_then(|nombre| {
+                    let mut nuevos = 0;
+                    app.editar_propias(|p| {
+                        nuevos = p.anadir(nombre, &[id.to_string()])?;
+                        Ok(())
+                    })?;
+                    Ok(if nuevos == 0 {
+                        format!("Ya estaba en «{nombre}».")
+                    } else {
+                        format!("Añadido a «{nombre}».")
+                    })
+                });
+            app.pintar(ui);
+            mostrar(ui, r);
+        });
+    });
+    let c = con_ui;
+    ui.on_quitar(move |id| {
+        c(&|ui, app| {
+            let r = app
+                .vista_propia()
+                .and_then(|nombre| app.editar_propias(|p| p.quitar(&nombre, &id)));
+            ui.set_seleccion("".into());
+            app.pintar(ui);
+            mostrar(ui, r.map(|()| "Quitado de la playlist.".into()));
+        });
+    });
+}
+
+/// Crea la ventana con sus datos y callbacks. El temporizador devuelto refresca el estado del
+/// rotador; hay que mantenerlo vivo mientras la ventana esté abierta.
+pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::PlatformError> {
+    let Opciones {
+        rutas,
+        shell,
+        miniaturas: con_miniaturas,
+    } = opciones;
+    let ui = Ventana::new()?;
+    let mut app = App::nueva(rutas.clone(), shell.clone());
+    let aviso = app.recargar_playlists();
+    app.consultar();
+    if !app.rotador {
+        let mut servicio = Servicio::nuevo(
+            rutas.clone(),
+            plasma(&rutas, &shell),
+            Box::new(Xorshift::nuevo(1)),
+        );
+        if servicio.leer_fondo_puesto().is_ok() {
+            app.estado = servicio.estado_actual(0);
+        }
+    }
+    app.pantallas = plasma(&rutas, &shell)
+        .escritorios()
+        .map(|lista| {
+            lista
+                .iter()
+                .filter(|e| e.plugin == kde::PLUGIN)
+                .map(|e| e.pantalla)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut nombres_pantallas: Vec<SharedString> = vec!["Todas las pantallas".into()];
+    nombres_pantallas.extend(
+        app.pantallas
+            .iter()
+            .map(|p| SharedString::from(format!("Pantalla {p}"))),
+    );
+    ui.set_pantallas(ModelRc::new(VecModel::from(nombres_pantallas)));
+    let mut etiquetas: Vec<SharedString> = vec!["Todas las etiquetas".into()];
+    etiquetas.extend(
+        app.biblioteca
+            .etiquetas()
+            .into_iter()
+            .map(|(e, n)| SharedString::from(format!("{e} ({n})"))),
+    );
+    ui.set_etiquetas(ModelRc::new(VecModel::from(etiquetas)));
+    ui.set_tarjetas(ModelRc::from(app.tarjetas.clone()));
+    app.pintar(&ui);
+    if let Some(aviso) = aviso {
+        mostrar(&ui, Err(Error::usuario(aviso)));
+    } else if app.biblioteca.is_empty() {
+        mostrar(
+            &ui,
+            Err(Error::usuario(format!(
+                "No encuentro fondos de Wallpaper Engine en {}. Indica tu carpeta de Steam en ~/.config/wegestor/config.toml (steam = \"…\").",
+                rutas.steam.display()
+            ))),
+        );
+    }
+    let pendientes: Vec<(String, PathBuf)> = app
+        .biblioteca
+        .fondos()
+        .iter()
+        .filter_map(|f| f.vista_previa.clone().map(|p| (f.id.clone(), p)))
+        .collect();
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    conectar(&ui);
+    if con_miniaturas {
+        cargar_miniaturas(&ui, pendientes, rutas.miniaturas());
+    }
+
+    // Estado del rotador cada 2 s mientras la ventana está abierta (una petición por el socket).
+    let temporizador = slint::Timer::default();
+    let debil = ui.as_weak();
+    temporizador.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(2),
+        move || {
+            if let Some(ui) = debil.upgrade() {
+                con_app(|app| {
+                    let antes = (
+                        app.estado.fondo.clone(),
+                        app.estado.reproduccion.as_ref().map(|r| r.nombre.clone()),
+                    );
+                    if app.consultar() {
+                        let ahora = (
+                            app.estado.fondo.clone(),
+                            app.estado.reproduccion.as_ref().map(|r| r.nombre.clone()),
+                        );
+                        if antes != ahora {
+                            app.marcar_actual();
+                            app.pintar(&ui);
+                            return;
+                        }
+                    }
+                    app.pintar_estado(&ui);
+                });
+            }
+        },
+    );
+    Ok((ui, temporizador))
+}

@@ -1,0 +1,26 @@
+[package]
+name = "wegestor-ventana"
+description = "Ventana del gestor de Wallpaper Engine: biblioteca, filtros y playlists"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[dependencies]
+nucleo.workspace = true
+kde.workspace = true
+wegestor = { path = "../wegestor" }
+slint = { version = "1.19.1", features = ["renderer-software"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+serde_json.workspace = true
+tempfile = "3.27.0"
