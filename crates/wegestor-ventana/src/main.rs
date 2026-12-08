@@ -1,13 +1,38 @@
-//! `wegestor-ventana`: abre la ventana del gestor.
+//! `wegestor-ventana`: abre la ventana del gestor, o con `--selector` el selector a pantalla
+//! completa pensado para un atajo de teclado.
 
 use std::rc::Rc;
 
 use kde::PlasmaDbus;
 use nucleo::rutas::Rutas;
 use slint::ComponentHandle;
-use wegestor_ventana::{Opciones, montar};
+use wegestor_ventana::{Opciones, OpcionesSelector, montar, montar_selector};
 
-fn main() -> Result<(), slint::PlatformError> {
+const AYUDA: &str = "\
+wegestor-ventana                      abre el gestor de fondos
+wegestor-ventana --selector [--pantalla N]
+                                      selector a pantalla completa para la pantalla activa
+";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let selector = args.iter().any(|a| a == "--selector");
+    let pantalla = match args.iter().position(|a| a == "--pantalla") {
+        Some(i) => Some(
+            args.get(i + 1)
+                .and_then(|n| n.parse::<i32>().ok())
+                .ok_or("--pantalla espera un número")?,
+        ),
+        None => None,
+    };
+    if args
+        .iter()
+        .any(|a| a == "-h" || a == "--ayuda" || a == "--help")
+    {
+        print!("{AYUDA}");
+        return Ok(());
+    }
+
     // El renderizador por software no crea un contexto OpenGL: con el driver de NVIDIA la ventana
     // ocupa ~50 MB en vez de ~256 MB más VRAM (medido en R4). SLINT_BACKEND sigue mandando.
     if std::env::var_os("SLINT_BACKEND").is_none() {
@@ -16,10 +41,25 @@ fn main() -> Result<(), slint::PlatformError> {
             .renderer_name("software".into())
             .select();
     }
+    let rutas = Rutas::desde_entorno();
+    let shell: wegestor_ventana::Fabrica = Rc::new(|| Box::new(PlasmaDbus));
+
+    if selector {
+        let ui = montar_selector(OpcionesSelector {
+            rutas,
+            shell,
+            pantalla,
+            miniaturas: true,
+        })?;
+        ui.window().set_fullscreen(true);
+        ui.run()?;
+        return Ok(());
+    }
     let (ventana, _temporizador) = montar(Opciones {
-        rutas: Rutas::desde_entorno(),
-        shell: Rc::new(|| Box::new(PlasmaDbus)),
+        rutas,
+        shell,
         miniaturas: true,
     })?;
-    ventana.run()
+    ventana.run()?;
+    Ok(())
 }

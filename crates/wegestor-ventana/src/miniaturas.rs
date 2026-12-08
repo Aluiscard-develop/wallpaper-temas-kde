@@ -18,6 +18,13 @@ fn ruta_en_cache(cache: &Path, id: &str, vista_previa: &Path) -> PathBuf {
     cache.join(format!("{id}-{marca}.png"))
 }
 
+/// La miniatura si ya está en caché (no genera nada).
+pub fn en_cache(cache: &Path, id: &str, vista_previa: &Path) -> Option<RgbaImage> {
+    image::open(ruta_en_cache(cache, id, vista_previa))
+        .ok()
+        .map(|i| i.to_rgba8())
+}
+
 /// Devuelve la miniatura de un fondo, de la caché o generándola. `None` si no hay imagen usable.
 pub fn miniatura(cache: &Path, id: &str, vista_previa: &Path) -> Option<RgbaImage> {
     let guardada = ruta_en_cache(cache, id, vista_previa);

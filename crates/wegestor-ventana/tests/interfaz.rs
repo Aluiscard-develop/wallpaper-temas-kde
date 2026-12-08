@@ -9,8 +9,9 @@ use kde::{PLUGIN, Shell};
 use nucleo::Resultado;
 use nucleo::rutas::Rutas;
 use serde_json::{Value, json};
+use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
-use wegestor_ventana::{Opciones, Ventana, montar};
+use wegestor_ventana::{Opciones, OpcionesSelector, Ventana, montar, montar_selector};
 
 #[derive(Clone)]
 struct PlasmaFalso(Arc<Mutex<Vec<Value>>>);
@@ -55,44 +56,72 @@ fn playlists(ui: &Ventana) -> Vec<String> {
         .collect()
 }
 
+struct Entorno {
+    _dir: tempfile::TempDir,
+    rutas: Rutas,
+    escritorios: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Entorno {
+    fn nuevo() -> Self {
+        let dir = tempfile::TempDir::new().unwrap();
+        let steam = dir.path().join("steam");
+        let workshop = steam.join("steamapps/workshop/content/431960");
+        proyecto(
+            &workshop.join("111"),
+            "Ciudad de noche",
+            "scene",
+            &["Anime", "Cyberpunk"],
+        );
+        proyecto(&workshop.join("222"), "Bosque", "video", &["Anime"]);
+        proyecto(&workshop.join("333"), "Reloj web", "web", &[]);
+        let we = steam.join("steamapps/common/wallpaper_engine");
+        std::fs::create_dir_all(&we).unwrap();
+        let item = |id: &str| format!("Z:{}/{id}/f", workshop.display());
+        let config = json!({"u": {"general": {"playlists": [
+            {"name": "Fondoslinux", "items": [item("111"), item("999")], "settings": {"delay": 60, "order": "random"}}
+        ]}}});
+        std::fs::write(we.join("config.json"), config.to_string()).unwrap();
+        let rutas = Rutas {
+            steam,
+            config: dir.path().join("config/wegestor"),
+            estado: dir.path().join("estado"),
+            cache: dir.path().join("cache"),
+            runtime: dir.path().join("run"),
+            config_usuario: dir.path().join("config"),
+        };
+        let escritorios = Arc::new(Mutex::new(vec![
+            json!({"id": 500, "pantalla": 0, "plugin": PLUGIN, "fuente": "file:/x/1/f+scene", "workshop": "1", "aleatorio": "true"}),
+            json!({"id": 501, "pantalla": 1, "plugin": PLUGIN, "fuente": "", "workshop": "", "aleatorio": "false"}),
+        ]));
+        Self {
+            _dir: dir,
+            rutas,
+            escritorios,
+        }
+    }
+
+    fn shell(&self) -> wegestor_ventana::Fabrica {
+        let compartido = self.escritorios.clone();
+        Rc::new(move || Box::new(PlasmaFalso(compartido.clone())))
+    }
+}
+
+/// Slint solo admite iniciar la plataforma una vez por proceso: un único test recorre todo.
 #[test]
+fn interfaz() {
+    i_slint_backend_testing::init_integration_test_with_mock_time();
+    recorrido_por_la_ventana();
+    selector_con_teclado();
+}
+
 #[allow(clippy::too_many_lines)] // un recorrido de punta a punta se lee mejor de corrido
 fn recorrido_por_la_ventana() {
-    i_slint_backend_testing::init_integration_test_with_mock_time();
-    let dir = tempfile::TempDir::new().unwrap();
-    let steam = dir.path().join("steam");
-    let workshop = steam.join("steamapps/workshop/content/431960");
-    proyecto(
-        &workshop.join("111"),
-        "Ciudad de noche",
-        "scene",
-        &["Anime", "Cyberpunk"],
-    );
-    proyecto(&workshop.join("222"), "Bosque", "video", &["Anime"]);
-    proyecto(&workshop.join("333"), "Reloj web", "web", &[]);
-    let we = steam.join("steamapps/common/wallpaper_engine");
-    std::fs::create_dir_all(&we).unwrap();
-    let item = |id: &str| format!("Z:{}/{id}/f", workshop.display());
-    let config = json!({"u": {"general": {"playlists": [
-        {"name": "Fondoslinux", "items": [item("111"), item("999")], "settings": {"delay": 60, "order": "random"}}
-    ]}}});
-    std::fs::write(we.join("config.json"), config.to_string()).unwrap();
-    let rutas = Rutas {
-        steam,
-        config: dir.path().join("config/wegestor"),
-        estado: dir.path().join("estado"),
-        cache: dir.path().join("cache"),
-        runtime: dir.path().join("run"),
-        config_usuario: dir.path().join("config"),
-    };
-    let escritorios = Arc::new(Mutex::new(vec![
-        json!({"id": 500, "pantalla": 0, "plugin": PLUGIN, "fuente": "file:/x/1/f+scene", "workshop": "1", "aleatorio": "true"}),
-        json!({"id": 501, "pantalla": 1, "plugin": PLUGIN, "fuente": "", "workshop": "", "aleatorio": "false"}),
-    ]));
-    let compartido = escritorios.clone();
+    let e = Entorno::nuevo();
+    let (rutas, escritorios) = (e.rutas.clone(), e.escritorios.clone());
     let (ui, _temporizador) = montar(Opciones {
         rutas: rutas.clone(),
-        shell: Rc::new(move || Box::new(PlasmaFalso(compartido.clone()))),
+        shell: e.shell(),
         miniaturas: false,
     })
     .unwrap();
@@ -177,4 +206,64 @@ fn recorrido_por_la_ventana() {
     assert!(!ui.get_hay_respaldo());
     assert_eq!(escritorios.lock().unwrap()[1]["workshop"], "");
     ui.hide().unwrap();
+}
+
+fn tecla(ui: &wegestor_ventana::Selector, tecla: Key) {
+    let texto: slint::SharedString = tecla.into();
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: texto.clone(),
+    });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: texto });
+}
+
+fn selector_con_teclado() {
+    let e = Entorno::nuevo();
+    let ui = montar_selector(OpcionesSelector {
+        rutas: e.rutas.clone(),
+        shell: e.shell(),
+        pantalla: Some(1),
+        miniaturas: false,
+    })
+    .unwrap();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1920.0, 1080.0));
+    ui.show().unwrap();
+    assert_eq!(ui.get_pantalla(), "Pantalla 1");
+    assert_eq!(ui.get_lista(), "Biblioteca");
+    assert_eq!(ui.get_actual(), 0);
+    assert_eq!(ui.get_cartas().row_count(), 3);
+
+    tecla(&ui, Key::RightArrow);
+    tecla(&ui, Key::RightArrow);
+    tecla(&ui, Key::RightArrow);
+    assert_eq!(ui.get_actual(), 2, "no pasa del último");
+    tecla(&ui, Key::LeftArrow);
+    assert_eq!(
+        ui.get_cartas().row_data(1).unwrap().titulo,
+        "Ciudad de noche"
+    );
+
+    tecla(&ui, Key::DownArrow);
+    assert_eq!(ui.get_lista(), "Fondoslinux (Wallpaper Engine)");
+    assert_eq!(ui.get_cartas().row_count(), 1);
+    tecla(&ui, Key::UpArrow);
+    assert_eq!(ui.get_lista(), "Biblioteca");
+    assert_eq!(ui.get_actual(), 0);
+
+    tecla(&ui, Key::RightArrow);
+    assert_eq!(ui.get_actual(), 1, "tras volver a la biblioteca");
+    tecla(&ui, Key::Return);
+    let puestos: Vec<Value> = e
+        .escritorios
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| d["workshop"].clone())
+        .collect();
+    assert_eq!(
+        puestos,
+        [json!("1"), json!("111")],
+        "solo cambia la pantalla 1"
+    );
 }

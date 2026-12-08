@@ -2,6 +2,9 @@
 //! rotador es otro proceso.
 
 mod miniaturas;
+mod selector;
+
+pub use selector::{OpcionesSelector, montar_selector};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,7 +30,7 @@ use wegestor::{Servicio, cliente, segundos_monotonos, semilla};
 mod interfaz {
     slint::include_modules!();
 }
-pub use interfaz::{ItemPlaylist, Tarjeta, Ventana};
+pub use interfaz::{Carta, ItemPlaylist, Selector, Tarjeta, Ventana};
 
 /// Crea el acceso a plasmashell. En la ventana real, D-Bus; en las pruebas, un doble.
 pub type Fabrica = Rc<dyn Fn() -> Box<dyn Shell>>;
@@ -71,6 +74,16 @@ fn home() -> PathBuf {
 
 fn plasma(rutas: &Rutas, shell: &Fabrica) -> Plasma<Box<dyn Shell>> {
     Plasma::nuevo(shell(), rutas.global_del_plugin(), home())
+}
+
+/// Atiende una petición sin rotador (sirve para `poner` y `restaurar`).
+fn atender_local(rutas: &Rutas, shell: &Fabrica, peticion: Peticion) -> Resultado<EstadoRotador> {
+    let mut servicio = Servicio::nuevo(
+        rutas.clone(),
+        plasma(rutas, shell),
+        Box::new(Xorshift::nuevo(semilla())),
+    );
+    servicio.atender(peticion, segundos_monotonos())
 }
 
 fn mostrar(ui: &Ventana, resultado: Resultado<String>) {
@@ -313,12 +326,7 @@ impl App {
                 "el rotador no está en marcha: pulsa «Iniciar rotador»",
             ));
         }
-        let mut servicio = Servicio::nuevo(
-            self.rutas.clone(),
-            plasma(&self.rutas, &self.shell),
-            Box::new(Xorshift::nuevo(semilla())),
-        );
-        self.estado = servicio.atender(peticion, segundos_monotonos())?;
+        self.estado = atender_local(&self.rutas, &self.shell, peticion)?;
         Ok(())
     }
 

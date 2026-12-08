@@ -173,6 +173,65 @@ pub fn interpretar_escritorios(salida: &str) -> Resultado<Vec<Escritorio>> {
         .collect())
 }
 
+/// Geometría de cada pantalla según plasmashell: `(pantalla, x, y)`.
+pub fn script_geometrias() -> String {
+    "var r=[];for(var i=0;i<screenCount;i++){var g=screenGeometry(i);r.push([i,g.x,g.y]);}\
+     print(JSON.stringify(r));"
+        .to_owned()
+}
+
+fn enteros(v: &Value) -> Option<Vec<i64>> {
+    v.as_array()?.iter().map(Value::as_i64).collect()
+}
+
+/// Qué pantalla de Plasma corresponde a la salida activa de KWin. Se cruzan por posición: KWin da
+/// el nombre de la salida, kscreen su posición y plasmashell la posición de cada pantalla.
+pub fn pantalla_de(salida: &str, kscreen: &Value, geometrias: &Value) -> Option<i32> {
+    let posicion = kscreen.get("outputs")?.as_array()?.iter().find_map(|o| {
+        (o.get("name")?.as_str()? == salida).then(|| {
+            let pos = o.get("pos")?;
+            Some((pos.get("x")?.as_i64()?, pos.get("y")?.as_i64()?))
+        })?
+    })?;
+    geometrias
+        .as_array()?
+        .iter()
+        .filter_map(enteros)
+        .find_map(|g| match g.as_slice() {
+            [pantalla, x, y] if (*x, *y) == posicion => i32::try_from(*pantalla).ok(),
+            _ => None,
+        })
+}
+
+/// Nombre de la salida con el foco (la del ratón o la ventana activa), por D-Bus a KWin.
+pub fn salida_activa() -> Resultado<String> {
+    zbus::block_on(async {
+        let conexion = zbus::Connection::session().await?;
+        let respuesta = conexion
+            .call_method(
+                Some("org.kde.KWin"),
+                "/KWin",
+                Some("org.kde.KWin"),
+                "activeOutputName",
+                &(),
+            )
+            .await?;
+        respuesta.body().deserialize::<String>()
+    })
+    .map_err(|e| Error::sistema(format!("KWin no responde por D-Bus: {e}")))
+}
+
+/// Salidas y sus posiciones según `kscreen-doctor -j` (viene con Plasma).
+pub fn salidas_kscreen() -> Resultado<Value> {
+    let salida = std::process::Command::new("kscreen-doctor")
+        .arg("-j")
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| Error::sistema(format!("no se pudo ejecutar kscreen-doctor: {e}")))?;
+    serde_json::from_slice(&salida.stdout)
+        .map_err(|e| Error::sistema(format!("salida de kscreen-doctor no válida: {e}")))
+}
+
 pub fn modo_global_activo(global_json: &Path) -> bool {
     std::fs::read_to_string(global_json)
         .ok()
@@ -246,6 +305,15 @@ impl<S: Shell> Plasma<S> {
         });
         let cambios = destinos.iter().map(|e| (e.id, valores.clone())).collect();
         self.shell.evaluar(&script_escribir(&cambios)).map(|_| ())
+    }
+
+    /// Pantalla donde está el foco ahora mismo, o `None` si no se puede saber.
+    pub fn pantalla_activa(&self) -> Option<i32> {
+        let salida = salida_activa().ok()?;
+        let kscreen = salidas_kscreen().ok()?;
+        let geometrias = self.shell.evaluar(&script_geometrias()).ok()?;
+        let geometrias: Value = serde_json::from_str(geometrias.trim().lines().last()?).ok()?;
+        pantalla_de(&salida, &kscreen, &geometrias)
     }
 
     pub fn restaurar(&self, escritorios: &[Escritorio]) -> Resultado<()> {
@@ -368,6 +436,19 @@ mod pruebas {
         assert_eq!(scripts.len(), 1);
         assert!(scripts[0].contains("file:/home/u/x/1/scene.json+scene"));
         assert!(!scripts[0].contains("\"501\""));
+    }
+
+    #[test]
+    fn pantalla_de_la_salida_activa() {
+        let kscreen = json!({"outputs": [
+            {"name": "DP-2", "pos": {"x": 1080, "y": 513}},
+            {"name": "DP-3", "pos": {"x": 0, "y": 0}}
+        ]});
+        let geometrias = json!([[0, 1080, 513], [1, 0, 0]]);
+        assert_eq!(pantalla_de("DP-2", &kscreen, &geometrias), Some(0));
+        assert_eq!(pantalla_de("DP-3", &kscreen, &geometrias), Some(1));
+        assert_eq!(pantalla_de("HDMI-1", &kscreen, &geometrias), None);
+        assert_eq!(pantalla_de("DP-2", &kscreen, &json!([[0, 5, 5]])), None);
     }
 
     #[test]

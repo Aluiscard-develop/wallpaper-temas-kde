@@ -1,0 +1,151 @@
+// Selector a pantalla completa: carrusel de fondos manejado con el teclado.
+
+export struct Carta {
+    id: string,
+    titulo: string,
+    tipo: string,
+    miniatura: image,
+}
+
+component Pastilla inherits Rectangle {
+    in property <string> texto;
+    in property <length> tamano: 14px;
+    border-radius: self.height / 2;
+    background: #000000b8;
+    height: t.preferred-height + 12px;
+    width: t.preferred-width + 28px;
+    t := Text {
+        text: root.texto;
+        color: white;
+        font-size: root.tamano;
+    }
+}
+
+export component Selector inherits Window {
+    title: "wegestor — selector";
+    no-frame: true;
+    background: #0b0d12;
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+
+    in property <[Carta]> cartas;
+    in property <int> actual;
+    in property <image> fondo;
+    in property <string> lista: "Biblioteca";
+    in property <string> pantalla;
+    in property <string> mensaje;
+
+    callback mover(int);
+    callback cambiar-lista(int);
+    callback poner(bool);
+    callback cerrar();
+
+    property <length> ancho-grande: min(root.width * 0.46, root.height * 1.1, 860px);
+    property <length> alto-grande: self.ancho-grande * 9 / 16;
+    property <length> ancho-chico: self.ancho-grande * 0.24;
+    property <length> alto-chico: self.alto-grande * 0.86;
+    property <length> separacion: 14px;
+    property <length> centro-x: root.width / 2;
+    property <length> centro-y: root.height * 0.45;
+
+    // Fondo: la vista previa elegida, oscurecida.
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.fondo;
+        image-fit: cover;
+    }
+    Rectangle {
+        background: #000000b0;
+    }
+
+    TouchArea {
+        scroll-event(e) => {
+            root.mover(e.delta-y < 0 || e.delta-x < 0 ? 1 : -1);
+            accept
+        }
+        clicked => { foco.focus(); }
+    }
+
+    for c[i] in root.cartas: Rectangle {
+        property <int> rel: i - root.actual;
+        property <int> dist: abs(self.rel);
+        property <bool> grande: self.rel == 0;
+        visible: self.dist <= 8;
+        width: self.grande ? root.ancho-grande : root.ancho-chico;
+        height: self.grande ? root.alto-grande : root.alto-chico;
+        x: self.grande ? root.centro-x - root.ancho-grande / 2
+            : self.rel > 0 ? root.centro-x + root.ancho-grande / 2 + root.separacion + (self.rel - 1) * (root.ancho-chico + root.separacion)
+            : root.centro-x - root.ancho-grande / 2 - root.separacion - root.ancho-chico - (self.dist - 1) * (root.ancho-chico + root.separacion);
+        y: root.centro-y - self.height / 2;
+        opacity: self.grande ? 1 : max(0.2, 0.95 - self.dist * 0.11);
+        border-radius: 12px;
+        clip: true;
+        background: #1b1f2a;
+        animate x, width, height, opacity { duration: 220ms; easing: ease-out; }
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: parent.grande ? root.fondo : c.miniatura;
+            image-fit: cover;
+        }
+        Rectangle {
+            border-radius: 12px;
+            border-width: parent.grande ? 3px : 1px;
+            border-color: parent.grande ? #ffffffe0 : #ffffff30;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.mover(parent.rel);
+                foco.focus();
+            }
+            double-clicked => { root.poner(false); }
+        }
+    }
+
+    // Lista y pantalla, arriba.
+    Pastilla {
+        x: 28px;
+        y: 24px;
+        texto: "↑ ↓  " + root.lista;
+    }
+    Pastilla {
+        x: root.width - self.width - 28px;
+        y: 24px;
+        texto: root.pantalla;
+    }
+
+    // Título del fondo elegido y ayuda de teclas, debajo del carrusel.
+    Pastilla {
+        x: (root.width - self.width) / 2;
+        y: root.centro-y + root.alto-grande / 2 + 28px;
+        tamano: 16px;
+        texto: root.cartas.length == 0 ? "No hay fondos en esta lista"
+            : root.cartas[root.actual].titulo + "  ·  " + root.cartas[root.actual].tipo
+              + "  ·  " + (root.actual + 1) + " / " + root.cartas.length;
+    }
+    Pastilla {
+        x: (root.width - self.width) / 2;
+        y: root.centro-y + root.alto-grande / 2 + 76px;
+        tamano: 12px;
+        texto: root.mensaje != "" ? root.mensaje
+            : "← → elegir   ·   ↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar";
+    }
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cerrar(); return accept; }
+            if e.text == Key.LeftArrow { root.mover(-1); return accept; }
+            if e.text == Key.RightArrow { root.mover(1); return accept; }
+            if e.text == Key.Home { root.mover(-root.actual); return accept; }
+            if e.text == Key.End { root.mover(root.cartas.length - 1 - root.actual); return accept; }
+            if e.text == Key.UpArrow { root.cambiar-lista(-1); return accept; }
+            if e.text == Key.DownArrow { root.cambiar-lista(1); return accept; }
+            if e.text == Key.Return { root.poner(e.modifiers.shift); return accept; }
+            reject
+        }
+    }
+    init => { foco.focus(); }
+}
