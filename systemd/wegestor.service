@@ -1,0 +1,12 @@
+[Unit]
+Description=Rotador de fondos de Wallpaper Engine (wegestor)
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+
+[Service]
+ExecStart=%h/.cargo/bin/wegestor rotador
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
