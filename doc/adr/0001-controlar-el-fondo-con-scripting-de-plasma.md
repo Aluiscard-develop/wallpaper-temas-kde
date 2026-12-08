@@ -1,6 +1,6 @@
 # ADR 0001 — Controlar el fondo con el scripting de Plasma, no con un motor propio
 
-- **Estado:** propuesta
+- **Estado:** aceptada (comprobada en el Hito 0)
 - **Fecha:** 2026-12-07
 
 ## Contexto

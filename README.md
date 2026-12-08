@@ -1,108 +1,76 @@
 # wallpaper-temas-kde
 
-**Temas de escritorio para KDE Plasma 6 construidos a partir de las playlists de Wallpaper Engine.**
-*Desktop themes for KDE Plasma 6 built from Wallpaper Engine playlists (Linux).*
+**Gestor ligero de Wallpaper Engine para KDE Plasma 6 (Linux), en Rust.**
+*Lightweight Wallpaper Engine manager for KDE Plasma 6 on Linux, written in Rust.*
 
-> Estado: **MVP funcionando** (hitos 0–7). Ver [`doc/estado-implementacion.md`](doc/estado-implementacion.md).
+> Estado: **MVP terminado** (hitos R0–R8 y selector con atajo). Detalle y medidas en
+> [`doc/estado-implementacion.md`](doc/estado-implementacion.md). El programa se llama `wegestor`
+> (nombre provisional).
 
-## Qué hace
+Wallpaper Engine (Steam + Proton) no puede poner fondos en el escritorio de Linux; eso lo hace
+[wallpaper-engine-kde-plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin). `wegestor`
+es la app para gestionarlos:
 
-Eliges una playlist que ya creaste en Wallpaper Engine (por ejemplo «Fondoslinux») y la conviertes en un
-**tema**. Mientras el tema está activo:
+- **Ventana** para ver los fondos instalados con miniatura, buscarlos por nombre, tipo y etiqueta,
+  y ponerlos en una pantalla o en todas.
+- **Selector a pantalla completa** con **Ctrl+Alt+Mayús+W**: ← → para elegir, ↑ ↓ para cambiar de
+  lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra.
+- **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
+  como filtro al azar), y **playlists propias** creadas desde la ventana.
+- **Desinstalar fondos** desde la ventana (menú de la tarjeta o botón, con confirmación) o con
+  `wegestor desinstalar <id>`: los del Workshop se ocultan y se abre su página de Steam para
+  desuscribirte; tus proyectos propios van a la papelera.
+- **Reversible**: «Restaurar escritorio» (o `wegestor restaurar`) devuelve el fondo y los ajustes
+  del plugin que había antes de usarlo.
 
-1. Los fondos de esa playlist rotan en KDE con su orden y su intervalo, como en Windows.
-2. Con cada fondo se calcula una paleta y se aplica a Plasma (esquema de color y acento) y a Konsole.
-3. El widget «Temas de Wallpaper Engine» (reloj y música) cambia de colores con el fondo, y puedes
-   colocarlo con otra posición, estilo, tamaño y color **para cada fondo**.
-4. Opcional: el escenario de [Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) usa
-   como fondo el wallpaper actual.
-
-Al desactivar el tema, el escritorio vuelve exactamente a como estaba.
-
-Se inspira en [windhawk-wallpaper-adaptive-widgets](https://github.com/sarthakaksh/windhawk-wallpaper-adaptive-widgets)
-(Windows + Windhawk) y funciona sobre el plugin
-[wallpaper-engine-kde-plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin), que es quien
-pinta el fondo.
-
-## Por qué hace falta
-
-- El plugin de KDE usa las playlists de Wallpaper Engine solo como **filtro** de su rotación al azar:
-  no respeta el orden ni el intervalo de la playlist, y no cambia nada más del escritorio.
-- Hay herramientas que sacan colores del fondo (kde-material-you-colors, pywal, matugen), pero ninguna
-  entiende fondos de Wallpaper Engine ni cambia los widgets por fondo.
+Ligero: rotador de ~4 MB y 0 % de CPU en reposo; la ventana (~50 MB) y el selector (~65 MB) se
+cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de Wallpaper Engine.
 
 ## Requisitos
 
-- KDE Plasma 6 (probado en Wayland, CachyOS).
-- Wallpaper Engine de Steam (app 431960) instalado con Proton, y al menos una playlist creada en él.
-- `wallpaper-engine-kde-plugin` como tipo de fondo del escritorio, **sin** su «modo global».
-- Python 3.12+ y [uv](https://github.com/astral-sh/uv). Opcional: `ffmpeg` (fondo nítido para el VTuber).
+- KDE Plasma 6 (probado en Wayland, CachyOS) con `wallpaper-engine-kde-plugin` como tipo de fondo,
+  **sin** su «modo global».
+- Wallpaper Engine de Steam (app 431960). Si Steam no está en `~/.local/share/Steam`, indícalo en
+  `~/.config/wegestor/config.toml` (`steam = "~/ruta"`) o en `WEGESTOR_STEAM`.
+- Rust estable (para compilar).
 
 ## Instalación
 
 ```bash
 git clone https://github.com/Aluiscard-develop/wallpaper-temas-kde
 cd wallpaper-temas-kde
-uv tool install .                                   # instala la orden «temas»
-kpackagetool6 -t Plasma/Applet -i plasmoid/com.github.aluiscard.temas
-cp systemd/wallpaper-temas.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now wallpaper-temas
+empaquetado/instalar.sh                          # binarios en ~/.local/bin, lanzadores y atajo
+systemctl --user enable --now wegestor           # opcional: para que las playlists avancen solas
 ```
 
-Después, en el escritorio: *Añadir widgets → «Temas de Wallpaper Engine»*, y dale el tamaño de la
-zona donde quieras poder mover el reloj y la música.
-
-## Uso
+## Uso desde la terminal
 
 ```bash
-temas playlists -d                      # tus playlists y sus fondos
-temas nuevo --playlist "Fondoslinux"    # crea ~/.config/wallpaper-temas/temas/fondoslinux.yaml
-temas activar Fondoslinux               # empieza a rotar y a recolorear
-temas siguiente | anterior | estado
-temas ir 2799397646                     # un fondo concreto (id del Workshop)
-temas elegir                            # abre el selector de temas en el widget
-temas colocar                           # modo para mover los widgets en el fondo actual
-temas desactivar                        # todo vuelve a como estaba
+wegestor fondos --buscar neon --tipo video --etiqueta Anime
+wegestor playlists -d
+wegestor poner 2799397646 --pantalla 1
+wegestor reproducir Fondoslinux [--we|--propia] [--pantalla N]
+wegestor siguiente | anterior | detener | estado
+wegestor propia crear Noches && wegestor propia anadir Noches 2799397646 1616446193
+wegestor desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
+wegestor mostrar 2799397646                      # si al final no te desuscribiste
+wegestor restaurar
 ```
-
-`temas elegir` y `temas colocar` se pueden asignar a atajos en *Configuración del sistema → Atajos →
-Añadir orden*. En el widget, al pasar el ratón aparece una barra con anterior/siguiente, «Colocar
-widgets» y el selector de temas, que también deja saltar a cualquier fondo de la playlist.
-
-Un tema es un YAML corto; el formato está en [`doc/02-formato-de-tema.md`](doc/02-formato-de-tema.md).
-
-## Arquitectura (resumen)
-
-```
-Wallpaper Engine (Steam/Proton)            KDE Plasma 6
- config.json → playlists                   wallpaper-engine-kde-plugin ◄── WallpaperSource
- workshop/431960/<id>/project.json              (scripting de Plasma)            ▲
-            │                                                                    │
-            ▼                                                                    │
-   temas/*.yaml ──►  temas demonio (Python) ─────────────────────────────────────┘
-                       │  paleta de la vista previa ──► plasma-apply-colorscheme + acento, Konsole
-                       │  ws://127.0.0.1:47821 ◄──────► plasmoid (reloj, música, editor, selector)
-                       │                       ◄──────► CLI «temas»
-                       └► Open-LLM-VTuber/backgrounds/wallpaper-temas.jpg (opcional)
-```
-
-Detalle en [`doc/01-arquitectura.md`](doc/01-arquitectura.md).
 
 ## Desarrollo
 
 ```bash
-uv sync
-uv run ruff format --check . && uv run ruff check . && uv run mypy && uv run pytest -q
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
 | Documento | Contenido |
 |---|---|
 | [`doc/00-vision-y-principios.md`](doc/00-vision-y-principios.md) | Qué es, para quién, qué queda fuera |
-| [`doc/01-arquitectura.md`](doc/01-arquitectura.md) | Investigación técnica y diseño |
-| [`doc/02-formato-de-tema.md`](doc/02-formato-de-tema.md) | Cómo se escribe un tema (YAML) |
-| [`doc/05-roadmap-mvp.md`](doc/05-roadmap-mvp.md) | Hitos y orden |
+| [`doc/01-arquitectura.md`](doc/01-arquitectura.md) | Datos de WE, control del plugin, diseño |
+| [`doc/02-formato-de-datos.md`](doc/02-formato-de-datos.md) | Playlists propias, config, protocolo |
+| [`doc/05-roadmap-mvp.md`](doc/05-roadmap-mvp.md) | Hitos |
 | [`doc/06-preguntas-abiertas.md`](doc/06-preguntas-abiertas.md) | Dudas por cerrar |
-| [`doc/estado-implementacion.md`](doc/estado-implementacion.md) | Qué está hecho y cómo se verificó |
+| [`doc/estado-implementacion.md`](doc/estado-implementacion.md) | Qué está hecho, cómo se verificó y medidas |
 | [`doc/adr/`](doc/adr/) | Decisiones de arquitectura |
 
 ## Licencia

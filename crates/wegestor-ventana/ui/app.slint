@@ -1,0 +1,504 @@
+import { Button, LineEdit, ComboBox, SpinBox, ListView, Palette, ScrollView } from "std-widgets.slint";
+export { Selector, Carta } from "selector.slint";
+
+export struct Tarjeta {
+    id: string,
+    titulo: string,
+    tipo: string,
+    etiquetas: string,
+    miniatura: image,
+    actual: bool,
+}
+
+export struct ItemPlaylist {
+    nombre: string,
+    detalle: string,
+    propia: bool,
+    sonando: bool,
+}
+
+component Insignia inherits Rectangle {
+    in property <string> texto;
+    border-radius: 4px;
+    background: #000000b0;
+    height: t.preferred-height + 4px;
+    width: t.preferred-width + 10px;
+    t := Text {
+        text: root.texto;
+        color: white;
+        font-size: 11px;
+    }
+}
+
+component TarjetaFondo inherits Rectangle {
+    in property <Tarjeta> datos;
+    in property <bool> seleccionada;
+    in property <bool> se-puede-quitar;
+    callback elegir();
+    callback poner();
+    callback quitar();
+    callback desinstalar();
+
+    border-radius: 8px;
+    background: seleccionada ? Palette.accent-background.transparentize(0.7)
+        : area.has-hover ? Palette.alternate-background : transparent;
+    border-width: datos.actual ? 2px : 0px;
+    border-color: Palette.accent-background;
+    accessible-role: button;
+    accessible-label: datos.titulo;
+    accessible-action-default => { root.elegir(); }
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        Rectangle {
+            height: self.width;
+            border-radius: 6px;
+            clip: true;
+            background: Palette.alternate-background;
+            Image {
+                source: root.datos.miniatura;
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+            }
+            Insignia {
+                x: 6px;
+                y: 6px;
+                texto: root.datos.tipo;
+            }
+            if root.datos.actual: Insignia {
+                x: parent.width - self.width - 6px;
+                y: 6px;
+                texto: "En pantalla";
+                background: Palette.accent-background;
+            }
+        }
+        Text {
+            text: root.datos.titulo;
+            overflow: elide;
+            color: Palette.foreground;
+            font-size: 13px;
+        }
+    }
+
+    ContextMenuArea {
+        width: parent.width;
+        height: parent.height;
+        Menu {
+            MenuItem {
+                title: "Poner en el escritorio";
+                activated => { root.poner(); }
+            }
+            MenuItem {
+                title: "Quitar de esta playlist";
+                enabled: root.se-puede-quitar;
+                activated => { root.quitar(); }
+            }
+            MenuItem {
+                title: "Desinstalar…";
+                activated => { root.desinstalar(); }
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.elegir(); }
+            double-clicked => { root.poner(); }
+        }
+    }
+}
+
+component EntradaLateral inherits Rectangle {
+    in property <string> titulo;
+    in property <string> detalle;
+    in property <bool> activa;
+    in property <bool> sonando;
+    callback pulsada();
+    height: 46px;
+    border-radius: 6px;
+    background: activa ? Palette.accent-background.transparentize(0.7)
+        : t.has-hover ? Palette.alternate-background : transparent;
+    accessible-role: button;
+    accessible-label: titulo;
+    accessible-action-default => { root.pulsada(); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.titulo;
+                overflow: elide;
+                font-weight: 600;
+                color: Palette.foreground;
+            }
+            Text {
+                text: root.detalle;
+                overflow: elide;
+                font-size: 11px;
+                color: Palette.foreground.transparentize(0.35);
+            }
+        }
+        if root.sonando: Text {
+            text: "▶";
+            vertical-alignment: center;
+            color: Palette.accent-background;
+        }
+    }
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pulsada(); }
+    }
+}
+
+export component Ventana inherits Window {
+    title: "Wallpaper Engine — wegestor";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 760px;
+    min-height: 480px;
+    icon: @image-url("../../../media/icono.svg");
+
+    // Datos que pone Rust.
+    in property <[Tarjeta]> tarjetas;
+    in property <[ItemPlaylist]> playlists;
+    in property <[string]> etiquetas;
+    in property <[string]> pantallas;
+    in property <[string]> propias;
+    in property <int> total;
+    in-out property <int> vista: -1;
+    in property <string> vista-titulo: "Biblioteca";
+    in property <string> vista-detalle;
+    in property <bool> vista-propia;
+    in property <bool> vista-sonando;
+    in-out property <int> vista-intervalo: 30;
+    in-out property <int> vista-orden;
+    in property <string> mensaje;
+    in property <bool> mensaje-error;
+    in property <bool> rotador-activo;
+    in property <string> estado-titulo;
+    in property <string> estado-detalle;
+    in property <bool> reproduciendo;
+    in property <bool> hay-respaldo;
+    in-out property <string> seleccion;
+    in property <string> seleccion-titulo;
+
+    callback buscar(string);
+    callback filtrar-tipo(int);
+    callback filtrar-etiqueta(int);
+    callback elegir-pantalla(int);
+    callback abrir-vista(int);
+    callback poner(string);
+    callback quitar(string);
+    callback desinstalar(string);
+    callback anadir-a(int, string);
+    callback reproducir();
+    callback siguiente();
+    callback anterior();
+    callback detener();
+    callback restaurar();
+    callback iniciar-rotador();
+    callback crear-playlist(string);
+    callback renombrar-playlist(string);
+    callback borrar-playlist();
+    callback ajustar-playlist(int, int);
+
+    property <length> ancho-minimo: 170px;
+    property <length> separacion: 10px;
+    property <bool> confirmar-borrado;
+    // Desinstalar pide un segundo clic; se anula al elegir otro fondo.
+    property <bool> confirmar-desinstalar;
+    property <int> destino-anadir;
+
+    HorizontalLayout {
+        // --- Barra lateral --------------------------------------------------------------
+        Rectangle {
+            width: 250px;
+            background: Palette.alternate-background;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+                Text {
+                    text: "wegestor";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+                EntradaLateral {
+                    titulo: "Biblioteca";
+                    detalle: root.total + " fondos instalados";
+                    activa: root.vista == -1;
+                    pulsada => { root.abrir-vista(-1); }
+                }
+                Text {
+                    text: "Playlists";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Palette.foreground.transparentize(0.35);
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for p[i] in root.playlists: EntradaLateral {
+                        titulo: p.nombre;
+                        detalle: p.detalle;
+                        activa: root.vista == i;
+                        sonando: p.sonando;
+                        pulsada => { root.abrir-vista(i); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    nueva := LineEdit {
+                        placeholder-text: "Nueva playlist";
+                        accepted(texto) => {
+                            root.crear-playlist(texto);
+                            self.text = "";
+                        }
+                    }
+                    Button {
+                        text: "Crear";
+                        enabled: nueva.text != "";
+                        clicked => {
+                            root.crear-playlist(nueva.text);
+                            nueva.text = "";
+                        }
+                    }
+                }
+                // Estado del rotador
+                Rectangle {
+                    border-radius: 8px;
+                    background: Palette.background;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        Text {
+                            text: root.estado-titulo;
+                            wrap: word-wrap;
+                            font-weight: 600;
+                            color: Palette.foreground;
+                        }
+                        Text {
+                            text: root.estado-detalle;
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Palette.foreground.transparentize(0.35);
+                        }
+                        if root.rotador-activo && root.reproduciendo: HorizontalLayout {
+                            spacing: 6px;
+                            Button {
+                                text: "⏮";
+                                accessible-label: "Fondo anterior";
+                                clicked => { root.anterior(); }
+                            }
+                            Button {
+                                text: "⏭";
+                                accessible-label: "Fondo siguiente";
+                                clicked => { root.siguiente(); }
+                            }
+                            Button {
+                                text: "Detener";
+                                clicked => { root.detener(); }
+                            }
+                        }
+                        if !root.rotador-activo: Button {
+                            text: "Iniciar rotador";
+                            clicked => { root.iniciar-rotador(); }
+                        }
+                        if root.hay-respaldo: Button {
+                            text: "Restaurar escritorio";
+                            clicked => { root.restaurar(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Contenido --------------------------------------------------------------------
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            horizontal-stretch: 1;
+
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.vista-titulo;
+                        font-size: 20px;
+                        font-weight: 700;
+                        overflow: elide;
+                        color: Palette.foreground;
+                    }
+                    Text {
+                        text: root.vista-detalle;
+                        overflow: elide;
+                        color: Palette.foreground.transparentize(0.35);
+                    }
+                }
+                if root.vista >= 0: Button {
+                    text: root.vista-sonando ? "Reproduciendo" : "Reproducir";
+                    primary: true;
+                    enabled: !root.vista-sonando;
+                    clicked => { root.reproducir(); }
+                }
+            }
+
+            if root.vista-propia: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Cada";
+                    vertical-alignment: center;
+                    color: Palette.foreground;
+                }
+                SpinBox {
+                    width: 110px;
+                    minimum: 1;
+                    maximum: 1440;
+                    value <=> root.vista-intervalo;
+                    edited(v) => { root.ajustar-playlist(v, root.vista-orden); }
+                }
+                Text {
+                    text: "min";
+                    vertical-alignment: center;
+                    color: Palette.foreground;
+                }
+                ComboBox {
+                    width: 140px;
+                    model: ["Aleatorio", "Secuencial"];
+                    current-index <=> root.vista-orden;
+                    selected => { root.ajustar-playlist(root.vista-intervalo, self.current-index); }
+                }
+                nombre := LineEdit {
+                    placeholder-text: "Nuevo nombre";
+                    horizontal-stretch: 1;
+                    accepted(texto) => { root.renombrar-playlist(texto); }
+                }
+                Button {
+                    text: "Renombrar";
+                    enabled: nombre.text != "";
+                    clicked => { root.renombrar-playlist(nombre.text); }
+                }
+                Button {
+                    text: root.confirmar-borrado ? "¿Seguro? Borrar" : "Borrar playlist";
+                    clicked => {
+                        if root.confirmar-borrado {
+                            root.confirmar-borrado = false;
+                            root.borrar-playlist();
+                        } else {
+                            root.confirmar-borrado = true;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    placeholder-text: "Buscar por título o id";
+                    horizontal-stretch: 1;
+                    edited(texto) => { root.buscar(texto); }
+                }
+                ComboBox {
+                    width: 120px;
+                    model: ["Todos", "Escena", "Vídeo", "Web"];
+                    selected => { root.filtrar-tipo(self.current-index); }
+                }
+                ComboBox {
+                    width: 190px;
+                    model: root.etiquetas;
+                    selected => { root.filtrar-etiqueta(self.current-index); }
+                }
+                ComboBox {
+                    width: 170px;
+                    model: root.pantallas;
+                    selected => { root.elegir-pantalla(self.current-index); }
+                }
+            }
+
+            Text {
+                text: root.tarjetas.length + " de " + (root.vista >= 0 ? "la playlist" : root.total + " fondos")
+                    + (root.tarjetas.length == 0 ? " · nada coincide con el filtro" : "");
+                font-size: 12px;
+                color: Palette.foreground.transparentize(0.35);
+            }
+
+            rejilla := ListView {
+                vertical-stretch: 1;
+                property <int> columnas: max(1, floor((self.visible-width + root.separacion) / (root.ancho-minimo + root.separacion)));
+                // Las tarjetas se estiran para llenar la fila (menos 1px por redondeos).
+                property <length> ancho: (self.visible-width - root.separacion * (self.columnas - 1) - 1px) / self.columnas;
+                for fila in Math.ceil(root.tarjetas.length / columnas): HorizontalLayout {
+                    spacing: root.separacion;
+                    padding-bottom: root.separacion;
+                    alignment: start;
+                    for c in rejilla.columnas: TarjetaFondo {
+                        property <int> indice: fila * rejilla.columnas + c;
+                        width: rejilla.ancho;
+                        height: rejilla.ancho + 34px;
+                        visible: self.indice < root.tarjetas.length;
+                        datos: root.tarjetas[self.indice];
+                        seleccionada: root.seleccion == self.datos.id;
+                        se-puede-quitar: root.vista-propia;
+                        elegir => {
+                            root.seleccion = self.datos.id;
+                            root.confirmar-desinstalar = false;
+                        }
+                        poner => { root.poner(self.datos.id); }
+                        quitar => { root.quitar(self.datos.id); }
+                        desinstalar => {
+                            root.seleccion = self.datos.id;
+                            root.confirmar-desinstalar = true;
+                        }
+                    }
+                }
+            }
+
+            // Barra de selección y mensajes
+            HorizontalLayout {
+                spacing: 8px;
+                height: 36px;
+                Text {
+                    text: root.mensaje != "" ? root.mensaje
+                        : root.seleccion != "" ? root.seleccion-titulo : "Doble clic en un fondo para ponerlo";
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    color: root.mensaje-error ? #e5484d : Palette.foreground;
+                }
+                if root.seleccion != "": Button {
+                    text: "Poner";
+                    primary: true;
+                    clicked => { root.poner(root.seleccion); }
+                }
+                if root.seleccion != "" && root.propias.length > 0: ComboBox {
+                    width: 170px;
+                    model: root.propias;
+                    current-index <=> root.destino-anadir;
+                }
+                if root.seleccion != "" && root.propias.length > 0: Button {
+                    text: "Añadir a la playlist";
+                    clicked => { root.anadir-a(root.destino-anadir, root.seleccion); }
+                }
+                if root.seleccion != "" && root.vista-propia: Button {
+                    text: "Quitar";
+                    clicked => { root.quitar(root.seleccion); }
+                }
+                if root.seleccion != "": Button {
+                    text: root.confirmar-desinstalar ? "¿Seguro? Desinstalar" : "Desinstalar";
+                    accessible-label: "Desinstalar";
+                    clicked => {
+                        if root.confirmar-desinstalar {
+                            root.confirmar-desinstalar = false;
+                            root.desinstalar(root.seleccion);
+                        } else {
+                            root.confirmar-desinstalar = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,25 +1,62 @@
 # Estado de implementación
 
+## Gestor en Rust (actual)
+
 | Hito | Estado | Verificado con |
 |---|---|---|
-| 0 — Cimientos y pruebas de concepto | hecho | Pruebas de concepto abajo; gate en verde |
-| 1 — Leer Wallpaper Engine | hecho | `temas playlists -d` con la instalación real: «Fondoslinux», 55 fondos + 12 ya desinstalados |
-| 2 — Reproducir la playlist en KDE | hecho | Escritorio real: `activar`, `siguiente`, `anterior`, `ir`, cambio en ~0,4 s; `desactivar` devolvió fondos, rotación aleatoria del plugin, BreezeDark y acento originales. El demonio retoma el tema tras reiniciarse |
-| 3 — Paleta y colores de Plasma | hecho | `kdeglobals` cambia a `WallpaperTemasA/B` con el acento del fondo; pruebas de propiedades de contraste (150 paletas al azar) |
-| 4 — Plasmoid de widgets | hecho | Capturas en ventana (`plasmawindowed`) y en el escritorio real sobre un fondo animado |
-| 5 — Layouts por fondo | hecho | Pieza guardada en un fondo → otro fondo vuelve a la posición automática → al volver se recupera (capturas) |
-| 6 — Selector de temas | hecho | Capturas del selector con 5 temas; `temas elegir` lo abre |
-| 7 — Integración VTuber | hecho | `backgrounds/wallpaper-temas.jpg` a 1920×1080 desde un fondo de vídeo, más `wallpaper-temas.json` |
+| R0 — Cimientos | hecho | Workspace, CI y hooks de Cargo; pruebas de concepto abajo |
+| R1 — Leer la biblioteca | hecho | `wegestor fondos`: 105 fondos (Workshop + proyectos); `playlists`: «Fondoslinux», 55 instalados y 12 que faltan |
+| R2 — Poner un fondo | hecho | `wegestor poner` en el escritorio real: 0,02 s, 4,3 MB de pico; respaldo en `estado.json` |
+| R3 — Rotador | hecho | Escritorio real: reproducir en la pantalla 1, siguiente/anterior, cambio a mano detectado, retoma tras reiniciar |
+| R4 — Ventana: biblioteca | hecho | Capturas; miniaturas en caché |
+| R5 — Buscar y filtrar | hecho | Prueba de interfaz (texto, tipo, etiqueta) |
+| R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
+| R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
+| R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido rechazado, puesto rechazado, poda); botón de la ventana con doble clic. En la PC: rechazo de un incluido, `mostrar`, y un Workshop real (ver nota) |
+| R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
-Gate: `uv run ruff format --check . && uv run ruff check . && uv run mypy && uv run pytest -q` → 90
-pruebas en verde. QML: `qmllint` sin avisos con las opciones del CI.
+Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
+--workspace` → 40 pruebas en verde (núcleo 23, kde 7, servicio y socket 7, miniaturas 2, interfaz 1
+con dos recorridos).
 
-## Pendiente de probar a mano
+### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)
 
-No se pudo simular el ratón en la sesión (no hay ydotool ni similar), así que falta comprobar con
-clics reales: arrastrar una pieza, los botones de la barra de edición, las tarjetas del selector y la
-pestaña «Fondos de la playlist». El guardado que disparan sí está probado (pruebas del demonio y
-`guardar_pieza` enviado por WebSocket, con captura del resultado).
+| Proceso | RSS | CPU en reposo | Notas |
+|---|---|---|---|
+| `wegestor rotador` | 4,3 MB | 0 ticks en 30 s | 2 hilos; mira `appletsrc` con un `stat` cada 5 s |
+| `wegestor poner` | 4,3 MB de pico | — | 0,02 s |
+| `wegestor-ventana` (software) | 50 MB | 0 ticks en 10 s | 105 fondos con miniatura |
+| `wegestor-ventana` (femtovg) | 256 MB + 29 MiB de VRAM | — | por eso se usa el renderizador por software |
+| `wegestor-ventana --selector` | 66 MB | — | tarjetas inclinadas solo de las ~19 cercanas; vista grande del centro |
+
+### Pruebas de concepto de R0
+
+- **zbus 6** ya no tiene API bloqueante: se usa `zbus::block_on` con una conexión por llamada. Sin
+  runtime residente; el rotador se queda en 2 hilos.
+- **Slint**: `ListView` solo crea las filas visibles (la rejilla son filas de N tarjetas). El
+  renderizador por software gasta 5 veces menos memoria que femtovg con el driver de NVIDIA.
+- El backend de pruebas de Slint necesita `with_debug_info(true)` (solo en debug) para encontrar
+  elementos por etiqueta accesible, y solo se puede iniciar una vez por proceso.
+
+### Nota de la prueba de R10 en la PC (2026-12-08)
+
+Al probar «no se desinstala lo que está puesto» se usó un id que ya no estaba en pantalla (la
+rotación al azar del plugin lo había cambiado), así que `desinstalar` ocultó «Doom Marine» y abrió
+su página de Steam. Se deshizo con `wegestor mostrar 2799397646`; los archivos no se tocaron. Ese
+caso queda cubierto por la prueba automática, no en vivo.
+
+### Pendiente de probar a mano
+
+No hay forma de simular ratón ni teclado reales en la sesión: los clics en la ventana y las teclas
+del selector están probados con el backend de pruebas de Slint (mismo código .slint), y el atajo se
+invocó por D-Bus en KWin, no pulsándolo.
+
+## Versión Python «temas» (sustituida)
+
+Hitos 0–7 hechos y probados; código en el historial hasta `9275200`. El 2026-12-07 se desinstaló de
+la PC de Fernando y su escritorio volvió al estado original (fondos 2799397646 y 1616446193,
+rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por lo aprendido.
 
 ## Resultados de las pruebas de concepto (Hito 0, 2026-12-07)
 

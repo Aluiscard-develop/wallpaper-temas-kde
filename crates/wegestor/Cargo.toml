@@ -1,0 +1,26 @@
+[package]
+name = "wegestor"
+description = "Gestor ligero de Wallpaper Engine para KDE Plasma 6: CLI y rotador de playlists"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "wegestor"
+path = "src/main.rs"
+
+[dependencies]
+nucleo.workspace = true
+kde.workspace = true
+serde_json.workspace = true
+lexopt = "0.3.2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

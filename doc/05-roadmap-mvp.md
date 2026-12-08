@@ -1,70 +1,63 @@
-# wallpaper-temas-kde — Roadmap del MVP
+# Roadmap — gestor en Rust
 
 ## Criterio de corte
 
-MVP = elegir una playlist de Wallpaper Engine como tema, que rote en KDE con sus ajustes, que Plasma
-cambie de colores con cada fondo y que un widget de reloj/música se adapte por fondo. Todo reversible.
+MVP = desde una ventana ligera se ven los fondos instalados, se buscan y filtran, se pone uno en el
+escritorio, y se reproduce una playlist (de Wallpaper Engine o propia) con su orden e intervalo.
+Todo reversible y dentro de los objetivos de consumo de la visión.
+
+Cada hito sale verde con el gate y con su verificación en el escritorio real.
 
 ## Hitos
 
-### Hito 0 — Cimientos y pruebas de concepto
-- **Objetivo:** esqueleto Python (uv, ruff, pytest, mypy), CI en GitHub y tres pruebas de concepto
-  manuales que despejan los **[verificar]** de la arquitectura:
-  1. cambiar `WallpaperSource` con `evaluateScript` y ver que el plugin cambia al instante;
-  2. ruta D-Bus de `GlobalConfigChanged` (con `dbus-monitor`);
-  3. `plasma-apply-colorscheme` con un `.colors` generado + acento.
-- **Sale verde con:** `uv run ruff check && uv run pytest` en CI.
+### R0 — Cimientos
+- Workspace de Cargo (`nucleo`, `kde`, `wegestor`, `wegestor-ventana`), CI con el gate de Rust,
+  hooks. Se borran el código Python y el plasmoid.
+- Pruebas de concepto: memoria y hilos de `zbus::blocking`; renderizador de Slint con 100
+  miniaturas (software vs femtovg); `ListView` virtualizada.
+- **Sale verde con:** gate en CI + números de las pruebas de concepto en `estado-implementacion.md`.
 
-### Hito 1 — Leer Wallpaper Engine
-- **Objetivo:** `temas playlists` lista playlists y fondos con título, tipo, vista previa y
-  `schemecolor`; detecta fondos que faltan. Carga y valida temas YAML.
-- **Depende de:** Hito 0.
-- **Sale verde con:** pruebas con un `config.json` de muestra (sin rutas reales).
+### R1 — Leer la biblioteca
+- `nucleo`: playlists de `config.json`, fondos de `project.json` (título, tipo, etiquetas, vista
+  previa), fondos que faltan. Pruebas con una instalación falsa y con proptest para las rutas.
+- CLI: `wegestor fondos`, `wegestor playlists`.
 
-### Hito 2 — Reproducir la playlist en KDE
-- **Objetivo:** `temas activar <tema>` toma el control del plugin (desactiva su aleatorio, guarda copia)
-  y rota fondos con el intervalo y orden de la playlist; `siguiente`, `anterior`, `desactivar`.
-  Servicio de usuario systemd.
-- **Depende de:** Hito 1.
-- **Sale verde con:** gate + verificación a mano: la playlist «Fondoslinux» rota y `desactivar` deja el
-  plugin como estaba.
+### R2 — Poner un fondo
+- `kde`: escritorios, poner fondo (todas o una pantalla), copia y restauración, aviso de modo
+  global. CLI: `wegestor poner <id> [--pantalla N]`, `wegestor restaurar`.
 
-### Hito 3 — Paleta y colores de Plasma
-- **Objetivo:** paleta por fondo (manual > `schemecolor` > vista previa), caché, contraste; aplicar
-  esquema de Plasma, acento y Konsole en cada cambio, también si el fondo se cambia a mano.
-- **Depende de:** Hito 2.
-- **Sale verde con:** pruebas de la paleta con imágenes de muestra + verificación visual.
+### R3 — Rotador
+- `wegestor rotador` + socket + estado persistente + servicio de systemd. CLI: `reproducir`,
+  `siguiente`, `anterior`, `detener`, `estado`. Orden aleatorio sin repetir hasta agotar la lista.
+- **Verificación:** RSS del rotador < 5 MB en reposo.
 
-### Hito 4 — Plasmoid de widgets adaptativos
-- **Objetivo:** plasmoid QML con reloj y música (MPRIS) que recibe paleta y layout por WebSocket.
-- **Depende de:** Hito 3.
-- **Sale verde con:** el widget cambia de color al cambiar el fondo.
+### R4 — Ventana: biblioteca
+- Rejilla con miniaturas (caché PNG), título y tipo; clic → poner fondo; menú para elegir pantalla.
 
-### Hito 5 — Layouts por fondo y modo edición
-- **Objetivo:** atajo para entrar en edición, mover/cambiar estilo y guardar en `por_fondo` del tema.
-- **Depende de:** Hito 4.
+### R5 — Buscar y filtrar
+- Texto (título), tipo y etiquetas; contador de resultados; filtros combinables.
 
-### Hito 6 — Selector de temas
-- **Objetivo:** elegir tema desde el plasmoid (lista de playlists con miniaturas) además de la CLI.
-- **Depende de:** Hito 4 (puede ir en paralelo con el 5).
+### R6 — Ventana: reproducir
+- Lista de playlists (WE y propias), reproducir/detener, siguiente/anterior, estado del rotador.
 
-### Hito 7 — Integración Open-LLM-VTuber (opcional)
-- **Objetivo:** el escenario del VTuber usa el fondo actual y recibe la paleta. (El cambio de
-  personaje se descartó: ver arquitectura §7.)
-- **Depende de:** Hito 3.
+### R7 — Playlists propias
+- Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
+
+### R10 — Desinstalar fondos (pedido tras R9)
+- Workshop: ocultar y abrir Steam para desuscribirse. Propios: a la papelera con confirmación.
+
+### R9 — Selector con atajo (pedido durante R8)
+- `wegestor-ventana --selector`: carrusel a pantalla completa en la pantalla activa, manejado con el
+  teclado. Atajo global Ctrl+Alt+Mayús+W.
+
+### R8 — Empaquetado y medida
+- `cargo install`, `.desktop` con icono, unidad de systemd, README de uso.
+- Medir y anotar: RSS/CPU del rotador en reposo, RSS de la ventana con la biblioteca completa.
 
 ## Grafo de dependencias
 
 ```
-0 → 1 → 2 → 3 → 4 → 5
-                 │   └→ 6
-                 └→ 7
+R0 → R1 → R2 → R3 → R6 → R7
+          └──→ R4 → R5 ┘
+R8 al final; R9 después de R4
 ```
-
-## Fuera del MVP (V2+)
-
-- Visualizador de audio (cava) y letras (LRCLIB), como el mod de Windhawk.
-- Plantillas para pywal / GTK / navegador.
-- Paleta de fotogramas en vivo (captura con KWin).
-- Otros motores: `linux-wallpaperengine` + Hyprland/GNOME, a través de la interfaz `MotorDeFondo`.
-- Paquete en AUR.

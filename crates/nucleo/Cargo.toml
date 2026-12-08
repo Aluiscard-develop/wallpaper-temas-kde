@@ -1,0 +1,18 @@
+[package]
+name = "nucleo"
+description = "Lógica pura del gestor: biblioteca de Wallpaper Engine, filtros, reproducción y playlists propias"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

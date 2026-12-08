@@ -1,49 +1,56 @@
-# wallpaper-temas-kde — Visión y principios
+# Gestor de Wallpaper Engine para Linux — Visión y principios
+
+> Nombre provisional del programa: `wegestor` (P-01). Sustituye a la versión Python «temas»
+> (hitos 0–7, ver [ADR 0002](adr/0002-reescribir-en-rust-como-gestor.md)).
 
 ## Problema
 
-En Windows, Wallpaper Engine reproduce playlists de fondos, y mods como
-[windhawk-wallpaper-adaptive-widgets](https://github.com/sarthakaksh/windhawk-wallpaper-adaptive-widgets)
-hacen que el reloj, el visualizador de audio y las letras cambien de posición, estilo y color con cada
-fondo. En Linux con KDE Plasma 6 los fondos de Wallpaper Engine se ven gracias a
-`wallpaper-engine-kde-plugin`, pero:
+En Linux con KDE Plasma 6 los fondos de Wallpaper Engine se ven gracias a
+`wallpaper-engine-kde-plugin`, pero Wallpaper Engine en sí (la app de Windows bajo Proton) no puede
+poner fondos en el escritorio, y el plugin se queda corto como gestor:
 
-- las playlists que creas en Wallpaper Engine solo sirven como filtro de la rotación al azar del
-  plugin: se pierden el orden y el intervalo;
-- el escritorio (colores, widgets) no reacciona al fondo.
+- las playlists de Wallpaper Engine solo le sirven como filtro de su rotación al azar: se pierden el
+  orden y el intervalo;
+- su selector es una lista dentro de la configuración del fondo: sin búsqueda por etiqueta ni
+  playlists propias.
 
 ## Usuario
 
-Una persona con Linux + KDE Plasma 6 que compró Wallpaper Engine en Steam, tiene su biblioteca de
-fondos del Workshop y quiere un escritorio que «combine» con lo que está en pantalla sin ajustarlo a
-mano cada vez. El primer usuario es el autor (CachyOS, Wayland, RTX 2060 Super).
+Una persona con Linux + KDE Plasma 6 que compró Wallpaper Engine en Steam y tiene su biblioteca de
+fondos del Workshop. El primer usuario es el autor (CachyOS, Wayland, dos pantallas, RTX 2060 Super
+compartida con un VTuber local: cada MB y cada ciclo cuentan).
 
 ## Propuesta
 
-Un **tema** = una playlist de Wallpaper Engine + reglas de color + widgets + (opcional) el escenario
-de Open-LLM-VTuber con el fondo actual. Eliges el tema; el sistema hace el resto en cada cambio de fondo.
+Una app nativa en Rust, ligera, con una **ventana** que se abre cuando hace falta y un **rotador**
+mínimo en segundo plano:
+
+1. **Ver y elegir fondos**: rejilla con vista previa, título, tipo y etiquetas; un clic lo pone en
+   todas las pantallas o en una.
+2. **Reproducir playlists** de Wallpaper Engine o propias, respetando orden e intervalo.
+3. **Buscar y filtrar** por nombre, tipo (escena, vídeo, web) y etiquetas del Workshop.
+4. **Crear y editar playlists propias**, guardadas aparte.
 
 ## Principios
 
-1. **La fuente de verdad son los archivos de Wallpaper Engine.** Las playlists se crean en Wallpaper
-   Engine; aquí solo se leen. Nunca se escribe en `config.json` de Wallpaper Engine.
-2. **No sustituir lo que ya funciona.** El fondo lo pinta el plugin de KDE; los colores los aplica
-   Plasma con sus propias herramientas (`plasma-apply-colorscheme`, `kdeglobals`). Nada de parches al
-   plugin ni a Plasma.
-3. **Reversible.** Al desactivar un tema, el escritorio vuelve al estado anterior (esquema de color,
-   acento, ajustes del plugin). Se guarda una copia antes de tocar nada.
-4. **Local y ligero.** Sin red, sin telemetría. El demonio no debe gastar CPU/GPU que se note: el fondo
-   animado ya usa la GPU (la 2060 Super también carga el stack VTuber local).
-5. **Funciona sin los extras.** Widgets y VTuber son opcionales; con solo la playlist y los colores ya
-   es útil.
+1. **Los archivos de Wallpaper Engine son de solo lectura.** Nunca se escribe en `config.json` ni en
+   `project.json`. Las playlists propias viven en la config de `wegestor`. Única excepción,
+   pedida por el usuario: **desinstalar** un fondo. Los del Workshop los borra Steam al
+   desuscribirse (wegestor solo abre su página y los oculta); un proyecto propio va a la
+   **papelera** tras confirmarlo. Los que trae Wallpaper Engine no se tocan.
+2. **El fondo lo pinta el plugin.** `wegestor` solo cambia su configuración por la API de scripting
+   de Plasma; nada de parches al plugin.
+3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wegestor restaurar` la
+   devuelve tal cual (fondo, rotación al azar). `detener` solo para la playlist.
+4. **Consumo mínimo.** Sin red, sin telemetría. Objetivos medibles, cumplidos en R8 (ver
+   `estado-implementacion.md`): rotador < 5 MB de RSS y ~0 % de CPU en reposo; ventana < 100 MB con
+   la biblioteca completa; nada residente de la ventana al cerrarla.
+5. **Sin colores ni widgets.** El recoloreado de Plasma, el reloj y el VTuber de la versión Python
+   quedan fuera.
 
-## Fuera de alcance (MVP)
+## Fuera de alcance
 
-- Otros escritorios (GNOME, Hyprland) y `linux-wallpaperengine` como motor. La capa que controla el
-  fondo se diseña cambiable, pero solo se implementa KDE.
-- Editar o crear playlists desde aquí (se hace en Wallpaper Engine).
-- Descargar fondos del Workshop.
-- Extraer colores de los fotogramas en vivo de un fondo animado (se usa la vista previa y el
-  `schemecolor` del proyecto).
-- Windows.
-- Visualizador de audio y letras al nivel del mod de Windhawk (V2).
+- Pintar fondos (eso es del plugin) y otros escritorios distintos de KDE Plasma 6.
+- Descargar del Workshop o suscribirse (se hace en Steam).
+- Editar fondos o sus propiedades (`general.properties`).
+- Recoloreado del escritorio, widgets, integración con Open-LLM-VTuber.
