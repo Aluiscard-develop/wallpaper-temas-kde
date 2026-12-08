@@ -107,6 +107,22 @@ impl Entorno {
     }
 }
 
+/// Apunta lo que se pediría a Steam o a la papelera.
+#[derive(Default)]
+struct SistemaFalso(std::cell::RefCell<Vec<String>>);
+
+impl wegestor::desinstalar::Sistema for SistemaFalso {
+    fn abrir(&self, url: &str) -> nucleo::Resultado<()> {
+        self.0.borrow_mut().push(url.to_owned());
+        Ok(())
+    }
+
+    fn a_la_papelera(&self, ruta: &std::path::Path) -> nucleo::Resultado<()> {
+        self.0.borrow_mut().push(ruta.display().to_string());
+        Ok(())
+    }
+}
+
 /// Slint solo admite iniciar la plataforma una vez por proceso: un único test recorre todo.
 #[test]
 fn interfaz() {
@@ -119,10 +135,12 @@ fn interfaz() {
 fn recorrido_por_la_ventana() {
     let e = Entorno::nuevo();
     let (rutas, escritorios) = (e.rutas.clone(), e.escritorios.clone());
+    let sistema = Rc::new(SistemaFalso::default());
     let (ui, _temporizador) = montar(Opciones {
         rutas: rutas.clone(),
         shell: e.shell(),
         miniaturas: false,
+        sistema: sistema.clone(),
     })
     .unwrap();
     ui.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
@@ -205,6 +223,29 @@ fn recorrido_por_la_ventana() {
     assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
     assert!(!ui.get_hay_respaldo());
     assert_eq!(escritorios.lock().unwrap()[1]["workshop"], "");
+
+    // Desinstalar pide un segundo clic; el del Workshop se oculta y se abre su página de Steam.
+    ElementHandle::find_by_accessible_label(&ui, "Reloj web")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    let boton = || {
+        ElementHandle::find_by_accessible_label(&ui, "Desinstalar")
+            .next()
+            .unwrap()
+    };
+    boton().invoke_accessible_default_action();
+    assert_eq!(
+        titulos(&ui).len(),
+        3,
+        "el primer clic solo pide confirmación"
+    );
+    boton().invoke_accessible_default_action();
+    assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
+    assert!(ui.get_mensaje().contains("Desuscribirse"));
+    assert_eq!(titulos(&ui), ["Bosque", "Ciudad de noche"]);
+    assert_eq!(*sistema.0.borrow(), ["steam://url/CommunityFilePage/333"]);
+    assert_eq!(ui.get_seleccion(), "");
     ui.hide().unwrap();
 }
 

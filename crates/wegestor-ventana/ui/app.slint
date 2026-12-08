@@ -37,6 +37,7 @@ component TarjetaFondo inherits Rectangle {
     callback elegir();
     callback poner();
     callback quitar();
+    callback desinstalar();
 
     border-radius: 8px;
     background: seleccionada ? Palette.accent-background.transparentize(0.7)
@@ -93,6 +94,10 @@ component TarjetaFondo inherits Rectangle {
                 title: "Quitar de esta playlist";
                 enabled: root.se-puede-quitar;
                 activated => { root.quitar(); }
+            }
+            MenuItem {
+                title: "Desinstalar…";
+                activated => { root.desinstalar(); }
             }
         }
         area := TouchArea {
@@ -186,6 +191,7 @@ export component Ventana inherits Window {
     callback abrir-vista(int);
     callback poner(string);
     callback quitar(string);
+    callback desinstalar(string);
     callback anadir-a(int, string);
     callback reproducir();
     callback siguiente();
@@ -201,6 +207,8 @@ export component Ventana inherits Window {
     property <length> ancho-minimo: 170px;
     property <length> separacion: 10px;
     property <bool> confirmar-borrado;
+    // Desinstalar pide un segundo clic; se anula al elegir otro fondo.
+    property <bool> confirmar-desinstalar;
     property <int> destino-anadir;
 
     HorizontalLayout {
@@ -434,9 +442,16 @@ export component Ventana inherits Window {
                         datos: root.tarjetas[self.indice];
                         seleccionada: root.seleccion == self.datos.id;
                         se-puede-quitar: root.vista-propia;
-                        elegir => { root.seleccion = self.datos.id; }
+                        elegir => {
+                            root.seleccion = self.datos.id;
+                            root.confirmar-desinstalar = false;
+                        }
                         poner => { root.poner(self.datos.id); }
                         quitar => { root.quitar(self.datos.id); }
+                        desinstalar => {
+                            root.seleccion = self.datos.id;
+                            root.confirmar-desinstalar = true;
+                        }
                     }
                 }
             }
@@ -470,6 +485,18 @@ export component Ventana inherits Window {
                 if root.seleccion != "" && root.vista-propia: Button {
                     text: "Quitar";
                     clicked => { root.quitar(root.seleccion); }
+                }
+                if root.seleccion != "": Button {
+                    text: root.confirmar-desinstalar ? "¿Seguro? Desinstalar" : "Desinstalar";
+                    accessible-label: "Desinstalar";
+                    clicked => {
+                        if root.confirmar-desinstalar {
+                            root.confirmar-desinstalar = false;
+                            root.desinstalar(root.seleccion);
+                        } else {
+                            root.confirmar-desinstalar = true;
+                        }
+                    }
                 }
             }
         }

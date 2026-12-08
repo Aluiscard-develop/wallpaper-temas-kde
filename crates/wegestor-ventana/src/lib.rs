@@ -24,6 +24,7 @@ use nucleo::{Error, Resultado};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
+use wegestor::desinstalar::{self, Sistema};
 use wegestor::{Servicio, cliente, segundos_monotonos, semilla};
 
 #[allow(unsafe_code, clippy::all, clippy::pedantic)] // código generado por Slint
@@ -40,6 +41,8 @@ pub struct Opciones {
     pub shell: Fabrica,
     /// Generar miniaturas en segundo plano (las pruebas no lo necesitan).
     pub miniaturas: bool,
+    /// Abrir Steam y usar la papelera al desinstalar (las pruebas pasan un doble).
+    pub sistema: Rc<dyn Sistema>,
 }
 
 struct App {
@@ -56,6 +59,7 @@ struct App {
     tarjetas: Rc<VecModel<Tarjeta>>,
     estado: EstadoRotador,
     rotador: bool,
+    sistema: Rc<dyn Sistema>,
 }
 
 thread_local! {
@@ -100,7 +104,7 @@ fn mostrar(ui: &Ventana, resultado: Resultado<String>) {
 }
 
 impl App {
-    fn nueva(rutas: Rutas, shell: Fabrica) -> Self {
+    fn nueva(rutas: Rutas, shell: Fabrica, sistema: Rc<dyn Sistema>) -> Self {
         let mut app = Self {
             rutas,
             shell,
@@ -115,13 +119,14 @@ impl App {
             tarjetas: Rc::new(VecModel::default()),
             estado: EstadoRotador::default(),
             rotador: false,
+            sistema,
         };
         app.recargar_biblioteca();
         app
     }
 
     fn recargar_biblioteca(&mut self) {
-        self.biblioteca = Biblioteca::leer(&self.rutas.carpetas_de_fondos());
+        self.biblioteca = nucleo::desinstalar::biblioteca_visible(&self.rutas);
         self.etiquetas = self
             .biblioteca
             .etiquetas()
@@ -433,6 +438,28 @@ fn conectar(ui: &Ventana) {
     conectar_filtros(ui);
     conectar_reproduccion(ui);
     conectar_playlists(ui);
+    conectar_desinstalar(ui);
+}
+
+fn conectar_desinstalar(ui: &Ventana) {
+    let c = con_ui(ui);
+    ui.on_desinstalar(move |id| {
+        c(&|ui, app| {
+            let r = plasma(&app.rutas, &app.shell)
+                .fondos_puestos()
+                .and_then(|puestos| {
+                    desinstalar::desinstalar(&app.rutas, &id, &puestos, true, &*app.sistema)
+                })
+                .map(|hecho| hecho.mensaje());
+            if r.is_ok() {
+                let _ = cliente::pedir(&app.rutas.socket(), Peticion::Recargar);
+                app.recargar_biblioteca();
+                ui.set_seleccion("".into());
+                app.pintar(ui);
+            }
+            mostrar(ui, r);
+        });
+    });
 }
 
 fn conectar_filtros(ui: &Ventana) {
@@ -683,9 +710,10 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         rutas,
         shell,
         miniaturas: con_miniaturas,
+        sistema,
     } = opciones;
     let ui = Ventana::new()?;
-    let mut app = App::nueva(rutas.clone(), shell.clone());
+    let mut app = App::nueva(rutas.clone(), shell.clone(), sistema);
     let aviso = app.recargar_playlists();
     app.consultar();
     if !app.rotador {

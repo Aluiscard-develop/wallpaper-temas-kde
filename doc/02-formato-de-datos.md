@@ -28,6 +28,16 @@ steam = "~/.local/share/Steam"   # o WEGESTOR_STEAM
 pantallas = "todas"              # todas | 0 | 1 …  (dónde pone el fondo por defecto)
 ```
 
+## Fondos ocultos
+
+`~/.config/wegestor/ocultos.toml`: fondos del Workshop que desinstalaste y que Steam aún no ha
+borrado. No salen en la biblioteca, el selector ni las playlists. Cuando la carpeta desaparece, el
+id se borra solo de la lista. `wegestor mostrar <id>` lo devuelve.
+
+```toml
+ocultos = ["2799397646"]
+```
+
 ## Estado del rotador
 
 `~/.local/state/wegestor/estado.json`. Interno: playlist en curso, posición, historial y la copia de

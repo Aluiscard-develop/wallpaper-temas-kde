@@ -271,7 +271,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
     let ui = Selector::new()?;
     let plasma = plasma(&rutas, &shell);
     let pantalla = pantalla.or_else(|| plasma.pantalla_activa());
-    let biblioteca = Biblioteca::leer(&rutas.carpetas_de_fondos());
+    let biblioteca = nucleo::desinstalar::biblioteca_visible(&rutas);
 
     let mut listas = vec![Lista {
         nombre: "Biblioteca".into(),

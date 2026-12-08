@@ -72,7 +72,7 @@ impl<S: Shell> Servicio<S> {
 
     /// Relee biblioteca y playlists. Un fallo de lectura deja la lista vacía y un aviso.
     pub fn recargar(&mut self) {
-        self.biblioteca = Biblioteca::leer(&self.rutas.carpetas_de_fondos());
+        self.biblioteca = nucleo::desinstalar::biblioteca_visible(&self.rutas);
         let de_we = we::leer_playlists(&self.rutas.config_we()).unwrap_or_else(|e| {
             self.avisos.push(e.to_string());
             Vec::new()

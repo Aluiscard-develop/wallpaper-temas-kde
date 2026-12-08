@@ -307,6 +307,16 @@ impl<S: Shell> Plasma<S> {
         self.shell.evaluar(&script_escribir(&cambios)).map(|_| ())
     }
 
+    /// Ids de los fondos que el plugin tiene puestos ahora.
+    pub fn fondos_puestos(&self) -> Resultado<Vec<String>> {
+        Ok(self
+            .escritorios()?
+            .iter()
+            .filter(|e| e.plugin == PLUGIN)
+            .filter_map(id_de)
+            .collect())
+    }
+
     /// Pantalla donde está el foco ahora mismo, o `None` si no se puede saber.
     pub fn pantalla_activa(&self) -> Option<i32> {
         let salida = salida_activa().ok()?;

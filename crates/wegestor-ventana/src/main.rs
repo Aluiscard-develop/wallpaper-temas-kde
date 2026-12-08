@@ -59,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rutas,
         shell,
         miniaturas: true,
+        sistema: Rc::new(wegestor::desinstalar::SistemaReal),
     })?;
     ventana.run()?;
     Ok(())

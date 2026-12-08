@@ -21,6 +21,9 @@ Biblioteca:
   wegestor playlists [-d]
   wegestor poner <id> [--pantalla N]        pone un fondo (todas las pantallas por defecto)
   wegestor restaurar                         vuelve al fondo y ajustes de antes de usar wegestor
+  wegestor desinstalar <id> [--si]           Workshop: lo oculta y abre Steam para desuscribirte;
+                                             proyecto propio: a la papelera (pide --si)
+  wegestor mostrar <id>                      vuelve a mostrar un fondo oculto
 
 Playlists (necesitan el rotador en marcha):
   wegestor reproducir <playlist> [--we|--propia] [--pantalla N]
@@ -58,12 +61,19 @@ fn error_args(e: lexopt::Error) -> Error {
     Error::usuario(format!("{e} (mira: wegestor --ayuda)"))
 }
 
-fn servicio(rutas: &Rutas) -> Servicio<PlasmaDbus> {
+fn plasma_en(rutas: &Rutas) -> Plasma<PlasmaDbus> {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
-    let plasma = Plasma::nuevo(PlasmaDbus, rutas.global_del_plugin(), home);
-    Servicio::nuevo(rutas.clone(), plasma, Box::new(Xorshift::nuevo(semilla())))
+    Plasma::nuevo(PlasmaDbus, rutas.global_del_plugin(), home)
+}
+
+fn servicio(rutas: &Rutas) -> Servicio<PlasmaDbus> {
+    Servicio::nuevo(
+        rutas.clone(),
+        plasma_en(rutas),
+        Box::new(Xorshift::nuevo(semilla())),
+    )
 }
 
 /// Por el rotador si está en marcha; si no, directamente (solo para órdenes que no lo necesitan).
@@ -156,6 +166,14 @@ fn ejecutar() -> Resultado<()> {
         "restaurar" => {
             pedir_o_local(&rutas, Peticion::Restaurar)?;
             println!("Fondo y ajustes del plugin restaurados.");
+            Ok(())
+        }
+        "desinstalar" => desinstalar(&rutas, &mut args),
+        "mostrar" => {
+            let id = texto(&mut args)?;
+            wegestor::desinstalar::mostrar(&rutas, &id)?;
+            let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
+            println!("El fondo {id} vuelve a verse.");
             Ok(())
         }
         "reproducir" => reproducir(&rutas, &mut args),
@@ -377,6 +395,36 @@ fn poner(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
             pantalla: en,
         },
     )?);
+    Ok(())
+}
+
+fn desinstalar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    let mut id = None;
+    let mut si = false;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("si") => si = true,
+            Value(v) if id.is_none() => id = Some(v.string().map_err(error_args)?),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    let id = id.ok_or_else(|| Error::usuario("falta el id del fondo"))?;
+    let puestos = plasma_en(rutas).fondos_puestos()?;
+    let hecho = wegestor::desinstalar::desinstalar(
+        rutas,
+        &id,
+        &puestos,
+        si,
+        &wegestor::desinstalar::SistemaReal,
+    )
+    .map_err(|e| match e {
+        Error::Usuario(t) if t.contains("papelera") => {
+            Error::usuario(format!("{t} (repite con --si)"))
+        }
+        otro => otro,
+    })?;
+    let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
+    println!("{}", hecho.mensaje());
     Ok(())
 }
 

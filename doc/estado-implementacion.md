@@ -13,10 +13,11 @@
 | R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
 | R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
 | R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido rechazado, puesto rechazado, poda); botón de la ventana con doble clic. En la PC: rechazo de un incluido, `mostrar`, y un Workshop real (ver nota) |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
---workspace` → 37 pruebas en verde (núcleo 21, kde 7, servicio y socket 6, miniaturas 2, interfaz 1
+--workspace` → 40 pruebas en verde (núcleo 23, kde 7, servicio y socket 7, miniaturas 2, interfaz 1
 con dos recorridos).
 
 ### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)
@@ -37,6 +38,13 @@ con dos recorridos).
   renderizador por software gasta 5 veces menos memoria que femtovg con el driver de NVIDIA.
 - El backend de pruebas de Slint necesita `with_debug_info(true)` (solo en debug) para encontrar
   elementos por etiqueta accesible, y solo se puede iniciar una vez por proceso.
+
+### Nota de la prueba de R10 en la PC (2026-12-08)
+
+Al probar «no se desinstala lo que está puesto» se usó un id que ya no estaba en pantalla (la
+rotación al azar del plugin lo había cambiado), así que `desinstalar` ocultó «Doom Marine» y abrió
+su página de Steam. Se deshizo con `wegestor mostrar 2799397646`; los archivos no se tocaron. Ese
+caso queda cubierto por la prueba automática, no en vivo.
 
 ### Pendiente de probar a mano
 

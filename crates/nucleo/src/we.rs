@@ -303,6 +303,14 @@ impl Biblioteca {
         Self::nueva(fondos)
     }
 
+    /// La misma biblioteca sin los fondos indicados.
+    #[must_use]
+    pub fn sin(self, quitar: &std::collections::BTreeSet<String>) -> Self {
+        let mut fondos = self.fondos;
+        fondos.retain(|f| !quitar.contains(&f.id));
+        Self::nueva(fondos)
+    }
+
     pub fn fondos(&self) -> &[Fondo] {
         &self.fondos
     }

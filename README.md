@@ -17,6 +17,9 @@ es la app para gestionarlos:
   lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra.
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
   como filtro al azar), y **playlists propias** creadas desde la ventana.
+- **Desinstalar fondos** desde la ventana (menú de la tarjeta o botón, con confirmación) o con
+  `wegestor desinstalar <id>`: los del Workshop se ocultan y se abre su página de Steam para
+  desuscribirte; tus proyectos propios van a la papelera.
 - **Reversible**: «Restaurar escritorio» (o `wegestor restaurar`) devuelve el fondo y los ajustes
   del plugin que había antes de usarlo.
 
@@ -49,6 +52,8 @@ wegestor poner 2799397646 --pantalla 1
 wegestor reproducir Fondoslinux [--we|--propia] [--pantalla N]
 wegestor siguiente | anterior | detener | estado
 wegestor propia crear Noches && wegestor propia anadir Noches 2799397646 1616446193
+wegestor desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
+wegestor mostrar 2799397646                      # si al final no te desuscribiste
 wegestor restaurar
 ```
 

@@ -105,6 +105,18 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
 - Habla con el rotador por el socket; si no está, poner un fondo suelto funciona igual (llama a
   `kde` directamente).
 
+### Desinstalar
+
+`wegestor::desinstalar` mira de qué carpeta viene el fondo (`nucleo::desinstalar::procedencia`):
+- **Workshop**: se añade a `ocultos.toml` y se abre `steam://url/CommunityFilePage/<id>` con
+  `xdg-open`. Borrar la carpeta no sirve: Steam la vuelve a descargar mientras sigas suscrito.
+- **Proyecto propio** (`projects/myprojects`): `gio trash` (o `kioclient move … trash:/`), solo con
+  confirmación (`--si` en la CLI, segundo clic en la ventana).
+- **Incluido** (`projects/defaultprojects`): no se permite.
+
+No se desinstala un fondo que esté puesto en alguna pantalla. Abrir Steam y la papelera van tras
+el trait `Sistema`, así las pruebas no tocan nada real.
+
 ### Selector (atajo de teclado)
 
 `wegestor-ventana --selector` abre a pantalla completa un carrusel de tarjetas inclinadas: el fondo

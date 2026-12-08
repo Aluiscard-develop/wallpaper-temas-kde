@@ -43,6 +43,9 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R10 — Desinstalar fondos (pedido tras R9)
+- Workshop: ocultar y abrir Steam para desuscribirse. Propios: a la papelera con confirmación.
+
 ### R9 — Selector con atajo (pedido durante R8)
 - `wegestor-ventana --selector`: carrusel a pantalla completa en la pantalla activa, manejado con el
   teclado. Atajo global Ctrl+Alt+Mayús+W.

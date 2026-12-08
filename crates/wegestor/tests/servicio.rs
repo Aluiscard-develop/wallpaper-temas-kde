@@ -320,3 +320,104 @@ fn rotador_por_socket() {
         None
     );
 }
+
+/// Registra lo que se pediría al sistema en vez de abrir Steam o tocar la papelera.
+#[derive(Default)]
+struct SistemaFalso(Mutex<Vec<String>>);
+
+impl wegestor::desinstalar::Sistema for SistemaFalso {
+    fn abrir(&self, url: &str) -> Resultado<()> {
+        self.0.lock().unwrap().push(url.to_owned());
+        Ok(())
+    }
+
+    fn a_la_papelera(&self, ruta: &Path) -> Resultado<()> {
+        std::fs::remove_dir_all(ruta).unwrap();
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("papelera {}", ruta.file_name().unwrap().display()));
+        Ok(())
+    }
+}
+
+#[test]
+fn desinstalar_fondos() {
+    use nucleo::desinstalar::biblioteca_visible;
+    use wegestor::desinstalar::{Desinstalado, desinstalar, mostrar};
+
+    let e = Entorno::nuevo();
+    let we = e.rutas.wallpaper_engine();
+    proyecto(
+        &we.join("projects/myprojects/mio"),
+        "Mío",
+        "scene",
+        "scene.json",
+    );
+    proyecto(
+        &we.join("projects/defaultprojects/base"),
+        "Base",
+        "scene",
+        "scene.json",
+    );
+    let sistema = SistemaFalso::default();
+    let ids = || -> Vec<String> {
+        biblioteca_visible(&e.rutas)
+            .fondos()
+            .iter()
+            .map(|f| f.id.clone())
+            .collect()
+    };
+    assert_eq!(ids().len(), 5);
+
+    let puesto = ["111".to_owned()];
+    let r = desinstalar(&e.rutas, "111", &puesto, true, &sistema);
+    assert!(r.unwrap_err().texto().contains("está puesto"));
+
+    let r = desinstalar(&e.rutas, "222", &puesto, false, &sistema).unwrap();
+    assert_eq!(
+        r,
+        Desinstalado::EnSteam {
+            titulo: "Vídeo".into()
+        }
+    );
+    assert!(!ids().contains(&"222".to_owned()), "se oculta al momento");
+    assert!(
+        desinstalar(&e.rutas, "222", &[], true, &sistema).is_err(),
+        "ya no está visible"
+    );
+
+    let r = desinstalar(&e.rutas, "mio", &[], false, &sistema);
+    assert!(
+        r.unwrap_err().texto().contains("papelera"),
+        "pide confirmación"
+    );
+    let r = desinstalar(&e.rutas, "mio", &[], true, &sistema).unwrap();
+    assert_eq!(
+        r,
+        Desinstalado::Papelera {
+            titulo: "Mío".into()
+        }
+    );
+    let r = desinstalar(&e.rutas, "base", &[], true, &sistema);
+    assert!(
+        r.unwrap_err()
+            .texto()
+            .contains("viene con Wallpaper Engine")
+    );
+    assert_eq!(
+        *sistema.0.lock().unwrap(),
+        ["steam://url/CommunityFilePage/222", "papelera mio"]
+    );
+
+    mostrar(&e.rutas, "222").unwrap();
+    assert!(ids().contains(&"222".to_owned()));
+    assert!(mostrar(&e.rutas, "222").is_err());
+
+    // Cuando Steam borra la carpeta, la lista de ocultos lo olvida sola.
+    desinstalar(&e.rutas, "333", &[], false, &sistema).unwrap();
+    std::fs::remove_dir_all(e.rutas.carpetas_de_fondos()[0].join("333")).unwrap();
+    assert_eq!(ids().len(), 3);
+    let texto = std::fs::read_to_string(e.rutas.ocultos()).unwrap();
+    assert!(!texto.contains("333"), "{texto}");
+}

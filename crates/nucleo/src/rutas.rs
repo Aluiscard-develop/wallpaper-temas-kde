@@ -66,6 +66,10 @@ impl Rutas {
         ]
     }
 
+    pub fn ocultos(&self) -> PathBuf {
+        self.config.join("ocultos.toml")
+    }
+
     pub fn playlists_propias(&self) -> PathBuf {
         self.config.join("playlists.toml")
     }
