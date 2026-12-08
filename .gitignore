@@ -1,16 +1,6 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-.mypy_cache/
-.pytest_cache/
-.ruff_cache/
-dist/
-build/
-*.egg-info/
+# Rust
+/target/
 
 # Local
 .env
-*.local.yaml
 .claude/settings.local.json
-.hypothesis/

@@ -1,5 +1,5 @@
 # CI de wallpaper-temas-kde (Normas/estandares/17-ci-y-github.md).
-# pruebas = el gate de Normas/practicas/25-python.md; si es push a develop y pasa, main avanza.
+# pruebas = el gate de CLAUDE.md (Rust); si es push a develop y pasa, main avanza.
 name: CI
 
 on:
@@ -38,30 +38,22 @@ jobs:
           fi
           echo "solo_docs=$solo" >> "$GITHUB_OUTPUT"
           echo "Solo docs: $solo" >> "$GITHUB_STEP_SUMMARY"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses:      - name: Dependencias del sistema (Slint)
         if: steps.cambios.outputs.solo_docs != 'true'
-        with:
-          python-version: "3.12"
-      - name: Dependencias
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfontconfig-dev libxkbcommon-dev >/dev/null
+      - name: Rust estable
         if: steps.cambios.outputs.solo_docs != 'true'
-        run: uv sync --locked
+        run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
       - name: Gate
         if: steps.cambios.outputs.solo_docs != 'true'
         run: |
-          uv run ruff format --check .
-          uv run ruff check .
-          uv run mypy
-          uv run pytest -q
-      - name: QML (sintaxis)
-        if: steps.cambios.outputs.solo_docs != 'true'
-        run: |
-          if ls plasmoid/*/contents/ui/*.qml >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq qt6-declarative-dev-tools >/dev/null
-            /usr/lib/qt6/bin/qmllint --compiler disable --unqualified disable --import disable plasmoid/*/contents/ui/*.qml
-          fi
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
 
-  promover:
-    needs: pruebas
+   needs: pruebas
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 5

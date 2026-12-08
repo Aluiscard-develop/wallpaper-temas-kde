@@ -1,15 +1,17 @@
 # CLAUDE.md — wallpaper-temas-kde
 
-En transición a Rust (ADR 0002); hasta el Hito R0 el código es la versión Python: demonio + CLI en Python y plasmoid QML para KDE Plasma 6 (Linux): convierte una playlist de
-Wallpaper Engine en un tema que rota fondos, recolorea Plasma y adapta widgets por fondo. Español.
+Gestor ligero de Wallpaper Engine para KDE Plasma 6 (Linux) en Rust: ver, filtrar y poner fondos,
+rotar playlists de Wallpaper Engine o propias. Programa `wegestor` (nombre provisional, P-01).
+Español en código, commits y docs.
 
 ## Normas comunes
 
 @../Normas/estandares/10-estandares-generales.md
 @../Normas/estandares/11-git-y-commits.md
 @../Normas/estandares/12-calidad-y-verificacion.md
-@../Normas/practicas/25-python.md
 @../Normas/estandares/16-canario.md
+
+No hay guía de Rust en `Normas/practicas/` (P-07); mientras tanto rigen las reglas de abajo.
 
 ## Fuente de verdad
 
@@ -19,16 +21,19 @@ Wallpaper Engine en un tema que rota fondos, recolorea Plasma y adapta widgets p
 ## Reglas de este proyecto
 
 - Nunca escribir en archivos de Wallpaper Engine (`config.json`, `project.json`): solo lectura.
-- Núcleo puro (`we`, `tema`, `paleta`, `esquema_kde`, `reproductor`) sin subprocesos ni red;
-  lo que toca el sistema va en `motor_kde`, `aplicadores` y `daemon`, detrás de `Protocol`.
-- Todo cambio al escritorio debe poder deshacerse: se guarda copia en el estado antes de tocar.
-- Acento de KDE: escribir `AccentColor` en `kdeglobals` **antes** de `plasma-apply-colorscheme`,
-  o el esquema lo pisa (comprobado en Hito 0). Alternar los nombres `WallpaperTemasA/B` para forzar
-  la recarga.
-- Las pruebas nunca llaman a `qdbus6` ni a `plasma-apply-colorscheme` reales: usan dobles.
+- `nucleo` es puro: sin procesos, D-Bus ni red (solo lee/escribe sus propios archivos). El escritorio
+  se toca solo desde `kde`, detrás del trait `Shell`; las pruebas usan dobles y nunca llaman a
+  plasmashell.
+- Todo cambio al escritorio debe poder deshacerse: el respaldo del plugin se guarda antes del primer
+  cambio y `wegestor restaurar` lo devuelve.
+- Consumo: el rotador no carga nada de la interfaz y no lanza hilos ni runtimes que no necesite.
+  Cualquier cambio que suba su RSS (hoy ~4 MB) se mide y se anota en `estado-implementacion.md`.
+- Clippy en `pedantic` con `-D warnings`; un `#[allow]` lleva comentario con el porqué.
 
 ## Entorno
 
-- Python 3.12+ con uv. Gate: `uv run ruff format --check . && uv run ruff check . && uv run mypy && uv run pytest -q`
-- Un test: `uv run pytest tests/test_we.py -q`
-- Plasmoid: `kpackagetool6 -t Plasma/Applet -u plasmoid/com.github.aluiscard.temas` (o `-i` la primera vez).
+- Rust estable (edición 2024). Gate:
+  `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+- Un crate: `cargo test -p nucleo`
+- Probar en el escritorio: `cargo build --release` y `target/release/wegestor …`; dejar siempre el
+  escritorio como estaba con `wegestor restaurar`.
