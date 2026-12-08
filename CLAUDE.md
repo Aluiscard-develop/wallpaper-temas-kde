@@ -1,6 +1,6 @@
 # CLAUDE.md — wallpaper-temas-kde
 
-Demonio + CLI en Python y plasmoid QML para KDE Plasma 6 (Linux): convierte una playlist de
+En transición a Rust (ADR 0002); hasta el Hito R0 el código es la versión Python: demonio + CLI en Python y plasmoid QML para KDE Plasma 6 (Linux): convierte una playlist de
 Wallpaper Engine en un tema que rota fondos, recolorea Plasma y adapta widgets por fondo. Español.
 
 ## Normas comunes
@@ -13,7 +13,7 @@ Wallpaper Engine en un tema que rota fondos, recolorea Plasma y adapta widgets p
 
 ## Fuente de verdad
 
-- `doc/00-vision-y-principios.md`, `doc/01-arquitectura.md`, `doc/02-formato-de-tema.md`,
+- `doc/00-vision-y-principios.md`, `doc/01-arquitectura.md`, `doc/02-formato-de-datos.md`,
   `doc/05-roadmap-mvp.md`, `doc/estado-implementacion.md`, `doc/adr/`.
 
 ## Reglas de este proyecto

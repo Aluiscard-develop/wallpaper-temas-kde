@@ -1,0 +1,43 @@
+# Formato de datos
+
+## Playlists propias
+
+`~/.config/wegestor/playlists.toml`. Las crea y edita la ventana; también se pueden escribir a mano.
+
+```toml
+[[playlist]]
+nombre = "Noches"
+intervalo_min = 30          # 1–1440
+orden = "aleatorio"         # aleatorio | secuencial
+fondos = ["2799397646", "1616446193", "3336571356"]   # ids del Workshop
+```
+
+Reglas:
+
+- `nombre` único entre las propias. Si coincide con una de Wallpaper Engine, en la CLI se elige con
+  `--propia`/`--we`.
+- Un id que ya no está instalado se conserva (por si vuelve) y se salta al reproducir.
+- Se escribe de forma atómica (archivo temporal + renombrar).
+
+## Configuración
+
+`~/.config/wegestor/config.toml`, todo opcional:
+
+```toml
+steam = "~/.local/share/Steam"   # o WEGESTOR_STEAM
+pantallas = "todas"              # todas | 0 | 1 …  (dónde pone el fondo por defecto)
+```
+
+## Estado del rotador
+
+`~/.local/state/wegestor/estado.json`. Interno: playlist en curso, posición, historial y la copia de
+la configuración del plugin para restaurar. No se edita a mano.
+
+## Protocolo del socket
+
+`$XDG_RUNTIME_DIR/wegestor.sock`, un objeto JSON por línea.
+
+- Petición: `{"id": 1, "accion": "reproducir", "playlist": "Noches", "origen": "propia"}`
+- Respuesta: `{"id": 1, "ok": true, "datos": {...}}` o `{"id": 1, "ok": false, "error": "..."}`
+- Acciones: `estado`, `poner` (fondo, pantalla), `reproducir`, `siguiente`, `anterior`, `detener`,
+  `recargar` (tras editar playlists).
