@@ -10,4 +10,4 @@
 | P-06 | ¿Icono en la bandeja? | No: el selector con atajo cubre el acceso rápido | abierta |
 | P-07 | Guía de prácticas de Rust en `Normas/practicas/` | Mientras tanto, reglas en el `CLAUDE.md` del proyecto | abierta |
 | P-08 | ¿Arrancar el rotador con la sesión? | `instalar.sh` lo instala sin activarlo; se activa con `systemctl --user enable --now wegestor` | abierta |
-| P-09 | Selector con más estilos (rejilla, hexágonos) | Solo carrusel en el MVP | abierta |
+| P-09 | Selector con más estilos (rejilla, hexágonos) | Solo carrusel de tarjetas inclinadas en el MVP | abierta |

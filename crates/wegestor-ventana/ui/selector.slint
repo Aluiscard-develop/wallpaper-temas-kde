@@ -31,6 +31,7 @@ export component Selector inherits Window {
     in property <[Carta]> cartas;
     in property <int> actual;
     in property <image> fondo;
+    in property <image> carta-grande;
     in property <string> lista: "Biblioteca";
     in property <string> pantalla;
     in property <string> mensaje;
@@ -44,7 +45,15 @@ export component Selector inherits Window {
     property <length> alto-grande: self.ancho-grande * 9 / 16;
     property <length> ancho-chico: self.ancho-grande * 0.24;
     property <length> alto-chico: self.alto-grande * 0.86;
-    property <length> separacion: 14px;
+    property <length> separacion: 12px;
+    // Igual que `INCLINACION` en miniaturas.rs: el borde de arriba se corre 0,2 veces el alto.
+    property <float> inclinacion: 0.2;
+    property <length> corrimiento-grande: self.alto-grande * self.inclinacion;
+    property <length> corrimiento-chico: self.alto-chico * self.inclinacion;
+    // Ancho de una tarjeta lateral a media altura, que es donde se miden las separaciones.
+    property <length> paso: self.ancho-chico - self.corrimiento-chico + self.separacion;
+    property <length> borde-derecho: self.centro-x + self.ancho-grande / 2 - self.corrimiento-grande / 2;
+    property <length> borde-izquierdo: self.centro-x - self.ancho-grande / 2 + self.corrimiento-grande / 2;
     property <length> centro-x: root.width / 2;
     property <length> centro-y: root.height * 0.45;
 
@@ -67,7 +76,9 @@ export component Selector inherits Window {
         clicked => { foco.focus(); }
     }
 
-    for c[i] in root.cartas: Rectangle {
+    // Tarjetas inclinadas: la imagen ya viene recortada en paralelogramo (miniaturas.rs) y aquí
+    // solo se colocan de modo que los bordes inclinados queden paralelos y a la misma distancia.
+    for c[i] in root.cartas: tarjeta := Rectangle {
         property <int> rel: i - root.actual;
         property <int> dist: abs(self.rel);
         property <bool> grande: self.rel == 0;
@@ -75,25 +86,27 @@ export component Selector inherits Window {
         width: self.grande ? root.ancho-grande : root.ancho-chico;
         height: self.grande ? root.alto-grande : root.alto-chico;
         x: self.grande ? root.centro-x - root.ancho-grande / 2
-            : self.rel > 0 ? root.centro-x + root.ancho-grande / 2 + root.separacion + (self.rel - 1) * (root.ancho-chico + root.separacion)
-            : root.centro-x - root.ancho-grande / 2 - root.separacion - root.ancho-chico - (self.dist - 1) * (root.ancho-chico + root.separacion);
+            : self.rel > 0 ? root.borde-derecho + root.separacion + (self.rel - 1) * root.paso - root.corrimiento-chico / 2
+            : root.borde-izquierdo - root.separacion - (self.dist - 1) * root.paso - root.ancho-chico + root.corrimiento-chico / 2;
         y: root.centro-y - self.height / 2;
-        opacity: self.grande ? 1 : max(0.2, 0.95 - self.dist * 0.11);
-        border-radius: 12px;
-        clip: true;
-        background: #1b1f2a;
+        opacity: self.grande ? 1 : max(0.25, 1 - self.dist * 0.1);
         animate x, width, height, opacity { duration: 220ms; easing: ease-out; }
 
         Image {
             width: parent.width;
             height: parent.height;
-            source: parent.grande ? root.fondo : c.miniatura;
-            image-fit: cover;
+            source: parent.grande ? root.carta-grande : c.miniatura;
+            image-fit: fill;
         }
-        Rectangle {
-            border-radius: 12px;
-            border-width: parent.grande ? 3px : 1px;
-            border-color: parent.grande ? #ffffffe0 : #ffffff30;
+        if tarjeta.grande: Path {
+            width: tarjeta.width;
+            height: tarjeta.height;
+            // Coordenadas en píxeles lógicos: así el marco coincide con el recorte de la imagen.
+            viewbox-width: tarjeta.width / 1px;
+            viewbox-height: tarjeta.height / 1px;
+            stroke: #ffffffe8;
+            stroke-width: 3px;
+            commands: "M \{root.corrimiento-grande / 1px} 1.5 L \{tarjeta.width / 1px - 1.5} 1.5 L \{(tarjeta.width - root.corrimiento-grande) / 1px} \{tarjeta.height / 1px - 1.5} L 1.5 \{tarjeta.height / 1px - 1.5} Z";
         }
         TouchArea {
             mouse-cursor: pointer;

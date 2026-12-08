@@ -107,8 +107,10 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
 
 ### Selector (atajo de teclado)
 
-`wegestor-ventana --selector` abre a pantalla completa un carrusel con el fondo elegido en grande y
-los vecinos a los lados. Para saber la **pantalla activa** se cruzan tres fuentes por posición:
+`wegestor-ventana --selector` abre a pantalla completa un carrusel de tarjetas inclinadas: el fondo
+elegido en grande y los vecinos a los lados. El renderizador por software de Slint no admite
+transformaciones, así que el paralelogramo se recorta en la propia imagen (alfa) al generar la
+miniatura, en `miniaturas/inclinadas/`; solo se cargan las ~19 tarjetas cercanas al centro. Para saber la **pantalla activa** se cruzan tres fuentes por posición:
 `org.kde.KWin.activeOutputName` (D-Bus) da la salida con el foco, `kscreen-doctor -j` su posición,
 y `screenGeometry(i)` en el scripting de Plasma la de cada pantalla. Si falla, actúa en todas.
 El atajo es un servicio de kglobalaccel (`[services][wegestor-selector.desktop] _launch`), que

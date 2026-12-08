@@ -2,10 +2,12 @@
 //! pantalla donde está el foco.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc;
 
+use image::RgbaImage;
 use nucleo::propias::{self, Propias};
 use nucleo::protocolo::Peticion;
 use nucleo::rutas::Rutas;
@@ -16,6 +18,9 @@ use wegestor::cliente;
 
 use crate::interfaz::{Carta, Selector};
 use crate::{Fabrica, atender_local, miniaturas, plasma};
+
+/// Tarjetas a cada lado del centro que tienen imagen cargada (el .slint muestra 8).
+const ALCANCE: usize = 9;
 
 pub struct OpcionesSelector {
     pub rutas: Rutas,
@@ -31,6 +36,12 @@ struct Lista {
     ids: Vec<String>,
 }
 
+/// Vista previa del centro: entera para el fondo y recortada en tarjeta inclinada.
+struct Grande {
+    fondo: Image,
+    carta: Image,
+}
+
 struct Estado {
     rutas: Rutas,
     shell: Fabrica,
@@ -40,8 +51,12 @@ struct Estado {
     actual: usize,
     pantalla: Option<i32>,
     cartas: Rc<VecModel<Carta>>,
-    miniaturas: HashMap<String, Image>,
-    grandes: HashMap<String, Image>,
+    /// Tarjetas inclinadas cargadas: solo las cercanas al centro, para no tener 100 en memoria.
+    inclinadas: HashMap<String, Image>,
+    /// Ya pedidas al hilo que genera las que faltan en caché.
+    pedidas: HashSet<String>,
+    generador: Option<mpsc::Sender<(String, PathBuf)>>,
+    grandes: HashMap<String, Grande>,
 }
 
 thread_local! {
@@ -52,20 +67,31 @@ fn con_estado<R>(f: impl FnOnce(&mut Estado) -> R) -> Option<R> {
     SELECTOR.with(|e| e.borrow_mut().as_mut().map(f))
 }
 
-/// Vista previa a tamaño completo (primer fotograma) para la carta del centro y el fondo.
-fn imagen_grande(ruta: &PathBuf) -> Option<Image> {
-    let rgba = image::open(ruta).ok()?.to_rgba8();
-    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+fn imagen(rgba: &RgbaImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         rgba.as_raw(),
         rgba.width(),
         rgba.height(),
-    );
-    Some(Image::from_rgba8(buffer))
+    ))
+}
+
+/// Vista previa del centro (primer fotograma): entera para el fondo y en tarjeta inclinada.
+fn grande(ruta: &PathBuf) -> Option<Grande> {
+    let original = image::open(ruta).ok()?;
+    let carta = imagen(&miniaturas::inclinar(&original, miniaturas::GRANDE));
+    Some(Grande {
+        fondo: imagen(&original.to_rgba8()),
+        carta,
+    })
 }
 
 impl Estado {
     fn ids(&self) -> &[String] {
         &self.listas[self.lista].ids
+    }
+
+    fn previa(&self, id: &str) -> Option<PathBuf> {
+        self.biblioteca.por_id(id)?.vista_previa.clone()
     }
 
     fn carta(&self, id: &str) -> Option<Carta> {
@@ -74,7 +100,7 @@ impl Estado {
             id: id.into(),
             titulo: f.titulo.as_str().into(),
             tipo: f.tipo.nombre().into(),
-            miniatura: self.miniaturas.get(id).cloned().unwrap_or_default(),
+            miniatura: self.inclinadas.get(id).cloned().unwrap_or_default(),
         })
     }
 
@@ -87,36 +113,79 @@ impl Estado {
 
     fn pintar_actual(&self, ui: &Selector) {
         ui.set_actual(i32::try_from(self.actual).unwrap_or(0));
-        let id = self.ids().get(self.actual).cloned();
-        let fondo = id
-            .as_deref()
-            .and_then(|id| self.grandes.get(id).or_else(|| self.miniaturas.get(id)));
-        ui.set_fondo(fondo.cloned().unwrap_or_default());
+        let g = self
+            .ids()
+            .get(self.actual)
+            .and_then(|id| self.grandes.get(id));
+        ui.set_fondo(g.map(|g| g.fondo.clone()).unwrap_or_default());
+        ui.set_carta_grande(g.map(|g| g.carta.clone()).unwrap_or_default());
     }
 
-    /// Carga la vista previa grande del actual y de sus vecinos inmediatos (las que se ven).
+    fn cerca(&self, id: &str) -> Option<usize> {
+        let desde = self.actual.saturating_sub(ALCANCE);
+        let hasta = (self.actual + ALCANCE + 1).min(self.ids().len());
+        (desde..hasta).find(|&i| self.ids()[i] == id)
+    }
+
+    fn poner_inclinada(&mut self, fila: usize, id: String, img: Image) {
+        if let Some(mut c) = self.cartas.row_data(fila) {
+            c.miniatura = img.clone();
+            self.cartas.set_row_data(fila, c);
+        }
+        self.inclinadas.insert(id, img);
+    }
+
+    /// Imagen de la tarjeta del centro y de las cercanas: de la caché si están, si no se piden al
+    /// hilo generador. Se sueltan las que se alejaron.
     fn precargar(&mut self) {
-        let ids = self.ids();
-        let desde = self.actual.saturating_sub(1);
-        let hasta = (self.actual + 2).min(ids.len());
-        let cercanos: Vec<String> = ids[desde..hasta].to_vec();
-        for id in cercanos {
-            if self.grandes.contains_key(&id) {
-                continue;
-            }
-            if let Some(img) = self
-                .biblioteca
-                .por_id(&id)
-                .and_then(|f| f.vista_previa.as_ref())
-                .and_then(imagen_grande)
+        let desde = self.actual.saturating_sub(ALCANCE);
+        let hasta = (self.actual + ALCANCE + 1).min(self.ids().len());
+        let cercanas: Vec<String> = self.ids()[desde..hasta].to_vec();
+
+        let lejanas: Vec<String> = self
+            .inclinadas
+            .keys()
+            .filter(|id| !cercanas.contains(id))
+            .cloned()
+            .collect();
+        for id in lejanas {
+            self.inclinadas.remove(&id);
+            if let Some(fila) = self.ids().iter().position(|i| *i == id)
+                && let Some(mut c) = self.cartas.row_data(fila)
             {
-                self.grandes.insert(id, img);
+                c.miniatura = Image::default();
+                self.cartas.set_row_data(fila, c);
             }
         }
-        // Solo se guardan unas pocas: cada una ocupa hasta 4 MB.
-        if self.grandes.len() > 12 {
-            let actual = self.ids().get(self.actual).cloned();
-            self.grandes.retain(|id, _| Some(id) == actual.as_ref());
+
+        let cache = self.rutas.miniaturas();
+        for (fila, id) in (desde..).zip(cercanas) {
+            if self.inclinadas.contains_key(&id) {
+                continue;
+            }
+            let Some(previa) = self.previa(&id) else {
+                continue;
+            };
+            let guardada =
+                miniaturas::en_cache(&miniaturas::cache_inclinadas(&cache), &id, &previa);
+            if let Some(rgba) = guardada {
+                self.poner_inclinada(fila, id, imagen(&rgba));
+            } else if let Some(generador) = &self.generador
+                && self.pedidas.insert(id.clone())
+            {
+                let _ = generador.send((id, previa));
+            }
+        }
+
+        if let Some(id) = self.ids().get(self.actual).cloned()
+            && !self.grandes.contains_key(&id)
+            && let Some(g) = self.previa(&id).as_ref().and_then(grande)
+        {
+            // Cada una ocupa hasta 4 MB: se guardan solo las últimas vistas.
+            if self.grandes.len() >= 6 {
+                self.grandes.clear();
+            }
+            self.grandes.insert(id, g);
         }
     }
 
@@ -137,8 +206,10 @@ impl Estado {
         let i = (i32::try_from(self.lista).unwrap_or(0) + paso).rem_euclid(n);
         self.lista = usize::try_from(i).unwrap_or(0);
         self.actual = 0;
-        self.precargar();
+        self.inclinadas.clear();
         self.pintar_lista(ui);
+        self.precargar();
+        self.pintar_actual(ui);
     }
 
     fn poner(&self, todas: bool) -> Resultado<()> {
@@ -158,13 +229,14 @@ impl Estado {
     }
 }
 
-fn cargar_miniaturas(ui: &Selector, pendientes: Vec<(String, PathBuf)>, cache: PathBuf) {
-    let debil = ui.as_weak();
-    let _ = std::thread::Builder::new()
+/// Hilo que genera las tarjetas inclinadas que faltan en caché, en el orden en que se piden.
+fn generador(cache: PathBuf) -> Option<mpsc::Sender<(String, PathBuf)>> {
+    let (enviar, recibir) = mpsc::channel::<(String, PathBuf)>();
+    std::thread::Builder::new()
         .name("miniaturas".into())
         .spawn(move || {
-            for (id, previa) in pendientes {
-                let Some(rgba) = miniaturas::miniatura(&cache, &id, &previa) else {
+            for (id, previa) in recibir {
+                let Some(rgba) = miniaturas::inclinada(&cache, &id, &previa) else {
                     continue;
                 };
                 let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
@@ -172,29 +244,21 @@ fn cargar_miniaturas(ui: &Selector, pendientes: Vec<(String, PathBuf)>, cache: P
                     rgba.width(),
                     rgba.height(),
                 );
-                let debil = debil.clone();
                 let enviado = slint::invoke_from_event_loop(move || {
-                    if debil.upgrade().is_none() {
-                        return;
-                    }
-                    let imagen = Image::from_rgba8(buffer);
                     con_estado(|e| {
-                        for i in 0..e.cartas.row_count() {
-                            if let Some(mut c) = e.cartas.row_data(i)
-                                && c.id == id.as_str()
-                            {
-                                c.miniatura = imagen.clone();
-                                e.cartas.set_row_data(i, c);
-                            }
+                        e.pedidas.remove(&id);
+                        if let Some(fila) = e.cerca(&id) {
+                            e.poner_inclinada(fila, id, Image::from_rgba8(buffer));
                         }
-                        e.miniaturas.insert(id, imagen);
                     });
                 });
                 if enviado.is_err() {
                     return;
                 }
             }
-        });
+        })
+        .ok()?;
+    Some(enviar)
 }
 
 pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::PlatformError> {
@@ -239,26 +303,6 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
         .and_then(|id| listas[0].ids.iter().position(|i| *i == id))
         .unwrap_or(0);
 
-    // Las miniaturas en caché se leen ya (son PNG pequeños); las que faltan, en segundo plano.
-    let mut cargadas = HashMap::new();
-    let mut pendientes = Vec::new();
-    for f in biblioteca.fondos() {
-        let Some(previa) = f.vista_previa.clone() else {
-            continue;
-        };
-        match miniaturas::en_cache(&rutas.miniaturas(), &f.id, &previa) {
-            Some(rgba) => {
-                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    rgba.as_raw(),
-                    rgba.width(),
-                    rgba.height(),
-                );
-                cargadas.insert(f.id.clone(), Image::from_rgba8(buffer));
-            }
-            None => pendientes.push((f.id.clone(), previa)),
-        }
-    }
-
     ui.set_pantalla(
         pantalla
             .map_or_else(
@@ -276,18 +320,22 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
         actual,
         pantalla,
         cartas: Rc::new(VecModel::default()),
-        miniaturas: cargadas,
+        inclinadas: HashMap::new(),
+        pedidas: HashSet::new(),
+        generador: if con_miniaturas {
+            generador(rutas.miniaturas())
+        } else {
+            None
+        },
         grandes: HashMap::new(),
     };
     ui.set_cartas(ModelRc::from(estado.cartas.clone()));
-    estado.precargar();
     estado.pintar_lista(&ui);
+    estado.precargar();
+    estado.pintar_actual(&ui);
     SELECTOR.with(|s| *s.borrow_mut() = Some(estado));
 
     conectar(&ui);
-    if con_miniaturas {
-        cargar_miniaturas(&ui, pendientes, rutas.miniaturas());
-    }
     Ok(ui)
 }
 

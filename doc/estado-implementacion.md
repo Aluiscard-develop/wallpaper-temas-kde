@@ -16,7 +16,7 @@
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
---workspace` → 36 pruebas en verde (núcleo 21, kde 7, servicio y socket 6, miniaturas 1, interfaz 1
+--workspace` → 37 pruebas en verde (núcleo 21, kde 7, servicio y socket 6, miniaturas 2, interfaz 1
 con dos recorridos).
 
 ### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)
@@ -27,7 +27,7 @@ con dos recorridos).
 | `wegestor poner` | 4,3 MB de pico | — | 0,02 s |
 | `wegestor-ventana` (software) | 50 MB | 0 ticks en 10 s | 105 fondos con miniatura |
 | `wegestor-ventana` (femtovg) | 256 MB + 29 MiB de VRAM | — | por eso se usa el renderizador por software |
-| `wegestor-ventana --selector` | 65 MB | — | vistas previas grandes del actual y sus vecinos |
+| `wegestor-ventana --selector` | 66 MB | — | tarjetas inclinadas solo de las ~19 cercanas; vista grande del centro |
 
 ### Pruebas de concepto de R0
 
