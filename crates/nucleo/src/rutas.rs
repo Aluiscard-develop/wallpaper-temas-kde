@@ -40,6 +40,7 @@ impl Rutas {
         let config = config_usuario.join("wallux");
         let steam = var("WALLUX_STEAM")
             .or_else(|| steam_de_config(&config.join("config.toml"), &home))
+            .or_else(|| crate::steam::buscar_biblioteca(&home))
             .unwrap_or_else(|| home.join(".local/share/Steam"));
         Self {
             steam,

@@ -47,7 +47,35 @@ impl Shell for PlasmaDbus {
                 .await?;
             respuesta.body().deserialize::<String>()
         })
-        .map_err(|e| Error::sistema(format!("plasmashell no responde por D-Bus: {e}")))
+        .map_err(|e| error_dbus("plasmashell", &e))
+    }
+}
+
+/// Explica un fallo de D-Bus en palabras de usuario: sin sesión, servicio caído o error del
+/// servicio (este último con el detalle tal cual).
+pub(crate) fn error_dbus(servicio: &str, e: &zbus::Error) -> Error {
+    let sin_dueno =
+        |nombre: &str| nombre.contains("ServiceUnknown") || nombre.contains("NameHasNoOwner");
+    match e {
+        zbus::Error::InputOutput(_) | zbus::Error::Address(_) | zbus::Error::Connection(..) => {
+            Error::sistema(format!(
+                "no hay sesión de D-Bus ({e}). Wallux necesita ejecutarse dentro de KDE Plasma 6"
+            ))
+        }
+        zbus::Error::FDO(f)
+            if matches!(
+                **f,
+                zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_)
+            ) =>
+        {
+            Error::sistema(format!(
+                "{servicio} no está en marcha. ¿Estás en una sesión de KDE Plasma 6?"
+            ))
+        }
+        zbus::Error::MethodError(nombre, _, _) if sin_dueno(nombre.as_str()) => Error::sistema(
+            format!("{servicio} no está en marcha. ¿Estás en una sesión de KDE Plasma 6?"),
+        ),
+        otro => Error::sistema(format!("{servicio} no responde por D-Bus: {otro}")),
     }
 }
 
@@ -258,7 +286,7 @@ pub fn salida_activa() -> Resultado<String> {
             .await?;
         respuesta.body().deserialize::<String>()
     })
-    .map_err(|e| Error::sistema(format!("KWin no responde por D-Bus: {e}")))
+    .map_err(|e| error_dbus("KWin", &e))
 }
 
 /// Salidas y sus posiciones según `kscreen-doctor -j` (viene con Plasma).
