@@ -13,6 +13,7 @@ use wgpu::util::DeviceExt as _;
 
 use crate::efectos::EfectosGpu;
 use crate::geometria::{Vista, esquinas};
+use crate::guiones::Guiones;
 use crate::particulas::ParticulasGpu;
 
 /// Formato del lienzo: RGBA de 8 bits sin sRGB, porque WE mezcla en espacio gamma.
@@ -385,6 +386,9 @@ pub struct EscenaGpu {
     particulas: Vec<ParticulasGpu>,
     /// Se crea al pintar, cuando se sabe el tamaño de la salida.
     bloom: Option<crate::bloom::BloomGpu>,
+    guiones: Option<Guiones>,
+    /// Segundo del último cuadro, para el `frametime` de los guiones.
+    ultimo: f32,
 }
 
 impl EscenaGpu {
@@ -411,11 +415,19 @@ impl EscenaGpu {
                 )
             })
             .collect();
+        let guiones = Guiones::nuevos(&escena.capas);
+        if let Some(g) = &guiones {
+            for aviso in &g.avisos {
+                eprintln!("wallux-render: {aviso}");
+            }
+        }
         Self {
             escena,
             capas,
             particulas,
             bloom: None,
+            guiones,
+            ultimo: 0.0,
         }
     }
 
@@ -424,6 +436,39 @@ impl EscenaGpu {
         self.escena.capas.iter().any(|c| c.textura.animada())
             || self.capas.iter().any(|c| c.efectos.is_some())
             || !self.particulas.is_empty()
+            || self.guiones.is_some()
+    }
+
+    /// Corre los guiones de SceneScript y aplica lo que cambien a las capas.
+    fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32) {
+        let Some(g) = &mut self.guiones else { return };
+        let dt = (segundos - self.ultimo).max(0.0);
+        self.ultimo = segundos;
+        let cambios = g.cuadro(segundos, dt, hora_del_dia(), tam);
+        for aviso in g.avisos.drain(..) {
+            eprintln!("wallux-render: {aviso}");
+        }
+        let mut rehacer = Vec::new();
+        for (i, propiedad, cambio) in cambios {
+            if crate::guiones::aplicar(&mut self.escena.capas[i], propiedad, cambio) {
+                rehacer.push(i);
+            }
+        }
+        rehacer.dedup();
+        for i in rehacer {
+            let capa = &mut self.escena.capas[i];
+            let Some(vivo) = &capa.texto else { continue };
+            match escena::texto::rasterizar(&vivo.ttf, &vivo.valor, &vivo.ajustes) {
+                Ok(t) => {
+                    #[allow(clippy::cast_precision_loss)] // tamaños de textura
+                    let tam_texto = [t.ancho as f32, t.alto as f32];
+                    capa.tam = tam_texto;
+                    capa.textura = Arc::new(t);
+                    self.capas[i] = capa_gpu(gpu, capa, &mut HashMap::new());
+                }
+                Err(e) => eprintln!("wallux-render: texto de «{}»: {e}", capa.nombre),
+            }
+        }
     }
 
     /// Pinta la escena en `destino` (de tamaño `tam`) en el segundo `t`. No espera a la GPU.
@@ -435,6 +480,7 @@ impl EscenaGpu {
         encaje: Encaje,
         segundos: f32,
     ) {
+        self.guiones(gpu, tam, segundos);
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
         let mut imagenes = Vec::with_capacity(self.capas.len());
@@ -500,6 +546,10 @@ impl EscenaGpu {
             };
             particulas(&mut pase, 0);
             for (i, (g, imagen)) in self.capas.iter().zip(imagenes).enumerate() {
+                if !e.capas[i].visible {
+                    particulas(&mut pase, i + 1);
+                    continue;
+                }
                 pase.set_pipeline(match g.mezcla {
                     Mezcla::Alfa => &gpu.alfa,
                     Mezcla::Aditiva => &gpu.aditiva,

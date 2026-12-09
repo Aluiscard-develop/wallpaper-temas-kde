@@ -45,8 +45,8 @@ lista de `omitido` vacía.
 | V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | pendiente |
 | V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | en parte: emisores caja/esfera, inicializadores comunes, 7 operadores, sprites con mezcla alfa/aditiva; faltan cuerdas, hijos, control points y atractores |
 | V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | pendiente |
-| V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | pendiente |
-| V9 | SceneScript (JavaScript de WE) | pendiente |
+| V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | en parte: capas de texto (fuente del fondo o del sistema) y resplandor (`bloom`); faltan audio y visualizadores |
+| V9 | SceneScript (JavaScript de WE) | en parte: guiones con QuickJS en `text`, `origin`, `scale`, `angles`, `alpha`, `color` y `visible`; `engine`, `Vec2`/`Vec3`, propiedades de guion, temporizadores, `WEMath`/`WEVector`/`WEColor`; faltan `thisScene` completo, efectos y animaciones desde guion, cursor |
 
 ### Orden y por qué
 
@@ -83,3 +83,6 @@ y (V5) dmabuf sin copias y texturas comprimidas en VRAM.
 - Efectos: un shader que naga no acepta (p. ej. conversiones implícitas de int a float) deja la capa
   sin ese efecto y lo anota en el registro; `wallux-render informe` cuenta cuántos fallan.
 - Partículas: se simulan en la CPU (pocas miles por escena; suficiente para lo común de WE).
+- SceneScript: cada guion tiene 100 ms por cuadro y 64 MB entre todos; si se pasa o lanza un error
+  se apaga ese guion y la escena sigue. Los ángulos que ve el guion van en grados.
+- Texto: si un guion lo cambia se vuelve a rasterizar (y, si la capa tiene efectos, a montarlos).

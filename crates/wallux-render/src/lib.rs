@@ -5,6 +5,7 @@ pub mod bloom;
 pub mod efectos;
 pub mod geometria;
 pub mod gpu;
+pub mod guiones;
 pub mod hilo;
 pub mod particulas;
 pub mod salida;

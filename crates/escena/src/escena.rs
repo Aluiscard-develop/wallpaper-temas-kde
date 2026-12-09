@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
+use crate::guion::{self, Guion, Propiedad};
 use crate::particulas::Definicion;
 use crate::tex::{self, Textura};
 use crate::texto;
@@ -53,6 +54,20 @@ pub struct Capa {
     pub mezcla: Mezcla,
     /// Efectos en orden; la imagen pasa por todos antes de pintarse.
     pub efectos: Vec<Efecto>,
+    /// Falso solo si un guion la oculta (las ocultas sin guion ni se cargan).
+    pub visible: bool,
+    /// Propiedades que cambia un guion de SceneScript en cada cuadro.
+    pub guiones: Vec<Guion>,
+    /// Si es de texto: cómo volver a rasterizarlo cuando un guion lo cambia.
+    pub texto: Option<TextoVivo>,
+}
+
+/// Lo necesario para volver a rasterizar una capa de texto.
+#[derive(Debug, Clone)]
+pub struct TextoVivo {
+    pub ttf: Arc<Vec<u8>>,
+    pub ajustes: texto::Ajustes,
+    pub valor: String,
 }
 
 /// Un objeto de partículas de la escena.
@@ -137,7 +152,11 @@ impl Cargador<'_> {
         let mut capas = Vec::new();
         let mut particulas = Vec::new();
         for objeto in objetos {
-            if !booleano(objeto.get("visible"), true) {
+            let con_guion = objeto
+                .get("visible")
+                .and_then(|v| v.get("script"))
+                .is_some();
+            if !con_guion && !booleano(objeto.get("visible"), true) {
                 continue;
             }
             if let Some(archivo) = objeto.get("particle").and_then(Value::as_str) {
@@ -202,9 +221,6 @@ impl Cargador<'_> {
     /// Una capa de texto: la textura sale de rasterizar el texto.
     fn texto(&mut self, objeto: &Value, escena: [f32; 2]) -> Resultado<Capa> {
         let campo = objeto.get("text").unwrap_or(&Value::Null);
-        if campo.get("script").is_some() {
-            self.omitir("texto con SceneScript (se pinta su valor fijo)");
-        }
         let texto = crudo(campo).as_str().unwrap_or("").to_owned();
         let ttf = match objeto.get("font").and_then(Value::as_str) {
             Some(ruta) if !ruta.starts_with("systemfont") => self.fuente.leer(ruta).ok(),
@@ -232,6 +248,11 @@ impl Cargador<'_> {
             caja,
         };
         let textura = Arc::new(texto::rasterizar(&ttf, &texto, &ajustes)?);
+        let vivo = TextoVivo {
+            ttf: Arc::new(ttf),
+            ajustes,
+            valor: texto,
+        };
         #[allow(clippy::cast_precision_loss)] // tamaños de textura
         let tam = [textura.ancho as f32, textura.alto as f32];
         let origen = vector_n(
@@ -256,6 +277,9 @@ impl Cargador<'_> {
             alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
             mezcla: Mezcla::Alfa,
             efectos: self.efectos(objeto),
+            visible: booleano(objeto.get("visible"), true),
+            guiones: guion::de_objeto(objeto),
+            texto: Some(vivo),
         })
     }
 
@@ -333,6 +357,12 @@ impl Cargador<'_> {
             alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
             mezcla,
             efectos,
+            visible: booleano(objeto.get("visible"), true),
+            guiones: guion::de_objeto(objeto)
+                .into_iter()
+                .filter(|g| g.propiedad != Propiedad::Texto)
+                .collect(),
+            texto: None,
         }))
     }
 
@@ -495,7 +525,8 @@ mod pruebas {
         assert_eq!(c.centro, [10.0, 20.0]);
         assert_eq!(c.color, [1.0, 0.0, 0.0]);
         assert!(c.tam[0] > c.tam[1] && c.tam[1] > 15.0, "{:?}", c.tam);
-        assert!(e.omitido.keys().any(|k| k.contains("SceneScript")));
+        assert_eq!(c.guiones.len(), 1);
+        assert_eq!(c.texto.as_ref().unwrap().valor, "12:00");
     }
 
     #[test]

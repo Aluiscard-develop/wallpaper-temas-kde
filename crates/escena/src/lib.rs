@@ -11,6 +11,7 @@
 pub mod archivos;
 pub mod efecto;
 pub mod escena;
+pub mod guion;
 mod lector;
 pub mod particulas;
 pub mod pkg;

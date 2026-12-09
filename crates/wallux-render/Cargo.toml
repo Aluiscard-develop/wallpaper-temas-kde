@@ -23,6 +23,8 @@ pollster = "1.0.3"
 bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 lexopt = "0.3.2"
+rquickjs = { version = "0.15.0", features = ["loader"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true
