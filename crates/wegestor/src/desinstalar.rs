@@ -1,5 +1,6 @@
 //! Desinstalar un fondo: los del Workshop se ocultan y se abre su página de Steam para
-//! desuscribirse (Steam borra los archivos); los proyectos propios van a la papelera.
+//! desuscribirse (Steam borra los archivos); los proyectos propios van a la papelera; los que trae
+//! Wallpaper Engine solo se ocultan (sus archivos son de la instalación de Wallpaper Engine).
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -65,6 +66,11 @@ pub enum Desinstalado {
     Papelera {
         titulo: String,
     },
+    /// Viene con Wallpaper Engine: solo se oculta en wegestor.
+    Oculto {
+        id: String,
+        titulo: String,
+    },
 }
 
 impl Desinstalado {
@@ -75,6 +81,9 @@ impl Desinstalado {
                  borrará sus archivos."
             ),
             Self::Papelera { titulo } => format!("«{titulo}» enviado a la papelera."),
+            Self::Oculto { id, titulo } => format!(
+                "«{titulo}» viene con Wallpaper Engine: queda oculto (wegestor mostrar {id} lo devuelve)."
+            ),
         }
     }
 }
@@ -100,10 +109,7 @@ pub fn desinstalar(
     }
     match procedencia(rutas, fondo) {
         Procedencia::Workshop => {
-            let ruta = rutas.ocultos();
-            let mut ocultos = Ocultos::leer(&ruta)?;
-            ocultos.ocultos.insert(id.to_owned());
-            ocultos.guardar(&ruta)?;
+            ocultar(rutas, id)?;
             sistema.abrir(&format!("steam://url/CommunityFilePage/{id}"))?;
             Ok(Desinstalado::EnSteam { titulo })
         }
@@ -114,10 +120,21 @@ pub fn desinstalar(
             sistema.a_la_papelera(&fondo.carpeta)?;
             Ok(Desinstalado::Papelera { titulo })
         }
-        Procedencia::Incluido => Err(Error::usuario(format!(
-            "«{titulo}» viene con Wallpaper Engine y no se puede desinstalar"
-        ))),
+        Procedencia::Incluido => {
+            ocultar(rutas, id)?;
+            Ok(Desinstalado::Oculto {
+                id: id.to_owned(),
+                titulo,
+            })
+        }
     }
+}
+
+fn ocultar(rutas: &Rutas, id: &str) -> Resultado<()> {
+    let ruta = rutas.ocultos();
+    let mut ocultos = Ocultos::leer(&ruta)?;
+    ocultos.ocultos.insert(id.to_owned());
+    ocultos.guardar(&ruta)
 }
 
 /// Vuelve a mostrar un fondo oculto (por ejemplo, si al final no te desuscribiste).

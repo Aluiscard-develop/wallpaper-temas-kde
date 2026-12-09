@@ -13,7 +13,8 @@
 | R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
 | R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
 | R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
-| R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido rechazado, puesto rechazado, poda); botón de la ventana con doble clic. En la PC: rechazo de un incluido, `mostrar`, y un Workshop real (ver nota) |
+| R11 — Ocultar los incluidos | hecho | Prueba de integración; en la PC: `desinstalar arsenal` lo oculta (111 → 110 fondos, archivos intactos) y `mostrar arsenal` lo devuelve |
+| R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido solo oculto (R11), puesto rechazado, poda); botón de la ventana con doble clic. En la PC: ocultar y mostrar un incluido, `mostrar`, y un Workshop real (ver nota) |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test

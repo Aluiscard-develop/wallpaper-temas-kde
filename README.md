@@ -19,7 +19,8 @@ es la app para gestionarlos:
   como filtro al azar), y **playlists propias** creadas desde la ventana.
 - **Desinstalar fondos** desde la ventana (menú de la tarjeta o botón, con confirmación) o con
   `wegestor desinstalar <id>`: los del Workshop se ocultan y se abre su página de Steam para
-  desuscribirte; tus proyectos propios van a la papelera.
+  desuscribirte; tus proyectos propios van a la papelera; los que trae Wallpaper Engine se
+  ocultan (`wegestor mostrar <id>` los devuelve).
 - **Reversible**: «Restaurar escritorio» (o `wegestor restaurar`) devuelve el fondo y los ajustes
   del plugin que había antes de usarlo.
 

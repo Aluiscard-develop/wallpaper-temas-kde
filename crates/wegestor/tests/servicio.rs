@@ -399,12 +399,19 @@ fn desinstalar_fondos() {
             titulo: "Mío".into()
         }
     );
-    let r = desinstalar(&e.rutas, "base", &[], true, &sistema);
+    let r = desinstalar(&e.rutas, "base", &[], false, &sistema).unwrap();
+    assert!(matches!(r, Desinstalado::Oculto { .. }), "{r:?}");
     assert!(
-        r.unwrap_err()
-            .texto()
-            .contains("viene con Wallpaper Engine")
+        !ids().contains(&"base".to_owned()),
+        "se oculta sin tocar sus archivos"
     );
+    assert!(
+        e.rutas
+            .wallpaper_engine()
+            .join("projects/defaultprojects/base")
+            .exists()
+    );
+    mostrar(&e.rutas, "base").unwrap();
     assert_eq!(
         *sistema.0.lock().unwrap(),
         ["steam://url/CommunityFilePage/222", "papelera mio"]

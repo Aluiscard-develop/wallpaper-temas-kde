@@ -43,6 +43,9 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R11 — Ocultar los fondos incluidos (pedido tras R10)
+- Los de `defaultprojects` se ocultan en vez de rechazarse; `wegestor mostrar` los devuelve.
+
 ### R10 — Desinstalar fondos (pedido tras R9)
 - Workshop: ocultar y abrir Steam para desuscribirse. Propios: a la papelera con confirmación.
 

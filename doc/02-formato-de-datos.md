@@ -31,7 +31,7 @@ pantallas = "todas"              # todas | 0 | 1 …  (dónde pone el fondo por 
 ## Fondos ocultos
 
 `~/.config/wegestor/ocultos.toml`: fondos del Workshop que desinstalaste y que Steam aún no ha
-borrado. No salen en la biblioteca, el selector ni las playlists. Cuando la carpeta desaparece, el
+borrado, y fondos incluidos con Wallpaper Engine que ocultaste. No salen en la biblioteca, el selector ni las playlists. Cuando la carpeta desaparece, el
 id se borra solo de la lista. `wegestor mostrar <id>` lo devuelve.
 
 ```toml

@@ -112,7 +112,8 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
   `xdg-open`. Borrar la carpeta no sirve: Steam la vuelve a descargar mientras sigas suscrito.
 - **Proyecto propio** (`projects/myprojects`): `gio trash` (o `kioclient move … trash:/`), solo con
   confirmación (`--si` en la CLI, segundo clic en la ventana).
-- **Incluido** (`projects/defaultprojects`): no se permite.
+- **Incluido** (`projects/defaultprojects`): solo se añade a `ocultos.toml`; sus archivos no se
+  tocan. Como su carpeta nunca desaparece, sigue oculto hasta `wegestor mostrar <id>`.
 
 No se desinstala un fondo que esté puesto en alguna pantalla. Abrir Steam y la papelera van tras
 el trait `Sistema`, así las pruebas no tocan nada real.

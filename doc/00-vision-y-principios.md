@@ -37,7 +37,8 @@ mínimo en segundo plano:
    `project.json`. Las playlists propias viven en la config de `wegestor`. Única excepción,
    pedida por el usuario: **desinstalar** un fondo. Los del Workshop los borra Steam al
    desuscribirse (wegestor solo abre su página y los oculta); un proyecto propio va a la
-   **papelera** tras confirmarlo. Los que trae Wallpaper Engine no se tocan.
+   **papelera** tras confirmarlo. Los que trae Wallpaper Engine solo se ocultan; sus
+   archivos no se tocan.
 2. **El fondo lo pinta el plugin.** `wegestor` solo cambia su configuración por la API de scripting
    de Plasma; nada de parches al plugin.
 3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wegestor restaurar` la
