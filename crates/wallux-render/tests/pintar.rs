@@ -131,7 +131,10 @@ void main() {
         ),
         (
             "effects/girar/effect.json",
-            br#"{"passes":[{"material":"materials/effects/girar.json"}]}"#,
+            // Copia la capa a una intermedia y gira desde ella (pase «command»).
+            br#"{"fbos":[{"name":"_rt_Copia","scale":1}],
+                 "passes":[{"command":"copy","source":"previous","target":"_rt_Copia"},
+                           {"material":"materials/effects/girar.json","textures":["_rt_Copia"]}]}"#,
         ),
         (
             "materials/effects/girar.json",

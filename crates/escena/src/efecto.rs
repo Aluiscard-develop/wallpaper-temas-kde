@@ -33,6 +33,17 @@ pub struct Pase {
     pub destino: Option<String>,
 }
 
+/// Un paso de un efecto: un pase con shader o una copia entre texturas (`"command": "copy"`).
+#[derive(Debug, Clone)]
+pub enum Paso {
+    Shader(Pase),
+    /// Copia `origen` (`None` = lo que dejó el pase anterior) en la intermedia `destino`.
+    Copia {
+        origen: Option<String>,
+        destino: String,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct Intermedia {
     pub nombre: String,
@@ -43,7 +54,7 @@ pub struct Intermedia {
 #[derive(Debug, Clone)]
 pub struct Efecto {
     pub nombre: String,
-    pub pases: Vec<Pase>,
+    pub pases: Vec<Paso>,
     pub intermedias: Vec<Intermedia>,
 }
 
@@ -76,6 +87,25 @@ fn es_del_sistema(nombre: &str) -> bool {
 pub struct Cargador<'a> {
     pub fuente: &'a Fuente,
     pub texturas: &'a mut dyn FnMut(&str) -> Resultado<Arc<Textura>>,
+}
+
+/// Un pase `command`: hoy solo `copy` (el único que usan los efectos de WE).
+fn copia(efecto: &str, orden: &Value, pase: &Value) -> Resultado<Paso> {
+    if orden.as_str() != Some("copy") {
+        return Err(Error::formato(format!(
+            "efecto {efecto}: orden {orden} desconocida"
+        )));
+    }
+    let destino = pase
+        .get("target")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::formato(format!("efecto {efecto}: copia sin «target»")))?
+        .to_owned();
+    let origen = match pase.get("source").and_then(Value::as_str) {
+        None | Some("previous" | "_rt_FullFrameBuffer") => None,
+        Some(o) => Some(o.to_owned()),
+    };
+    Ok(Paso::Copia { origen, destino })
 }
 
 impl Cargador<'_> {
@@ -124,12 +154,11 @@ impl Cargador<'_> {
             .iter()
             .enumerate()
         {
-            if pase.get("command").is_some() {
-                return Err(Error::formato(format!(
-                    "efecto {nombre}: pases «command» (aún no se admiten)"
-                )));
+            if let Some(orden) = pase.get("command") {
+                pases.push(copia(&nombre, orden, pase)?);
+            } else {
+                pases.push(Paso::Shader(self.pase(pase, ajustes_pases.get(i))?));
             }
-            pases.push(self.pase(pase, ajustes_pases.get(i))?);
         }
         if pases.is_empty() {
             return Err(Error::formato(format!("efecto {nombre} sin pases")));

@@ -133,7 +133,8 @@ fn textura_rgba(
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMATO,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            // COPY_SRC: los pases «copy» de los efectos pueden copiar la imagen de la capa.
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         },

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use escena::efecto::{Efecto, Origen};
+use escena::efecto::{Efecto, Origen, Paso};
 use escena::shader::{self, Uniforme, enlace_muestreo, enlace_textura};
 use escena::tex::Textura;
 
@@ -29,9 +29,18 @@ struct PaseGpu {
     destino: usize,
 }
 
+enum PasoGpu {
+    Shader(PaseGpu),
+    /// Copia de una textura de destino a otra del mismo tamaño.
+    Copia {
+        origen: usize,
+        destino: usize,
+    },
+}
+
 /// Los efectos de una capa, listos para pintar.
 pub struct EfectosGpu {
-    pases: Vec<PaseGpu>,
+    pases: Vec<PasoGpu>,
     objetivos: Vec<wgpu::TextureView>,
     salida: usize,
 }
@@ -55,7 +64,10 @@ fn textura_destino(gpu: &Gpu, tam: [u32; 2]) -> wgpu::TextureView {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMATO,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
         })
@@ -229,6 +241,62 @@ fn tuberia(gpu: &Gpu, t: &shader::Traducido) -> (wgpu::RenderPipeline, wgpu::Bin
     (tuberia, disposicion)
 }
 
+/// Textura, resolución y si se repite, para la entrada `origen` de un pase.
+fn entrada(
+    gpu: &Gpu,
+    origen: &Origen,
+    objetivos: &[Objetivo],
+    intermedias: &HashMap<&str, usize>,
+    actual: usize,
+    vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
+    efecto: &str,
+) -> Result<(wgpu::TextureView, [f32; 4], bool), String> {
+    Ok(match origen {
+        Origen::Anterior => (
+            objetivos[actual].vista.clone(),
+            objetivos[actual].resolucion,
+            false,
+        ),
+        Origen::Intermedia(n) => {
+            let i = *intermedias
+                .get(n.as_str())
+                .ok_or_else(|| format!("efecto {efecto}: textura {n} sin declarar"))?;
+            (objetivos[i].vista.clone(), objetivos[i].resolucion, false)
+        }
+        Origen::Archivo(t) => {
+            let v = vistas
+                .entry(Arc::as_ptr(t))
+                .or_insert_with(|| gpu.subir_imagenes(t));
+            (v[0].clone(), resolucion(t), !t.sujetar_uv())
+        }
+    })
+}
+
+/// Un pase «copy»: de `origen` (`None` = lo actual) a la intermedia `destino`.
+fn copia(
+    efecto: &str,
+    objetivos: &[Objetivo],
+    intermedias: &HashMap<&str, usize>,
+    actual: usize,
+    origen: Option<&str>,
+    destino: &str,
+) -> Result<PasoGpu, String> {
+    let buscar = |n: &str| {
+        intermedias
+            .get(n)
+            .copied()
+            .ok_or_else(|| format!("efecto {efecto}: textura {n} sin declarar"))
+    };
+    let origen = origen.map_or(Ok(actual), buscar)?;
+    let destino = buscar(destino)?;
+    if objetivos[origen].vista.texture().size() != objetivos[destino].vista.texture().size() {
+        return Err(format!(
+            "efecto {efecto}: copia entre texturas de tamaño distinto"
+        ));
+    }
+    Ok(PasoGpu::Copia { origen, destino })
+}
+
 impl EfectosGpu {
     /// Prepara los efectos de una capa cuya imagen es `base` (ya subida en `vista_base`).
     /// `vistas` reutiliza las texturas ya subidas de la escena.
@@ -270,7 +338,21 @@ impl EfectosGpu {
                 });
                 intermedias.insert(i.nombre.as_str(), objetivos.len() - 1);
             }
-            for pase in &efecto.pases {
+            for paso in &efecto.pases {
+                let pase = match paso {
+                    Paso::Shader(p) => p,
+                    Paso::Copia { origen, destino } => {
+                        pases.push(copia(
+                            &efecto.nombre,
+                            &objetivos,
+                            &intermedias,
+                            actual,
+                            origen.as_deref(),
+                            destino,
+                        )?);
+                        continue;
+                    }
+                };
                 let destino = match &pase.destino {
                     Some(n) => *intermedias.get(n.as_str()).ok_or_else(|| {
                         format!("efecto {}: destino {n} sin declarar", efecto.nombre)
@@ -285,25 +367,15 @@ impl EfectosGpu {
                 };
                 let mut entradas: Vec<(usize, wgpu::TextureView, [f32; 4], bool)> = Vec::new();
                 for (ranura, origen) in &pase.texturas {
-                    let (vista, res, repetir) = match origen {
-                        Origen::Anterior => (
-                            objetivos[actual].vista.clone(),
-                            objetivos[actual].resolucion,
-                            false,
-                        ),
-                        Origen::Intermedia(n) => {
-                            let i = *intermedias.get(n.as_str()).ok_or_else(|| {
-                                format!("efecto {}: textura {n} sin declarar", efecto.nombre)
-                            })?;
-                            (objetivos[i].vista.clone(), objetivos[i].resolucion, false)
-                        }
-                        Origen::Archivo(t) => {
-                            let v = vistas
-                                .entry(Arc::as_ptr(t))
-                                .or_insert_with(|| gpu.subir_imagenes(t));
-                            (v[0].clone(), resolucion(t), !t.sujetar_uv())
-                        }
-                    };
+                    let (vista, res, repetir) = entrada(
+                        gpu,
+                        origen,
+                        &objetivos,
+                        &intermedias,
+                        actual,
+                        vistas,
+                        &efecto.nombre,
+                    )?;
                     if vista == objetivos[destino].vista {
                         return Err(format!(
                             "efecto {}: un pase lee y escribe la misma textura",
@@ -313,7 +385,7 @@ impl EfectosGpu {
                     entradas.push((*ranura, vista, res, repetir));
                 }
                 let destino_res = objetivos[destino].resolucion;
-                pases.push(
+                pases.push(PasoGpu::Shader(
                     Self::pase(
                         gpu,
                         &pase.shader,
@@ -323,7 +395,7 @@ impl EfectosGpu {
                         destino,
                     )
                     .map_err(|e| format!("efecto {}: {e}", efecto.nombre))?,
-                );
+                ));
                 if pase.destino.is_none() {
                     actual = destino;
                 }
@@ -424,7 +496,19 @@ impl EfectosGpu {
         segundos: f32,
         dia: f32,
     ) {
-        for pase in &self.pases {
+        for paso in &self.pases {
+            let pase = match paso {
+                PasoGpu::Shader(p) => p,
+                PasoGpu::Copia { origen, destino } => {
+                    let origen = self.objetivos[*origen].texture();
+                    codificador.copy_texture_to_texture(
+                        origen.as_image_copy(),
+                        self.objetivos[*destino].texture().as_image_copy(),
+                        origen.size(),
+                    );
+                    continue;
+                }
+            };
             if pase.dinamicos.is_empty() {
                 gpu.cola.write_buffer(&pase.uniforme, 0, &pase.bloque);
             } else {
