@@ -90,7 +90,7 @@ pub fn ejecutar(
                 match preparar(&mut gpu, &pedido, assets) {
                     Ok((escena, lienzo)) => {
                         let ahora = Instant::now();
-                        let activa = Activa {
+                        let mut activa = Activa {
                             pedido,
                             escena,
                             lienzo,
@@ -100,7 +100,7 @@ pub fn ejecutar(
                         };
                         // El primer cuadro siempre, aunque la escena no se mueva.
                         if let Some(g) = &gpu
-                            && let Some(rgba) = pintar(g, &activa)
+                            && let Some(rgba) = pintar(g, &mut activa)
                             && !enviar(Cuadro { id, rgba })
                         {
                             return;
@@ -144,7 +144,7 @@ pub fn ejecutar(
     }
 }
 
-fn pintar(gpu: &Gpu, a: &Activa) -> Option<Vec<u8>> {
+fn pintar(gpu: &Gpu, a: &mut Activa) -> Option<Vec<u8>> {
     let t = a.inicio.elapsed().as_secs_f32();
     a.escena
         .pintar(gpu, &a.lienzo.vista, a.pedido.tam, a.pedido.encaje, t);

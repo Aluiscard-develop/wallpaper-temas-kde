@@ -51,7 +51,7 @@ fn pinta_capas_con_mezcla_por_alfa() {
             return;
         }
     };
-    let escena = EscenaGpu::subir(&gpu, escena_de_prueba());
+    let mut escena = EscenaGpu::subir(&gpu, escena_de_prueba());
     let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
     escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
     let rgba = lienzo.leer(&gpu).unwrap();
@@ -160,7 +160,7 @@ void main() {
         escena.avisos
     );
     assert_eq!(escena.capas[0].efectos.len(), 2);
-    let escena = EscenaGpu::subir(&gpu, escena);
+    let mut escena = EscenaGpu::subir(&gpu, escena);
     assert!(escena.animada());
     let lienzo = Lienzo::nuevo(&gpu, [10, 10]);
     escena.pintar(&gpu, &lienzo.vista, [10, 10], Encaje::Estirar, 1.0);
@@ -171,4 +171,50 @@ void main() {
         centro[0] < 3 && centro[1] < 3 && centro[2].abs_diff(128) <= 2,
         "{centro:?}"
     );
+}
+
+#[test]
+fn pinta_particulas() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let blanco: Vec<u8> = [255u8; 4].repeat(4);
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"clearcolor":"0 0 0","orthogonalprojection":{"width":100,"height":100}},
+                "objects":[{"particle":"particles/humo.json","origin":"50 50 0"}]}"#,
+        ),
+        (
+            "particles/humo.json",
+            br#"{"material":"materials/humo.json","maxcount":10,"starttime":1,
+                 "emitter":[{"name":"sphererandom","rate":50,"distancemax":0}],
+                 "initializer":[{"name":"lifetimerandom","min":10,"max":10},
+                                {"name":"sizerandom","min":40,"max":40}]}"#,
+        ),
+        (
+            "materials/humo.json",
+            br#"{"passes":[{"blending":"additive","textures":["blanco"]}]}"#,
+        ),
+        (
+            "materials/blanco.tex",
+            &tex::construir(3, 0, (2, 2), (2, 2), -1, false, &blanco),
+        ),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    assert!(escena.omitido.is_empty(), "{:?}", escena.omitido);
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    assert!(escena.animada());
+    let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+    let rgba = lienzo.leer(&gpu).unwrap();
+    let pixel = |x: usize, y: usize| rgba[(y * 100 + x) * 4];
+    // Un cuadrado blanco de 40 en el centro; las esquinas siguen negras.
+    assert_eq!(pixel(50, 50), 255);
+    assert_eq!(pixel(5, 5), 0);
 }

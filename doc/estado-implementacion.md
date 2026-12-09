@@ -20,6 +20,9 @@
 | R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido solo oculto (R11), puesto rechazado, poda); botón de la ventana con doble clic. En la PC: ocultar y mostrar un incluido, `mostrar`, y un Workshop real (ver nota) |
 | V1 — Renderizador: leer y pintar escenas estáticas | hecho, sin probar en la PC | Crate `escena` (pkg, tex, scene.json) y `wallux-render captura`; prueba de pintado en lavapipe (mezcla por alfa) |
 | V2 — Motor Wallux en Plasma | hecho, sin probar en la PC | Fondo «Wallux» (escena por PipeWire, vídeo, web), `wallux motor`, `wallux-render servir`; PipeWire probado con GStreamer como consumidor; cambio de motor y restaurar con pruebas del servicio. Plan en `07-renderizador.md` |
+| V3 — Escenas animadas en tiempo real | hecho, sin probar en la PC | Bucle por pantalla a sus FPS, solo pinta si hay animación y alguien mira; sprites `TEXS` |
+| V4 — Efectos de WE (en parte) | hecho, sin probar en la PC | Shaders de WE traducidos a GLSL 450 (validado con naga), pases e intermedias; faltan copias y `_rt_FullFrameBuffer` |
+| V6 — Partículas (en parte) | hecho, sin probar en la PC | Emisores, inicializadores y operadores comunes en CPU, dibujo por instancias |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
