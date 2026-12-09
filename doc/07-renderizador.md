@@ -42,9 +42,9 @@ lista de `omitido` vacía.
 | V2 | Plugin puente, `wallux motor`, `wallux-render servir` por PipeWire, vídeo y web en el puente | hecho (PipeWire probado de punta a punta con GStreamer); falta probar en Plasma |
 | V3 | Tiempo real: bucle a los FPS de la pantalla, cuadros solo si hay animación, pausa sin consumidor, sprites animados (`TEXS`) | hecho (GIF animado probado por PipeWire); falta probar en Plasma |
 | V4 | **Efectos**: shaders de WE (`assets/shaders`, GLSL con su preprocesador y «combos») compilados a SPIR-V en la PC; pases, texturas de render (`_rt_*`), uniformes de tiempo, ratón y propiedades | en parte: pases, intermedias, combos, `g_Time`/`g_Daytime` y constantes de la escena; pases `command` de copia; faltan `_rt_FullFrameBuffer` de la escena entera, ratón y propiedades de usuario |
-| V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | en parte: mipmaps de las capas; no se pinta ni se envía nada si la escena no cambió (efectos sin tiempo, relojes entre minuto y minuto); pausa con una ventana a pantalla completa (el fondo deja de recibir y el renderizador para); faltan dmabuf y BC comprimido |
+| V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | en parte: mipmaps de las capas; no se pinta ni se envía nada si la escena no cambió (efectos sin tiempo, relojes entre minuto y minuto); pausa con una ventana a pantalla completa (el fondo deja de recibir y el renderizador para); texturas DXT subidas como BC1/2/3 con sus mipmaps; cuadros por dmabuf (anillo de 3 imágenes lineales exportadas con Vulkan, con vuelta a memoria compartida si el fondo no acepta dmabuf; `WALLUX_DMABUF=0` lo apaga). Falta medir contra skwd-wall en la PC |
 | V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | en parte: emisores caja/esfera, inicializadores comunes, 7 operadores, sprites con mezcla alfa/aditiva; faltan cuerdas, hijos, control points y atractores |
-| V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | en parte: parallax con el ratón (script de KWin `wallux-raton` → D-Bus `com.github.aluiscard.WalluxRender.Cursor`), `g_PointerPosition` en efectos e `input.cursor…` en guiones; marionetas (`.mdl` con huesos y capas de animación, deformadas en la CPU); faltan modelos 3D, luces y cámara en perspectiva |
+| V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | en parte: parallax con el ratón (script de KWin `wallux-raton` → D-Bus `com.github.aluiscard.WalluxRender.Cursor`), `g_PointerPosition` en efectos e `input.cursor…` en guiones; marionetas (`.mdl` con huesos y capas de animación, deformadas en la CPU); temblor de cámara (`camerashake`); objetos `model` se cargan como mallas `.mdl` y se pintan de frente (sin profundidad); faltan luces, cámara en perspectiva y giros en x/y |
 | V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | en parte: capas de texto (fuente del fondo o del sistema) y resplandor (`bloom`); audio del equipo (monitor de la salida por `PipeWire`, 64 bandas por canal) para `g_AudioSpectrum…` y `engine.registerAudioBuffers`; falta el sonido propio de la escena |
 | V9 | SceneScript (JavaScript de WE) | en parte: guiones con QuickJS en `text`, `origin`, `scale`, `angles`, `alpha`, `color` y `visible`; `engine`, `Vec2`/`Vec3`, propiedades de guion, temporizadores, `WEMath`/`WEVector`/`WEColor`; faltan `thisScene` completo, efectos y animaciones desde guion, cursor |
 
@@ -77,8 +77,14 @@ y (V5) dmabuf sin copias y texturas comprimidas en VRAM.
 ## Limitaciones conocidas hoy
 
 - Escala fraccionaria: se pinta al tamaño lógico de la pantalla (lo que da Plasma).
-- Cuadros por memoria compartida: una copia GPU→CPU por cuadro (sin importancia mientras la escena
-  es estática; V5 lo quita).
+- Cuadros: por dmabuf solo hay una copia GPU→GPU por cuadro. El modificador es lineal (el que
+  todos aceptan); si el fondo de Plasma no lo acepta (p. ej. renderizador por software), `PipeWire`
+  negocia memoria compartida y vuelve la copia GPU→CPU. `wallux-render informe` dice si la GPU
+  exporta dmabuf y admite BC; el diario de `wallux-render servir` dice qué camino eligió cada
+  pantalla. En el contenedor de pruebas (lavapipe) no se puede exportar: el protocolo se probó con
+  memfd y `pipewiresrc` pidiendo `memory:DMABuf`.
+- Modelos 3D: se pintan de frente, sin luces ni prueba de profundidad; un modelo con caras que se
+  tapan entre sí puede verse mal.
 - `angles` se lee en radianes y `normal`/`translucent` mezclan por alfa: comprobar con fondos reales.
 - Efectos: un shader que naga no acepta (p. ej. conversiones implícitas de int a float) deja la capa
   sin ese efecto y lo anota en el registro; `wallux-render informe` cuenta cuántos fallan.

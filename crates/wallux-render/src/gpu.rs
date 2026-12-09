@@ -693,6 +693,7 @@ impl EscenaGpu {
             .iter()
             .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::animados))
             || !self.particulas.is_empty()
+            || self.escena.temblor.is_some()
     }
 
     /// Toma el audio del equipo para las escenas que reaccionan al sonido.
@@ -752,7 +753,12 @@ impl EscenaGpu {
         for (capa, g) in self.escena.capas.iter().zip(&self.capas) {
             let (imagen, uv) = capa.textura.uv_en(segundos);
             imagenes.push(imagen.min(g.grupos.len().saturating_sub(1)));
-            let desplazamiento = self.parallax(capa);
+            let mut desplazamiento = self.parallax(capa);
+            if let Some(t) = self.escena.temblor {
+                let [x, y] = t.en(segundos);
+                desplazamiento[0] += x * self.escena.ancho;
+                desplazamiento[1] += y * self.escena.alto;
+            }
             let datos = uniforme(capa, desplazamiento, vista, uv);
             gpu.cola
                 .write_buffer(&g.uniforme, 0, bytemuck::bytes_of(&datos));
