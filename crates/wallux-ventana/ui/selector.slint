@@ -1,9 +1,10 @@
-// Selector a pantalla completa: carrusel de fondos manejado con el teclado.
+// Selector a pantalla completa: carrusel o rejilla de fondos manejados con el teclado.
 
 export struct Carta {
     id: string,
     titulo: string,
     tipo: string,
+    favorito: bool,
     miniatura: image,
 }
 
@@ -21,6 +22,42 @@ component Pastilla inherits Rectangle {
     }
 }
 
+// Estrella de favorito en la esquina de una tarjeta.
+component Estrella inherits Text {
+    text: "★";
+    color: #ffd54a;
+    font-size: 22px;
+}
+
+// Reverso de la tarjeta: los datos del fondo elegido.
+component Detalles inherits Rectangle {
+    in property <string> titulo;
+    in property <string> texto;
+    background: #12151cf0;
+    border-radius: 14px;
+    border-width: 2px;
+    border-color: #ffffff60;
+    clip: true;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        Text {
+            text: root.titulo;
+            color: white;
+            font-size: 22px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.texto;
+            color: #d8dce6;
+            font-size: 15px;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+        }
+    }
+}
+
 export component Selector inherits Window {
     title: "wallux — selector";
     no-frame: true;
@@ -35,11 +72,31 @@ export component Selector inherits Window {
     in property <string> lista: "Biblioteca";
     in property <string> pantalla;
     in property <string> mensaje;
+    // false: carrusel de tarjetas inclinadas; true: rejilla de miniaturas.
+    in property <bool> rejilla;
+    // Tipo, orden y favoritos activos, para la pastilla de arriba.
+    in property <string> filtros;
+    // Reverso de la tarjeta elegida (Espacio).
+    in property <bool> volteada;
+    in property <string> detalles;
+    // Escribiendo una búsqueda (se abre con /).
+    in-out property <bool> buscando;
+    out property <string> busqueda: campo.text;
 
     callback mover(int);
     callback cambiar-lista(int);
     callback poner(bool);
     callback cerrar();
+    callback azar();
+    callback favorito();
+    callback solo-favoritos();
+    callback cambiar-tipo(int);
+    callback cambiar-orden(int);
+    callback cambiar-modo(int);
+    callback voltear();
+    callback buscar(string);
+    // Colores del fondo elegido como esquema de Plasma; true: oscuro.
+    callback tema(bool);
 
     property <length> ancho-grande: min(root.width * 0.46, root.height * 1.1, 860px);
     property <length> alto-grande: self.ancho-grande * 9 / 16;
@@ -57,6 +114,25 @@ export component Selector inherits Window {
     property <length> centro-x: root.width / 2;
     property <length> centro-y: root.height * 0.45;
 
+    // Rejilla: celdas cuadradas como las miniaturas (miniaturas.rs, LADO) con el título debajo.
+    property <length> celda: 200px;
+    property <length> alto-celda: self.celda + 34px;
+    property <length> hueco: 18px;
+    property <length> arriba-rejilla: 84px;
+    out property <int> columnas: max(1, Math.floor((root.width - 120px) / (self.celda + self.hueco)));
+    out property <int> filas: max(1, Math.floor((root.height - self.arriba-rejilla - 150px) / (self.alto-celda + self.hueco)));
+    property <int> total-filas: Math.ceil(root.cartas.length / self.columnas);
+    property <int> primera-fila: max(0, min(Math.floor(root.actual / root.columnas) - Math.floor(root.filas / 2), self.total-filas - self.filas));
+    property <length> izquierda-rejilla: (root.width - (self.columnas * (self.celda + self.hueco) - self.hueco)) / 2;
+    property <length> abajo-rejilla: self.arriba-rejilla + min(self.filas, max(1, self.total-filas)) * (self.alto-celda + self.hueco);
+    // Animación de entrada al abrir el selector: 0 → 1. Las tarjetas suben y aparecen.
+    property <float> entrada: 0;
+    animate entrada { duration: 420ms; easing: ease-out; }
+    property <length> subida: (1 - self.entrada) * 60px;
+
+    // Donde van la pastilla del título y la ayuda, según el modo.
+    property <length> pie: root.rejilla ? self.abajo-rejilla + 6px : self.centro-y + self.alto-grande / 2 + 28px;
+
     // Fondo: la vista previa elegida, oscurecida.
     Image {
         width: 100%;
@@ -65,12 +141,16 @@ export component Selector inherits Window {
         image-fit: cover;
     }
     Rectangle {
-        background: #000000b0;
+        background: root.rejilla ? #000000d0 : #000000b0;
     }
 
     TouchArea {
         scroll-event(e) => {
-            root.mover(e.delta-y < 0 || e.delta-x < 0 ? 1 : -1);
+            if root.rejilla {
+                root.mover(e.delta-y < 0 ? root.columnas : -root.columnas);
+            } else {
+                root.mover(e.delta-y < 0 || e.delta-x < 0 ? 1 : -1);
+            }
             accept
         }
         clicked => { foco.focus(); }
@@ -78,51 +158,150 @@ export component Selector inherits Window {
 
     // Tarjetas inclinadas: la imagen ya viene recortada en paralelogramo (miniaturas.rs) y aquí
     // solo se colocan de modo que los bordes inclinados queden paralelos y a la misma distancia.
-    for c[i] in root.cartas: tarjeta := Rectangle {
-        property <int> rel: i - root.actual;
-        property <int> dist: abs(self.rel);
-        property <bool> grande: self.rel == 0;
-        visible: self.dist <= 8;
-        width: self.grande ? root.ancho-grande : root.ancho-chico;
-        height: self.grande ? root.alto-grande : root.alto-chico;
-        x: self.grande ? root.centro-x - root.ancho-grande / 2
-            : self.rel > 0 ? root.borde-derecho + root.separacion + (self.rel - 1) * root.paso - root.corrimiento-chico / 2
-            : root.borde-izquierdo - root.separacion - (self.dist - 1) * root.paso - root.ancho-chico + root.corrimiento-chico / 2;
-        y: root.centro-y - self.height / 2;
-        opacity: self.grande ? 1 : max(0.25, 1 - self.dist * 0.1);
-        animate x, width, height, opacity { duration: 220ms; easing: ease-out; }
+    if !root.rejilla: Rectangle {
+        for c[i] in root.cartas: tarjeta := Rectangle {
+            property <int> rel: i - root.actual;
+            property <int> dist: abs(self.rel);
+            property <bool> grande: self.rel == 0;
+            visible: self.dist <= 8;
+            width: self.grande ? root.ancho-grande : root.ancho-chico;
+            height: self.grande ? root.alto-grande : root.alto-chico;
+            x: self.grande ? root.centro-x - root.ancho-grande / 2
+                : self.rel > 0 ? root.borde-derecho + root.separacion + (self.rel - 1) * root.paso - root.corrimiento-chico / 2
+                : root.borde-izquierdo - root.separacion - (self.dist - 1) * root.paso - root.ancho-chico + root.corrimiento-chico / 2;
+            // Al entrar, las de los lados llegan un poco más tarde que la del centro.
+            y: root.centro-y - self.height / 2 + root.subida * (1 + self.dist * 0.25);
+            opacity: root.entrada * (self.grande ? 1 : max(0.25, 1 - self.dist * 0.1));
+            animate x, width, height, opacity { duration: 220ms; easing: ease-out; }
 
-        Image {
-            width: parent.width;
-            height: parent.height;
-            source: parent.grande ? root.carta-grande : c.miniatura;
-            image-fit: fill;
-        }
-        if tarjeta.grande: Path {
-            width: tarjeta.width;
-            height: tarjeta.height;
-            // Coordenadas en píxeles lógicos: así el marco coincide con el recorte de la imagen.
-            viewbox-width: tarjeta.width / 1px;
-            viewbox-height: tarjeta.height / 1px;
-            stroke: #ffffffe8;
-            stroke-width: 3px;
-            commands: "M \{root.corrimiento-grande / 1px} 1.5 L \{tarjeta.width / 1px - 1.5} 1.5 L \{(tarjeta.width - root.corrimiento-grande) / 1px} \{tarjeta.height / 1px - 1.5} L 1.5 \{tarjeta.height / 1px - 1.5} Z";
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.mover(parent.rel);
-                foco.focus();
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: parent.grande ? root.carta-grande : c.miniatura;
+                image-fit: fill;
             }
-            double-clicked => { root.poner(false); }
+            if tarjeta.grande: Path {
+                width: tarjeta.width;
+                height: tarjeta.height;
+                // Coordenadas en píxeles lógicos: así el marco coincide con el recorte de la imagen.
+                viewbox-width: tarjeta.width / 1px;
+                viewbox-height: tarjeta.height / 1px;
+                stroke: #ffffffe8;
+                stroke-width: 3px;
+                commands: "M \{root.corrimiento-grande / 1px} 1.5 L \{tarjeta.width / 1px - 1.5} 1.5 L \{(tarjeta.width - root.corrimiento-grande) / 1px} \{tarjeta.height / 1px - 1.5} L 1.5 \{tarjeta.height / 1px - 1.5} Z";
+            }
+            if c.favorito: Estrella {
+                x: parent.width - self.width - (tarjeta.grande ? 14px : 6px);
+                y: tarjeta.grande ? 10px : 6px;
+            }
+            if tarjeta.grande: Detalles {
+                // Dentro del paralelogramo, sin las puntas. Al voltear se abre desde el centro.
+                width: (parent.width - 2 * root.corrimiento-grande) * (root.volteada ? 1 : 0.6);
+                x: (parent.width - self.width) / 2;
+                visible: self.opacity > 0.01;
+                opacity: root.volteada ? 1 : 0;
+                animate opacity, width { duration: 200ms; easing: ease-out; }
+                titulo: c.titulo;
+                texto: root.detalles;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.mover(parent.rel);
+                    foco.focus();
+                }
+                double-clicked => { root.poner(false); }
+            }
         }
     }
 
-    // Lista y pantalla, arriba.
+    // Rejilla: solo se dibujan las filas a la vista; la elegida queda en la fila del medio.
+    if root.rejilla: Rectangle {
+        for c[i] in root.cartas: celda := Rectangle {
+            property <int> fila: Math.floor(i / root.columnas);
+            property <bool> elegida: i == root.actual;
+            visible: self.fila >= root.primera-fila && self.fila < root.primera-fila + root.filas;
+            x: root.izquierda-rejilla + Math.mod(i, root.columnas) * (root.celda + root.hueco);
+            y: root.arriba-rejilla + (self.fila - root.primera-fila) * (root.alto-celda + root.hueco) + root.subida;
+            width: root.celda;
+            height: root.alto-celda;
+            opacity: root.entrada;
+            border-radius: 10px;
+            background: self.elegida ? #ffffff26 : transparent;
+            animate y { duration: 180ms; easing: ease-out; }
+            animate background { duration: 150ms; }
+
+            Rectangle {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: self.width;
+                border-radius: 8px;
+                clip: true;
+                background: #1c2029;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: c.miniatura;
+                    image-fit: cover;
+                }
+            }
+            Rectangle {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: parent.width - 4px;
+                border-radius: 10px;
+                border-width: celda.elegida ? 3px : 0px;
+                border-color: #ffffffe8;
+            }
+            if c.favorito: Estrella {
+                x: parent.width - self.width - 12px;
+                y: 10px;
+            }
+            Text {
+                x: 8px;
+                y: parent.width + 2px;
+                width: parent.width - 16px;
+                text: c.titulo;
+                color: celda.elegida ? white : #c8ccd6;
+                font-size: 13px;
+                overflow: elide;
+                horizontal-alignment: center;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.mover(i - root.actual);
+                    foco.focus();
+                }
+                double-clicked => { root.poner(false); }
+            }
+        }
+    }
+
+    if root.rejilla && root.cartas.length > 0: Detalles {
+        width: min(root.width - 80px, 640px) * (root.volteada ? 1 : 0.85);
+        height: min(root.height - 200px, 420px) * (root.volteada ? 1 : 0.85);
+        visible: self.opacity > 0.01;
+        opacity: root.volteada ? 1 : 0;
+        animate opacity, width, height { duration: 200ms; easing: ease-out; }
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        titulo: root.cartas[root.actual].titulo;
+        texto: root.detalles;
+    }
+
+    // Lista, filtros y pantalla, arriba.
     Pastilla {
         x: 28px;
         y: 24px;
         texto: "↑ ↓  " + root.lista;
+    }
+    Pastilla {
+        x: (root.width - self.width) / 2;
+        y: 24px;
+        texto: root.filtros;
     }
     Pastilla {
         x: root.width - self.width - 28px;
@@ -130,35 +309,129 @@ export component Selector inherits Window {
         texto: root.pantalla;
     }
 
-    // Título del fondo elegido y ayuda de teclas, debajo del carrusel.
+    // Título del fondo elegido y ayuda de teclas, debajo de las tarjetas.
     Pastilla {
         x: (root.width - self.width) / 2;
-        y: root.centro-y + root.alto-grande / 2 + 28px;
+        y: root.pie;
         tamano: 16px;
-        texto: root.cartas.length == 0 ? "No hay fondos en esta lista"
+        texto: root.cartas.length == 0 ? "No hay fondos con estos filtros"
             : root.cartas[root.actual].titulo + "  ·  " + root.cartas[root.actual].tipo
               + "  ·  " + (root.actual + 1) + " / " + root.cartas.length;
     }
     Pastilla {
         x: (root.width - self.width) / 2;
-        y: root.centro-y + root.alto-grande / 2 + 76px;
+        y: root.pie + (root.buscando || campo.text != "" ? 96px : 48px);
         tamano: 12px;
         texto: root.mensaje != "" ? root.mensaje
-            : "← → elegir   ·   ↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar";
+            : root.buscando ? "Escribe título o etiqueta; -palabra excluye   ·   Enter: listo   ·   Esc: borrar"
+            : "← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n"
+              + "/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo   ·   T colores (Mayús+T: claros)";
     }
 
+    // El foco del teclado vive en la caja de búsqueda para que el campo, al estar dentro, le
+    // pase las teclas que no usa (Esc, Enter).
     foco := FocusScope {
+        x: (root.width - self.width) / 2;
+        y: root.pie + 48px;
+        width: 420px;
+        height: 36px;
+        // Búsqueda: un campo mientras se escribe, una pastilla después.
+        Rectangle {
+            visible: root.buscando || campo.text != "";
+            border-radius: self.height / 2;
+            background: root.buscando ? #ffffffe0 : #000000b8;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Text {
+                    text: "Buscar:";
+                    vertical-alignment: center;
+                    color: root.buscando ? #0b0d12 : white;
+                    font-size: 14px;
+                }
+                campo := TextInput {
+                    vertical-alignment: center;
+                    color: root.buscando ? #0b0d12 : white;
+                    font-size: 14px;
+                    enabled: root.buscando;
+                    edited => { root.buscar(self.text); }
+                    accepted => {
+                        root.buscando = false;
+                        foco.focus();
+                    }
+                }
+            }
+        }
         key-pressed(e) => {
-            if e.text == Key.Escape { root.cerrar(); return accept; }
+            // Mientras se busca, el campo recibe el texto y Enter (`accepted`); aquí llega Esc.
+            if root.buscando {
+                if e.text == Key.Escape {
+                    campo.text = "";
+                    root.buscar("");
+                    root.buscando = false;
+                    foco.focus();
+                    return accept;
+                }
+                return reject;
+            }
+            if e.text == Key.Escape {
+                if root.volteada { root.voltear(); } else { root.cerrar(); }
+                return accept;
+            }
+            if e.modifiers.control && e.text == Key.UpArrow { root.cambiar-lista(-1); return accept; }
+            if e.modifiers.control && e.text == Key.DownArrow { root.cambiar-lista(1); return accept; }
+            if e.modifiers.alt && e.text == Key.LeftArrow { root.cambiar-orden(-1); return accept; }
+            if e.modifiers.alt && e.text == Key.RightArrow { root.cambiar-orden(1); return accept; }
             if e.text == Key.LeftArrow { root.mover(-1); return accept; }
             if e.text == Key.RightArrow { root.mover(1); return accept; }
+            if e.text == Key.UpArrow {
+                if root.rejilla { root.mover(-root.columnas); } else { root.cambiar-lista(-1); }
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                if root.rejilla { root.mover(root.columnas); } else { root.cambiar-lista(1); }
+                return accept;
+            }
+            if e.text == Key.PageUp { root.mover(root.rejilla ? -root.columnas * root.filas : -5); return accept; }
+            if e.text == Key.PageDown { root.mover(root.rejilla ? root.columnas * root.filas : 5); return accept; }
             if e.text == Key.Home { root.mover(-root.actual); return accept; }
             if e.text == Key.End { root.mover(root.cartas.length - 1 - root.actual); return accept; }
-            if e.text == Key.UpArrow { root.cambiar-lista(-1); return accept; }
-            if e.text == Key.DownArrow { root.cambiar-lista(1); return accept; }
             if e.text == Key.Return { root.poner(e.modifiers.shift); return accept; }
+            if e.text == Key.Tab { root.cambiar-tipo(e.modifiers.shift ? -1 : 1); return accept; }
+            if e.text == Key.Backtab { root.cambiar-tipo(-1); return accept; }
+            if e.text == " " { root.voltear(); return accept; }
+            if e.text == "/" {
+                root.buscando = true;
+                campo.focus();
+                return accept;
+            }
+            if e.text == "r" || e.text == "R" { root.azar(); return accept; }
+            if e.text == "f" { root.favorito(); return accept; }
+            if e.text == "F" { root.solo-favoritos(); return accept; }
+            if e.text == "t" { root.tema(true); return accept; }
+            if e.text == "T" { root.tema(false); return accept; }
+            if e.text == "m" { root.cambiar-modo(1); return accept; }
+            if e.text == "M" { root.cambiar-modo(-1); return accept; }
             reject
         }
     }
-    init => { foco.focus(); }
+    // Al cambiar de modo se repite la entrada.
+    changed rejilla => {
+        root.entrada = 0;
+        reentrada.running = true;
+    }
+    reentrada := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.entrada = 1;
+        }
+    }
+
+    init => {
+        root.entrada = 1;
+        foco.focus();
+    }
 }

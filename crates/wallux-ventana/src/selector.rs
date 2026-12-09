@@ -1,5 +1,6 @@
-//! Selector a pantalla completa (atajo de teclado): carrusel de fondos para cambiar el de la
-//! pantalla donde está el foco.
+//! Selector a pantalla completa (atajo de teclado): carrusel o rejilla de fondos para cambiar el
+//! de la pantalla donde está el foco. Busca, filtra por tipo y favoritos, y ordena; lo que
+//! recuerda entre usos está en `nucleo::selector`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +12,8 @@ use image::RgbaImage;
 use nucleo::propias::{self, Propias};
 use nucleo::protocolo::Peticion;
 use nucleo::rutas::Rutas;
-use nucleo::we::{self, Biblioteca};
+use nucleo::selector::{self as preferencias, Modo, Preferencias, Vista};
+use nucleo::we::{self, Biblioteca, Fondo};
 use nucleo::{Error, Resultado};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use wallux::cliente;
@@ -19,8 +21,21 @@ use wallux::cliente;
 use crate::interfaz::{Carta, Selector};
 use crate::{Fabrica, atender_local, miniaturas, plasma};
 
-/// Tarjetas a cada lado del centro que tienen imagen cargada (el .slint muestra 8).
+/// Tarjetas a cada lado del centro que tienen imagen cargada en el carrusel (el .slint muestra 8).
 const ALCANCE: usize = 9;
+
+/// Fecha de instalación de un fondo, para el orden «recién instalados».
+fn instalado(fondo: &Fondo) -> Option<std::time::SystemTime> {
+    std::fs::metadata(&fondo.carpeta)
+        .and_then(|m| m.modified())
+        .ok()
+}
+
+fn semilla() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| u64::from(d.subsec_nanos()) ^ d.as_secs())
+}
 
 pub struct OpcionesSelector {
     pub rutas: Rutas,
@@ -28,6 +43,8 @@ pub struct OpcionesSelector {
     /// `None`: la pantalla donde está el foco (si no se puede saber, todas).
     pub pantalla: Option<i32>,
     pub miniaturas: bool,
+    /// Esquema de color de Plasma, para la tecla T (las pruebas pasan un doble).
+    pub colores: Rc<dyn kde::colores::Colores>,
 }
 
 /// Una lista que se puede recorrer con ↑ ↓: la biblioteca y cada playlist.
@@ -42,20 +59,36 @@ struct Grande {
     carta: Image,
 }
 
+/// Imagen de tarjeta que falta en caché, para el modo en que se pidió.
+struct Pedido {
+    id: String,
+    previa: PathBuf,
+    modo: Modo,
+}
+
 struct Estado {
     rutas: Rutas,
     shell: Fabrica,
+    colores: Rc<dyn kde::colores::Colores>,
     biblioteca: Biblioteca,
     listas: Vec<Lista>,
     lista: usize,
+    /// Los ids de la lista que pasan la vista (búsqueda, tipo, favoritos), en su orden.
+    visibles: Vec<String>,
+    vista: Vista,
+    preferencias: Preferencias,
+    /// Tarjetas a cada lado de la elegida con imagen cargada; depende del modo y del tamaño.
+    alcance: usize,
+    volteada: bool,
     actual: usize,
     pantalla: Option<i32>,
     cartas: Rc<VecModel<Carta>>,
-    /// Tarjetas inclinadas cargadas: solo las cercanas al centro, para no tener 100 en memoria.
-    inclinadas: HashMap<String, Image>,
+    /// Imágenes de tarjeta cargadas (inclinadas en el carrusel, cuadradas en la rejilla): solo
+    /// las cercanas a la elegida, para no tener cientos en memoria.
+    imagenes: HashMap<String, Image>,
     /// Ya pedidas al hilo que genera las que faltan en caché.
     pedidas: HashSet<String>,
-    generador: Option<mpsc::Sender<(String, PathBuf)>>,
+    generador: Option<mpsc::Sender<Pedido>>,
     grandes: HashMap<String, Grande>,
 }
 
@@ -87,7 +120,17 @@ fn grande(ruta: &PathBuf) -> Option<Grande> {
 
 impl Estado {
     fn ids(&self) -> &[String] {
-        &self.listas[self.lista].ids
+        &self.visibles
+    }
+
+    fn modo(&self) -> Modo {
+        self.preferencias.modo
+    }
+
+    fn guardar_preferencias(&self, ui: &Selector) {
+        if let Err(error) = self.preferencias.guardar(&self.rutas.selector()) {
+            ui.set_mensaje(error.to_string().into());
+        }
     }
 
     fn previa(&self, id: &str) -> Option<PathBuf> {
@@ -100,7 +143,8 @@ impl Estado {
             id: id.into(),
             titulo: f.titulo.as_str().into(),
             tipo: f.tipo.nombre().into(),
-            miniatura: self.inclinadas.get(id).cloned().unwrap_or_default(),
+            favorito: self.preferencias.es_favorito(id),
+            miniatura: self.imagenes.get(id).cloned().unwrap_or_default(),
         })
     }
 
@@ -108,11 +152,64 @@ impl Estado {
         let cartas: Vec<Carta> = self.ids().iter().filter_map(|id| self.carta(id)).collect();
         self.cartas.set_vec(cartas);
         ui.set_lista(self.listas[self.lista].nombre.as_str().into());
+        ui.set_rejilla(self.modo() == Modo::Rejilla);
+        let tipo = self.vista.tipo.map_or("todos", |t| t.nombre());
+        let favoritos = if self.vista.solo_favoritos {
+            "  ·  ★ solo favoritos"
+        } else {
+            ""
+        };
+        ui.set_filtros(
+            format!(
+                "{}  ·  Tipo: {tipo}  ·  Orden: {}{favoritos}",
+                self.modo().nombre(),
+                self.vista.orden.nombre()
+            )
+            .into(),
+        );
         self.pintar_actual(ui);
+    }
+
+    /// Texto del reverso de la tarjeta elegida.
+    fn detalles(&self) -> String {
+        let Some(f) = self
+            .ids()
+            .get(self.actual)
+            .and_then(|id| self.biblioteca.por_id(id))
+        else {
+            return String::new();
+        };
+        let procedencia = match nucleo::desinstalar::procedencia(&self.rutas, f) {
+            nucleo::desinstalar::Procedencia::Workshop => "Steam Workshop",
+            nucleo::desinstalar::Procedencia::Propio => "Proyecto propio",
+            nucleo::desinstalar::Procedencia::Incluido => "Incluido con Wallpaper Engine",
+        };
+        let etiquetas = if f.etiquetas.is_empty() {
+            "sin etiquetas".to_owned()
+        } else {
+            f.etiquetas.join(", ")
+        };
+        let favorito = if self.preferencias.es_favorito(&f.id) {
+            "\n★ Favorito"
+        } else {
+            ""
+        };
+        format!(
+            "Tipo: {}\nEtiquetas: {etiquetas}\nOrigen: {procedencia}\nId: {}\nCarpeta: {}{favorito}",
+            f.tipo.nombre(),
+            f.id,
+            f.carpeta.display()
+        )
     }
 
     fn pintar_actual(&self, ui: &Selector) {
         ui.set_actual(i32::try_from(self.actual).unwrap_or(0));
+        ui.set_volteada(self.volteada);
+        ui.set_detalles(if self.volteada {
+            self.detalles().into()
+        } else {
+            "".into()
+        });
         let g = self
             .ids()
             .get(self.actual)
@@ -121,35 +218,51 @@ impl Estado {
         ui.set_carta_grande(g.map(|g| g.carta.clone()).unwrap_or_default());
     }
 
-    fn cerca(&self, id: &str) -> Option<usize> {
-        let desde = self.actual.saturating_sub(ALCANCE);
-        let hasta = (self.actual + ALCANCE + 1).min(self.ids().len());
-        (desde..hasta).find(|&i| self.ids()[i] == id)
+    fn rango(&self) -> std::ops::Range<usize> {
+        let desde = self.actual.saturating_sub(self.alcance);
+        let hasta = (self.actual + self.alcance + 1).min(self.ids().len());
+        desde..hasta
     }
 
-    fn poner_inclinada(&mut self, fila: usize, id: String, img: Image) {
+    fn cerca(&self, id: &str) -> Option<usize> {
+        self.rango().find(|&i| self.ids()[i] == id)
+    }
+
+    fn poner_imagen(&mut self, fila: usize, id: String, img: Image) {
         if let Some(mut c) = self.cartas.row_data(fila) {
             c.miniatura = img.clone();
             self.cartas.set_row_data(fila, c);
         }
-        self.inclinadas.insert(id, img);
+        self.imagenes.insert(id, img);
     }
 
-    /// Imagen de la tarjeta del centro y de las cercanas: de la caché si están, si no se piden al
+    /// Cuántas tarjetas a cada lado se cargan: en la rejilla, las de las filas a la vista y una
+    /// fila más por arriba y por abajo.
+    fn medir(&mut self, ui: &Selector) {
+        self.alcance = match self.modo() {
+            Modo::Carrusel => ALCANCE,
+            Modo::Rejilla => {
+                let columnas = usize::try_from(ui.get_columnas().max(1)).unwrap_or(1);
+                let filas = usize::try_from(ui.get_filas().max(1)).unwrap_or(1);
+                columnas * (filas + 1)
+            }
+        };
+    }
+
+    /// Imagen de la tarjeta elegida y de las cercanas: de la caché si están, si no se piden al
     /// hilo generador. Se sueltan las que se alejaron.
     fn precargar(&mut self) {
-        let desde = self.actual.saturating_sub(ALCANCE);
-        let hasta = (self.actual + ALCANCE + 1).min(self.ids().len());
-        let cercanas: Vec<String> = self.ids()[desde..hasta].to_vec();
+        let cercanas: Vec<String> = self.ids()[self.rango()].to_vec();
+        let desde = self.rango().start;
 
         let lejanas: Vec<String> = self
-            .inclinadas
+            .imagenes
             .keys()
             .filter(|id| !cercanas.contains(id))
             .cloned()
             .collect();
         for id in lejanas {
-            self.inclinadas.remove(&id);
+            self.imagenes.remove(&id);
             if let Some(fila) = self.ids().iter().position(|i| *i == id)
                 && let Some(mut c) = self.cartas.row_data(fila)
             {
@@ -158,22 +271,24 @@ impl Estado {
             }
         }
 
-        let cache = self.rutas.miniaturas();
+        let cache = match self.modo() {
+            Modo::Carrusel => miniaturas::cache_inclinadas(&self.rutas.miniaturas()),
+            Modo::Rejilla => self.rutas.miniaturas(),
+        };
+        let modo = self.modo();
         for (fila, id) in (desde..).zip(cercanas) {
-            if self.inclinadas.contains_key(&id) {
+            if self.imagenes.contains_key(&id) {
                 continue;
             }
             let Some(previa) = self.previa(&id) else {
                 continue;
             };
-            let guardada =
-                miniaturas::en_cache(&miniaturas::cache_inclinadas(&cache), &id, &previa);
-            if let Some(rgba) = guardada {
-                self.poner_inclinada(fila, id, imagen(&rgba));
+            if let Some(rgba) = miniaturas::en_cache(&cache, &id, &previa) {
+                self.poner_imagen(fila, id, imagen(&rgba));
             } else if let Some(generador) = &self.generador
                 && self.pedidas.insert(id.clone())
             {
-                let _ = generador.send((id, previa));
+                let _ = generador.send(Pedido { id, previa, modo });
             }
         }
 
@@ -195,8 +310,35 @@ impl Estado {
             return;
         }
         let nuevo = i64::try_from(self.actual).unwrap_or(0) + i64::from(paso);
-        self.actual =
-            usize::try_from(nuevo.clamp(0, i64::try_from(total - 1).unwrap_or(0))).unwrap_or(0);
+        self.ir_a(
+            ui,
+            usize::try_from(nuevo.clamp(0, i64::try_from(total - 1).unwrap_or(0))).unwrap_or(0),
+        );
+    }
+
+    fn ir_a(&mut self, ui: &Selector, indice: usize) {
+        self.actual = indice;
+        self.volteada = false;
+        self.medir(ui);
+        self.precargar();
+        self.pintar_actual(ui);
+    }
+
+    /// Vuelve a calcular qué fondos se ven, quedándose en el elegido si sigue a la vista.
+    fn recalcular(&mut self, ui: &Selector) {
+        let elegido = self.ids().get(self.actual).cloned();
+        self.visibles = self.vista.aplicar(
+            &self.listas[self.lista].ids,
+            &self.biblioteca,
+            &self.preferencias,
+            instalado,
+        );
+        self.actual = elegido
+            .and_then(|id| self.visibles.iter().position(|v| *v == id))
+            .unwrap_or(0);
+        self.volteada = false;
+        self.pintar_lista(ui);
+        self.medir(ui);
         self.precargar();
         self.pintar_actual(ui);
     }
@@ -205,11 +347,94 @@ impl Estado {
         let n = i32::try_from(self.listas.len()).unwrap_or(1);
         let i = (i32::try_from(self.lista).unwrap_or(0) + paso).rem_euclid(n);
         self.lista = usize::try_from(i).unwrap_or(0);
-        self.actual = 0;
-        self.inclinadas.clear();
-        self.pintar_lista(ui);
-        self.precargar();
+        self.visibles.clear();
+        self.recalcular(ui);
+    }
+
+    fn azar(&mut self, ui: &Selector) {
+        let i = preferencias::otro_al_azar(self.ids().len(), self.actual, semilla());
+        self.ir_a(ui, i);
+    }
+
+    fn favorito(&mut self, ui: &Selector) {
+        let Some(id) = self.ids().get(self.actual).cloned() else {
+            return;
+        };
+        let marcado = self.preferencias.alternar_favorito(&id);
+        self.guardar_preferencias(ui);
+        if self.vista.solo_favoritos && !marcado {
+            self.recalcular(ui);
+            return;
+        }
+        if let Some(mut c) = self.cartas.row_data(self.actual) {
+            c.favorito = marcado;
+            self.cartas.set_row_data(self.actual, c);
+        }
         self.pintar_actual(ui);
+    }
+
+    fn solo_favoritos(&mut self, ui: &Selector) {
+        self.vista.solo_favoritos = !self.vista.solo_favoritos;
+        self.recalcular(ui);
+    }
+
+    fn cambiar_tipo(&mut self, ui: &Selector, paso: i32) {
+        self.vista.tipo = preferencias::mover_tipo(self.vista.tipo, paso);
+        self.recalcular(ui);
+    }
+
+    fn cambiar_orden(&mut self, ui: &Selector, paso: i32) {
+        self.vista.orden = self.vista.orden.mover(paso);
+        self.preferencias.orden = self.vista.orden;
+        self.guardar_preferencias(ui);
+        self.recalcular(ui);
+    }
+
+    fn cambiar_modo(&mut self, ui: &Selector, paso: i32) {
+        self.preferencias.modo = self.modo().mover(paso);
+        self.guardar_preferencias(ui);
+        // Las imágenes cargadas son del otro modo.
+        self.imagenes.clear();
+        self.pedidas.clear();
+        self.recalcular(ui);
+    }
+
+    fn voltear(&mut self, ui: &Selector) {
+        self.volteada = !self.volteada && !self.ids().is_empty();
+        self.pintar_actual(ui);
+    }
+
+    fn buscar(&mut self, ui: &Selector, texto: &str) {
+        texto.clone_into(&mut self.vista.texto);
+        self.recalcular(ui);
+    }
+
+    /// Pone los colores del fondo elegido como esquema de Plasma.
+    fn tema(&mut self, ui: &Selector, oscuro: bool) {
+        let Some(fondo) = self
+            .ids()
+            .get(self.actual)
+            .and_then(|id| self.biblioteca.por_id(id))
+        else {
+            return;
+        };
+        let mensaje = match crate::tema::poner(&self.rutas, self.colores.as_ref(), fondo, oscuro) {
+            Ok(_) => format!(
+                "Colores de «{}» puestos ({}). «wallux tema --quitar» devuelve los de antes.",
+                fondo.titulo,
+                if oscuro { "oscuro" } else { "claro" }
+            ),
+            Err(error) => error.to_string(),
+        };
+        ui.set_mensaje(mensaje.into());
+    }
+
+    /// Anota el fondo recién puesto para el orden «usados hace poco».
+    fn anotar_puesto(&mut self) {
+        if let Some(id) = self.ids().get(self.actual).cloned() {
+            self.preferencias.anotar_reciente(&id);
+            let _ = self.preferencias.guardar(&self.rutas.selector());
+        }
     }
 
     fn poner(&self, todas: bool) -> Resultado<()> {
@@ -229,14 +454,18 @@ impl Estado {
     }
 }
 
-/// Hilo que genera las tarjetas inclinadas que faltan en caché, en el orden en que se piden.
-fn generador(cache: PathBuf) -> Option<mpsc::Sender<(String, PathBuf)>> {
-    let (enviar, recibir) = mpsc::channel::<(String, PathBuf)>();
+/// Hilo que genera las imágenes de tarjeta que faltan en caché, en el orden en que se piden.
+fn generador(cache: PathBuf) -> Option<mpsc::Sender<Pedido>> {
+    let (enviar, recibir) = mpsc::channel::<Pedido>();
     std::thread::Builder::new()
         .name("miniaturas".into())
         .spawn(move || {
-            for (id, previa) in recibir {
-                let Some(rgba) = miniaturas::inclinada(&cache, &id, &previa) else {
+            for Pedido { id, previa, modo } in recibir {
+                let generada = match modo {
+                    Modo::Carrusel => miniaturas::inclinada(&cache, &id, &previa),
+                    Modo::Rejilla => miniaturas::miniatura(&cache, &id, &previa),
+                };
+                let Some(rgba) = generada else {
                     continue;
                 };
                 let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
@@ -247,8 +476,11 @@ fn generador(cache: PathBuf) -> Option<mpsc::Sender<(String, PathBuf)>> {
                 let enviado = slint::invoke_from_event_loop(move || {
                     con_estado(|e| {
                         e.pedidas.remove(&id);
-                        if let Some(fila) = e.cerca(&id) {
-                            e.poner_inclinada(fila, id, Image::from_rgba8(buffer));
+                        // Si entretanto se cambió de modo, la imagen ya no sirve.
+                        if e.modo() == modo
+                            && let Some(fila) = e.cerca(&id)
+                        {
+                            e.poner_imagen(fila, id, Image::from_rgba8(buffer));
                         }
                     });
                 });
@@ -267,6 +499,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
         shell,
         pantalla,
         miniaturas: con_miniaturas,
+        colores,
     } = opciones;
     let ui = Selector::new()?;
     let plasma = plasma(&rutas, &shell);
@@ -299,8 +532,14 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
             .filter(|e| e.plugin == kde::PLUGIN && pantalla.is_none_or(|p| e.pantalla == p))
             .find_map(kde::id_de)
     });
+    let preferencias = Preferencias::leer(&rutas.selector()).unwrap_or_default();
+    let vista = Vista {
+        orden: preferencias.orden,
+        ..Vista::default()
+    };
+    let visibles = vista.aplicar(&listas[0].ids, &biblioteca, &preferencias, instalado);
     let actual = puesto
-        .and_then(|id| listas[0].ids.iter().position(|i| *i == id))
+        .and_then(|id| visibles.iter().position(|i| *i == id))
         .unwrap_or(0);
 
     ui.set_pantalla(
@@ -314,13 +553,19 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
     let mut estado = Estado {
         rutas: rutas.clone(),
         shell,
+        colores,
         biblioteca,
         listas,
         lista: 0,
+        visibles,
+        vista,
+        preferencias,
+        alcance: ALCANCE,
+        volteada: false,
         actual,
         pantalla,
         cartas: Rc::new(VecModel::default()),
-        inclinadas: HashMap::new(),
+        imagenes: HashMap::new(),
         pedidas: HashSet::new(),
         generador: if con_miniaturas {
             generador(rutas.miniaturas())
@@ -331,6 +576,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
     };
     ui.set_cartas(ModelRc::from(estado.cartas.clone()));
     estado.pintar_lista(&ui);
+    estado.medir(&ui);
     estado.precargar();
     estado.pintar_actual(&ui);
     SELECTOR.with(|s| *s.borrow_mut() = Some(estado));
@@ -352,6 +598,7 @@ fn conectar(ui: &Selector) {
             con_estado(|e| e.cambiar_lista(&ui, paso));
         }
     });
+    conectar_vista(ui);
     let debil = ui.as_weak();
     ui.on_poner(move |todas| {
         let Some(ui) = debil.upgrade() else {
@@ -359,6 +606,7 @@ fn conectar(ui: &Selector) {
         };
         match con_estado(|e| e.poner(todas)) {
             Some(Ok(())) => {
+                con_estado(Estado::anotar_puesto);
                 let _ = ui.hide();
                 let _ = slint::quit_event_loop();
             }
@@ -372,5 +620,43 @@ fn conectar(ui: &Selector) {
             let _ = ui.hide();
         }
         let _ = slint::quit_event_loop();
+    });
+}
+
+/// Une un callback sin argumentos del .slint con un método del estado.
+macro_rules! unir {
+    ($ui:expr, $on:ident, $metodo:ident) => {{
+        let debil = $ui.as_weak();
+        $ui.$on(move || {
+            if let Some(ui) = debil.upgrade() {
+                con_estado(|e| e.$metodo(&ui));
+            }
+        });
+    }};
+    ($ui:expr, $on:ident, $metodo:ident, $tipo:ty) => {{
+        let debil = $ui.as_weak();
+        $ui.$on(move |valor: $tipo| {
+            if let Some(ui) = debil.upgrade() {
+                con_estado(|e| e.$metodo(&ui, valor));
+            }
+        });
+    }};
+}
+
+/// Teclas que cambian qué se ve: azar, favoritos, tipo, orden, modo, detalles y búsqueda.
+fn conectar_vista(ui: &Selector) {
+    unir!(ui, on_azar, azar);
+    unir!(ui, on_favorito, favorito);
+    unir!(ui, on_solo_favoritos, solo_favoritos);
+    unir!(ui, on_voltear, voltear);
+    unir!(ui, on_cambiar_tipo, cambiar_tipo, i32);
+    unir!(ui, on_cambiar_orden, cambiar_orden, i32);
+    unir!(ui, on_cambiar_modo, cambiar_modo, i32);
+    unir!(ui, on_tema, tema, bool);
+    let debil = ui.as_weak();
+    ui.on_buscar(move |texto| {
+        if let Some(ui) = debil.upgrade() {
+            con_estado(|e| e.buscar(&ui, &texto));
+        }
     });
 }

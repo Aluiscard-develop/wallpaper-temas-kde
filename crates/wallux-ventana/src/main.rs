@@ -14,6 +14,7 @@ wallux-ventana                      abre el gestor de fondos
 wallux-ventana --pantallas          abre el gestor en la sección «Pantallas»
 wallux-ventana --selector [--pantalla N]
                                       selector a pantalla completa para la pantalla activa
+wallux-ventana --tema <id> [--claro]  pone los colores de ese fondo como esquema de Plasma
 wallux-ventana --version
 ";
 
@@ -31,6 +32,8 @@ fn ejecutar() -> Result<(), Box<dyn std::error::Error>> {
     let mut selector = false;
     let mut en_pantallas = false;
     let mut pantalla = None;
+    let mut tema: Option<String> = None;
+    let mut claro = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -44,6 +47,8 @@ fn ejecutar() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--selector" => selector = true,
             "--pantallas" => en_pantallas = true,
+            "--tema" => tema = Some(args.next().ok_or("--tema espera el id de un fondo")?),
+            "--claro" => claro = true,
             "--pantalla" => {
                 pantalla = Some(
                     args.next()
@@ -57,6 +62,19 @@ fn ejecutar() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
         }
+    }
+
+    let rutas = Rutas::desde_entorno();
+    let colores = kde::colores::ColoresKde::desde_rutas(&rutas);
+    // Poner un tema no abre ninguna ventana: no necesita sesión gráfica.
+    if let Some(id) = tema {
+        let biblioteca = nucleo::desinstalar::biblioteca_visible(&rutas);
+        let fondo = biblioteca
+            .por_id(&id)
+            .ok_or_else(|| format!("no hay ningún fondo con id {id}"))?;
+        let esquema = wallux_ventana::tema::poner(&rutas, &colores, fondo, !claro)?;
+        println!("Colores de «{}» puestos (esquema {esquema}).", fondo.titulo);
+        return Ok(());
     }
 
     if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
@@ -75,7 +93,6 @@ fn ejecutar() -> Result<(), Box<dyn std::error::Error>> {
             .renderer_name("software".into())
             .select();
     }
-    let rutas = Rutas::desde_entorno();
     let shell: wallux_ventana::Fabrica = Rc::new(|| Box::new(PlasmaDbus));
 
     if selector {
@@ -84,6 +101,7 @@ fn ejecutar() -> Result<(), Box<dyn std::error::Error>> {
             shell,
             pantalla,
             miniaturas: true,
+            colores: Rc::new(colores),
         })?;
         ui.window().set_fullscreen(true);
         ui.run()?;

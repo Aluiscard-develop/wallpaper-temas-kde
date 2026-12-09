@@ -43,6 +43,25 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R17 — Temas de color sacados del fondo y animaciones del selector
+- Paleta (acento = tono dominante entre los colores vivos; fondos con ese tono apagado) y esquema
+  de color de KDE oscuro o claro, en `nucleo::tema`; `kde::colores` lo instala en
+  `~/.local/share/color-schemes` y lo aplica con `plasma-apply-colorscheme`.
+- Reversible: el esquema de antes se guarda en `tema.toml` antes del primer cambio;
+  `wallux tema --quitar` y `wallux restaurar` lo devuelven.
+- Selector: T pone los colores del fondo elegido (Mayús+T, claros); CLI: `wallux tema <id>`.
+- Animaciones del selector: entrada de las tarjetas, volteo y desplazamiento de la rejilla. Las
+  transiciones entre fondos en el escritorio las dibuja el plugin: quedan para el renderizador
+  propio.
+
+### R16 — Selector: buscar, filtrar, favoritos y rejilla (ideas de skwd-wall)
+- Ideas tomadas de skwd-wall (MIT), reimplementadas en Slint sin copiar código.
+- `/` busca por título, id o etiqueta (`-palabra` excluye; también en la ventana); Tab recorre el
+  tipo; Alt+← → el orden (lista, nombre, recién instalados, usados hace poco); R salta a uno al
+  azar; F marca favorito y Mayús+F muestra solo favoritos; Espacio voltea la tarjeta con sus datos.
+- M cambia entre carrusel y rejilla; en la rejilla ↑ ↓ mueven de fila y Ctrl+↑ ↓ cambian de lista.
+- Modo, orden, favoritos y recientes se guardan en `selector.toml`.
+
 ### R15 — Intervalo de cualquier playlist y atajo del selector a elegir
 - Intervalo y orden también para las playlists de Wallpaper Engine, guardados en Wallux (`[[we]]`
   de `playlists.toml`); el cambio se aplica a la playlist que esté sonando.

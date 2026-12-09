@@ -20,7 +20,7 @@ Biblioteca:
   wallux fondos [--buscar TEXTO] [--tipo scene|video|web] [--etiqueta E]...
   wallux playlists [-d]
   wallux poner <id> [--pantalla N]        pone un fondo (todas las pantallas por defecto)
-  wallux restaurar                         vuelve al fondo y ajustes de antes de usar wallux
+  wallux restaurar                         vuelve al fondo, ajustes y colores de antes de wallux
   wallux pantallas                         resolución, fondo y ajustes de cada pantalla
   wallux ajustar [--pantalla N] [--encaje ajustar|recortar|estirar] [--fps 5-60]
                  [--silencio si|no] [--volumen 0-100] [--extender si|no]
@@ -49,6 +49,10 @@ Selector:
   wallux atajo                             muestra el atajo que abre el selector
   wallux atajo <teclas>                    lo cambia, p. ej. «Meta+F9» o «Ctrl+Alt+Mayús+W»
   wallux atajo --quitar | --original       sin atajo | vuelve a Ctrl+Alt+Mayús+W
+
+Temas de color (esquema de KDE sacado del fondo):
+  wallux tema <id> [--claro]               pone los colores de ese fondo (oscuro por defecto)
+  wallux tema --quitar                     vuelve al esquema de color de antes
 
   wallux rotador                           proceso residente (lo arranca systemd)
   wallux --version
@@ -185,11 +189,16 @@ fn ejecutar() -> Resultado<()> {
         "fondos" => fondos(&rutas, &mut args),
         "playlists" => playlists(&rutas, &mut args),
         "poner" => poner(&rutas, &mut args),
-        "restaurar" => {
+        "restaurar" => sin_argumentos(&mut args, || {
+            // Los colores van aparte del fondo: se devuelven aunque no haya respaldo del plugin.
+            if let Some(esquema) = quitar_tema(&rutas)? {
+                println!("Esquema de color restaurado: {esquema}.");
+            }
             pedir_o_local(&rutas, Peticion::Restaurar)?;
             println!("Fondo y ajustes del plugin restaurados.");
             Ok(())
-        }
+        }),
+        "tema" => tema(&rutas, &mut args),
         "pantallas" => sin_argumentos(&mut args, || pantallas(&rutas)),
         "ajustar" => ajustar(&rutas, &mut args),
         "desinstalar" => desinstalar(&rutas, &mut args),
@@ -364,6 +373,59 @@ fn playlists(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
         }
     }
     Ok(())
+}
+
+fn quitar_tema(rutas: &Rutas) -> Resultado<Option<String>> {
+    let colores = kde::colores::ColoresKde::desde_rutas(rutas);
+    kde::colores::quitar(&colores, &rutas.respaldo_tema())
+}
+
+/// `wallux tema`: quitar se hace aquí; poner necesita leer la imagen del fondo, así que lo hace
+/// `wallux-ventana --tema` (este binario es también el rotador y no carga decodificadores).
+fn tema(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    let mut id = None;
+    let mut quitar = false;
+    let mut claro = false;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("quitar") => quitar = true,
+            Long("claro") => claro = true,
+            Value(v) if id.is_none() => id = Some(v.string().map_err(error_args)?),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    match (id, quitar) {
+        (None, true) => {
+            match quitar_tema(rutas)? {
+                Some(esquema) => println!("Esquema de color restaurado: {esquema}."),
+                None => println!("No hay ningún tema de Wallux puesto."),
+            }
+            Ok(())
+        }
+        (Some(id), false) => {
+            let ventana = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|d| d.join("wallux-ventana")))
+                .filter(|r| r.exists())
+                .unwrap_or_else(|| "wallux-ventana".into());
+            let mut orden = std::process::Command::new(&ventana);
+            orden.args(["--tema", &id]);
+            if claro {
+                orden.arg("--claro");
+            }
+            let estado = orden.status().map_err(|e| {
+                Error::sistema(format!("no se pudo ejecutar {}: {e}", ventana.display()))
+            })?;
+            if estado.success() {
+                Ok(())
+            } else {
+                Err(Error::sistema("no se pudo poner el tema"))
+            }
+        }
+        _ => Err(Error::usuario(
+            "usa: wallux tema <id> [--claro] | wallux tema --quitar",
+        )),
+    }
 }
 
 fn atajo(args: &mut lexopt::Parser) -> Resultado<()> {

@@ -159,6 +159,23 @@ impl kde::atajo::GlobalAccel for AtajosFalsos {
     }
 }
 
+/// Esquema de color de Plasma de mentira: recuerda el último aplicado.
+#[derive(Default)]
+struct ColoresFalsos(std::cell::RefCell<Option<String>>);
+
+impl kde::colores::Colores for ColoresFalsos {
+    fn actual(&self) -> nucleo::Resultado<Option<String>> {
+        Ok(self.0.borrow().clone())
+    }
+    fn instalar(&self, _nombre: &str, _contenido: &str) -> nucleo::Resultado<()> {
+        Ok(())
+    }
+    fn aplicar(&self, nombre: &str) -> nucleo::Resultado<()> {
+        self.0.replace(Some(nombre.to_owned()));
+        Ok(())
+    }
+}
+
 /// Slint solo admite iniciar la plataforma una vez por proceso: un único test recorre todo.
 #[test]
 fn interfaz() {
@@ -351,6 +368,114 @@ fn tecla(ui: &wallux_ventana::Selector, tecla: Key) {
         .dispatch_event(WindowEvent::KeyReleased { text: texto });
 }
 
+fn teclear(ui: &wallux_ventana::Selector, texto: &str) {
+    for c in texto.chars() {
+        let texto: slint::SharedString = c.to_string().into();
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: texto.clone(),
+        });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: texto });
+    }
+}
+
+fn con_modificador(ui: &wallux_ventana::Selector, modificador: Key, tecla_: Key) {
+    let m: slint::SharedString = modificador.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: m.clone() });
+    tecla(ui, tecla_);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: m });
+}
+
+fn favoritos(ui: &wallux_ventana::Selector) -> Vec<bool> {
+    ui.get_cartas().iter().map(|c| c.favorito).collect()
+}
+
+/// Favoritos, tipo, búsqueda, orden, detalles, azar y rejilla. Empieza y acaba en «Ciudad de
+/// noche» (posición 1 de la biblioteca).
+fn vista_del_selector(ui: &wallux_ventana::Selector, rutas: &Rutas) {
+    teclear(ui, "f");
+    assert_eq!(favoritos(ui), [false, true, false]);
+    let guardadas = nucleo::selector::Preferencias::leer(&rutas.selector()).unwrap();
+    assert!(guardadas.es_favorito("111"));
+    teclear(ui, "F");
+    assert_eq!(ui.get_cartas().row_count(), 1, "solo favoritos");
+    assert!(ui.get_filtros().contains("solo favoritos"));
+    teclear(ui, "F");
+    assert_eq!(ui.get_cartas().row_count(), 3);
+    assert_eq!(ui.get_actual(), 1, "se queda en el elegido");
+
+    tecla(ui, Key::Tab);
+    assert!(ui.get_filtros().contains("Tipo: Escena"));
+    assert_eq!(ui.get_cartas().row_count(), 1);
+    for _ in 0..3 {
+        tecla(ui, Key::Tab);
+    }
+    assert!(ui.get_filtros().contains("Tipo: todos"));
+    assert_eq!(ui.get_cartas().row_count(), 3);
+
+    teclear(ui, "/");
+    assert!(ui.get_buscando());
+    teclear(ui, "reloj");
+    assert_eq!(ui.get_cartas().row_count(), 1);
+    assert_eq!(ui.get_cartas().row_data(0).unwrap().titulo, "Reloj web");
+    tecla(ui, Key::Return);
+    assert!(!ui.get_buscando());
+    assert_eq!(ui.get_busqueda(), "reloj");
+    teclear(ui, "/");
+    tecla(ui, Key::Escape);
+    assert!(!ui.get_buscando());
+    assert_eq!(ui.get_busqueda(), "");
+    assert_eq!(ui.get_cartas().row_count(), 3);
+    assert_eq!(ui.get_actual(), 2, "sigue en Reloj web");
+    tecla(ui, Key::LeftArrow);
+
+    con_modificador(ui, Key::Alt, Key::RightArrow);
+    assert!(ui.get_filtros().contains("Orden: nombre"));
+    con_modificador(ui, Key::Alt, Key::LeftArrow);
+    assert!(ui.get_filtros().contains("Orden: el de la lista"));
+
+    teclear(ui, " ");
+    assert!(ui.get_volteada());
+    assert!(ui.get_detalles().contains("Cyberpunk"));
+    tecla(ui, Key::Escape);
+    assert!(
+        !ui.get_volteada(),
+        "Esc da la vuelta a la tarjeta sin cerrar"
+    );
+
+    teclear(ui, "t");
+    assert!(
+        ui.get_mensaje().contains("no tiene vista previa"),
+        "{}",
+        ui.get_mensaje()
+    );
+    ui.set_mensaje("".into());
+
+    teclear(ui, "r");
+    assert_ne!(ui.get_actual(), 1, "al azar, otro distinto");
+    tecla(ui, Key::Home);
+
+    teclear(ui, "m");
+    assert!(ui.get_rejilla());
+    assert!(ui.get_columnas() > 2);
+    tecla(ui, Key::DownArrow);
+    assert_eq!(ui.get_actual(), 2, "una fila abajo, sin pasar del último");
+    tecla(ui, Key::UpArrow);
+    assert_eq!(ui.get_actual(), 0);
+    assert_eq!(
+        ui.get_lista(),
+        "Biblioteca",
+        "en la rejilla ↑ ↓ no cambian de lista"
+    );
+    teclear(ui, "M");
+    assert!(!ui.get_rejilla());
+    let guardadas = nucleo::selector::Preferencias::leer(&rutas.selector()).unwrap();
+    assert_eq!(guardadas.modo, nucleo::selector::Modo::Carrusel);
+    tecla(ui, Key::RightArrow);
+}
+
 fn selector_con_teclado() {
     let e = Entorno::nuevo();
     let ui = montar_selector(OpcionesSelector {
@@ -358,6 +483,7 @@ fn selector_con_teclado() {
         shell: e.shell(),
         pantalla: Some(1),
         miniaturas: false,
+        colores: Rc::new(ColoresFalsos::default()),
     })
     .unwrap();
     ui.window()
@@ -387,6 +513,7 @@ fn selector_con_teclado() {
 
     tecla(&ui, Key::RightArrow);
     assert_eq!(ui.get_actual(), 1, "tras volver a la biblioteca");
+    vista_del_selector(&ui, &e.rutas);
     tecla(&ui, Key::Return);
     let puestos: Vec<Value> = e
         .escritorios
@@ -400,4 +527,6 @@ fn selector_con_teclado() {
         [json!("1"), json!("111")],
         "solo cambia la pantalla 1"
     );
+    let guardadas = nucleo::selector::Preferencias::leer(&e.rutas.selector()).unwrap();
+    assert_eq!(guardadas.recientes, ["111"]);
 }
