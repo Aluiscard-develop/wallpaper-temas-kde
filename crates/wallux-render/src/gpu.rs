@@ -136,14 +136,22 @@ impl Gpu {
         })
     }
 
-    fn subir_textura(&self, t: &Textura) -> wgpu::TextureView {
+    /// Sube todas las imágenes de una textura (una sola salvo en GIF largos).
+    fn subir_imagenes(&self, t: &Textura) -> Vec<wgpu::TextureView> {
+        std::iter::once(&t.rgba)
+            .chain(&t.otras_imagenes)
+            .map(|rgba| self.subir_rgba(t.ancho, t.alto, rgba))
+            .collect()
+    }
+
+    fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
         let textura = self.dispositivo.create_texture_with_data(
             &self.cola,
             &wgpu::TextureDescriptor {
                 label: Some("capa"),
                 size: wgpu::Extent3d {
-                    width: t.ancho,
-                    height: t.alto,
+                    width: ancho,
+                    height: alto,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -155,7 +163,7 @@ impl Gpu {
                 texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &t.rgba,
+            rgba,
         );
         textura.create_view(&wgpu::TextureViewDescriptor::default())
     }
@@ -198,7 +206,8 @@ fn disposicion_de_capa(dispositivo: &wgpu::Device) -> wgpu::BindGroupLayout {
 
 struct CapaGpu {
     uniforme: wgpu::Buffer,
-    grupo: wgpu::BindGroup,
+    /// Un grupo por imagen de la textura (varias solo en GIF largos).
+    grupos: Vec<wgpu::BindGroup>,
     mezcla: Mezcla,
 }
 
@@ -210,14 +219,14 @@ pub struct EscenaGpu {
 
 impl EscenaGpu {
     pub fn subir(gpu: &Gpu, escena: Escena) -> Self {
-        let mut vistas: HashMap<*const Textura, wgpu::TextureView> = HashMap::new();
+        let mut vistas: HashMap<*const Textura, Vec<wgpu::TextureView>> = HashMap::new();
         let capas = escena
             .capas
             .iter()
             .map(|capa| {
                 let vista = vistas
                     .entry(Arc::as_ptr(&capa.textura))
-                    .or_insert_with(|| gpu.subir_textura(&capa.textura));
+                    .or_insert_with(|| gpu.subir_imagenes(&capa.textura));
                 let filtro = if capa.textura.sin_interpolar() {
                     wgpu::FilterMode::Nearest
                 } else {
@@ -241,29 +250,33 @@ impl EscenaGpu {
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
-                let grupo = gpu
-                    .dispositivo
-                    .create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("capa"),
-                        layout: &gpu.disposicion,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: uniforme.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(vista),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::Sampler(&muestreo),
-                            },
-                        ],
-                    });
+                let grupos = vista
+                    .iter()
+                    .map(|vista| {
+                        gpu.dispositivo
+                            .create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("capa"),
+                                layout: &gpu.disposicion,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: uniforme.as_entire_binding(),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::TextureView(vista),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 2,
+                                        resource: wgpu::BindingResource::Sampler(&muestreo),
+                                    },
+                                ],
+                            })
+                    })
+                    .collect();
                 CapaGpu {
                     uniforme,
-                    grupo,
+                    grupos,
                     mezcla: capa.mezcla,
                 }
             })
@@ -271,13 +284,31 @@ impl EscenaGpu {
         Self { escena, capas }
     }
 
-    /// Pinta la escena en `destino` (de tamaño `tam`). No espera a la GPU.
-    pub fn pintar(&self, gpu: &Gpu, destino: &wgpu::TextureView, tam: [u32; 2], encaje: Encaje) {
+    /// ¿Cambia con el tiempo? Si no, basta con pintarla una vez.
+    pub fn animada(&self) -> bool {
+        self.escena.capas.iter().any(|c| c.textura.animada())
+    }
+
+    /// Pinta la escena en `destino` (de tamaño `tam`) en el segundo `t`. No espera a la GPU.
+    pub fn pintar(
+        &self,
+        gpu: &Gpu,
+        destino: &wgpu::TextureView,
+        tam: [u32; 2],
+        encaje: Encaje,
+        segundos: f32,
+    ) {
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
+        let mut imagenes = Vec::with_capacity(self.capas.len());
         for (capa, g) in e.capas.iter().zip(&self.capas) {
-            gpu.cola
-                .write_buffer(&g.uniforme, 0, bytemuck::bytes_of(&uniforme(capa, &vista)));
+            let (imagen, uv) = capa.textura.uv_en(segundos);
+            imagenes.push(imagen.min(g.grupos.len().saturating_sub(1)));
+            gpu.cola.write_buffer(
+                &g.uniforme,
+                0,
+                bytemuck::bytes_of(&uniforme(capa, &vista, uv)),
+            );
         }
         let mut codificador =
             gpu.dispositivo
@@ -302,12 +333,12 @@ impl EscenaGpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            for g in &self.capas {
+            for (g, imagen) in self.capas.iter().zip(imagenes) {
                 pase.set_pipeline(match g.mezcla {
                     Mezcla::Alfa => &gpu.alfa,
                     Mezcla::Aditiva => &gpu.aditiva,
                 });
-                pase.set_bind_group(0, &g.grupo, &[]);
+                pase.set_bind_group(0, &g.grupos[imagen], &[]);
                 pase.draw(0..6, 0..1);
             }
         }
@@ -315,10 +346,10 @@ impl EscenaGpu {
     }
 }
 
-fn uniforme(capa: &Capa, vista: &Vista) -> Uniforme {
+fn uniforme(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> Uniforme {
     let [r, g, b] = capa.color;
     Uniforme {
-        esquinas: esquinas(capa, vista),
+        esquinas: esquinas(capa, vista, uv),
         color: [r, g, b, capa.alfa],
     }
 }
@@ -328,6 +359,9 @@ pub struct Lienzo {
     pub textura: wgpu::Texture,
     pub vista: wgpu::TextureView,
     pub tam: [u32; 2],
+    /// Búfer de lectura reutilizado en cada cuadro, con filas alineadas a 256 bytes.
+    lectura: wgpu::Buffer,
+    fila_alineada: u32,
 }
 
 impl Lienzo {
@@ -348,10 +382,20 @@ impl Lienzo {
             texture_binding_view_dimension: None,
         });
         let vista = textura.create_view(&wgpu::TextureViewDescriptor::default());
+        let fila_alineada = (tam[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let lectura = gpu.dispositivo.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lectura"),
+            size: u64::from(fila_alineada) * u64::from(tam[1]),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         Self {
             textura,
             vista,
             tam,
+            lectura,
+            fila_alineada,
         }
     }
 
@@ -359,21 +403,15 @@ impl Lienzo {
     pub fn leer(&self, gpu: &Gpu) -> Result<Vec<u8>, Error> {
         let [w, h] = self.tam;
         let fila = w * 4;
-        let fila_alineada =
-            fila.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let bufer = gpu.dispositivo.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("lectura"),
-            size: u64::from(fila_alineada) * u64::from(h),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let fila_alineada = self.fila_alineada;
+        let bufer = &self.lectura;
         let mut codificador = gpu
             .dispositivo
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         codificador.copy_texture_to_buffer(
             self.textura.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &bufer,
+                buffer: bufer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(fila_alineada),

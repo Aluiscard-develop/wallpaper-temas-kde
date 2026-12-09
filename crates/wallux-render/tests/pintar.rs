@@ -53,7 +53,7 @@ fn pinta_capas_con_mezcla_por_alfa() {
     };
     let escena = EscenaGpu::subir(&gpu, escena_de_prueba());
     let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
-    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar);
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
     let rgba = lienzo.leer(&gpu).unwrap();
     let pixel = |x: usize, y: usize| {
         let i = (y * 100 + x) * 4;

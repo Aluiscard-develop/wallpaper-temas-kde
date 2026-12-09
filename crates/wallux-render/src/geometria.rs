@@ -44,19 +44,20 @@ impl Vista {
 }
 
 /// Las cuatro esquinas de una capa: `[x, y, u, v]` en recorte y UV, en el orden del shader
-/// (arriba-izq, arriba-der, abajo-izq, abajo-der).
-pub fn esquinas(capa: &Capa, vista: &Vista) -> [[f32; 4]; 4] {
-    let [su, sv] = capa.textura.escala_uv();
+/// (arriba-izq, arriba-der, abajo-izq, abajo-der). `uv` es el rectángulo de textura
+/// `[u0, v0, u1, v1]` que toca (cambia con los fotogramas de un GIF).
+pub fn esquinas(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> [[f32; 4]; 4] {
+    let [u0, v0, u1, v1] = uv;
     let medio = [
         capa.tam[0] * capa.escala[0] / 2.0,
         capa.tam[1] * capa.escala[1] / 2.0,
     ];
     let (seno, coseno) = capa.angulo.sin_cos();
     let local = [
-        ([-medio[0], medio[1]], [0.0, 0.0]),
-        ([medio[0], medio[1]], [su, 0.0]),
-        ([-medio[0], -medio[1]], [0.0, sv]),
-        ([medio[0], -medio[1]], [su, sv]),
+        ([-medio[0], medio[1]], [u0, v0]),
+        ([medio[0], medio[1]], [u1, v0]),
+        ([-medio[0], -medio[1]], [u0, v1]),
+        ([medio[0], -medio[1]], [u1, v1]),
     ];
     local.map(|([x, y], [u, v])| {
         let p = [
@@ -102,6 +103,8 @@ mod pruebas {
             ancho_imagen: 2,
             alto_imagen: 4,
             rgba: vec![0; 64],
+            otras_imagenes: Vec::new(),
+            fotogramas: Vec::new(),
         });
         let mut capa = Capa {
             nombre: String::new(),
@@ -115,7 +118,7 @@ mod pruebas {
             mezcla: Mezcla::Alfa,
         };
         let vista = Vista::nueva([1920.0, 1080.0], [1920, 1080], Encaje::Recortar);
-        let e = esquinas(&capa, &vista);
+        let e = esquinas(&capa, &vista, [0.0, 0.0, 0.5, 1.0]);
         assert!(cerca([e[0][0], e[0][1]], [-1.0, 1.0]));
         assert!(cerca([e[3][0], e[3][1]], [1.0, -1.0]));
         // La imagen ocupa media textura en ancho.
@@ -124,7 +127,7 @@ mod pruebas {
         // Girada 90°: la esquina de arriba a la izquierda pasa abajo a la izquierda.
         capa.tam = [1080.0, 1080.0];
         capa.angulo = std::f32::consts::FRAC_PI_2;
-        let e = esquinas(&capa, &vista);
+        let e = esquinas(&capa, &vista, [0.0, 0.0, 0.5, 1.0]);
         assert!(cerca([e[0][0], e[0][1]], [-0.5625, -1.0]));
     }
 }

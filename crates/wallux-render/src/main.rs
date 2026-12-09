@@ -170,7 +170,7 @@ fn captura(fondo: &str, salida: &Path, tam: [u32; 2], encaje: Encaje) -> Result<
     let gpu = Gpu::nueva().map_err(|e| e.to_string())?;
     let escena = EscenaGpu::subir(&gpu, escena);
     let lienzo = Lienzo::nuevo(&gpu, tam);
-    escena.pintar(&gpu, &lienzo.vista, tam, encaje);
+    escena.pintar(&gpu, &lienzo.vista, tam, encaje, 0.0);
     let rgba = lienzo.leer(&gpu).map_err(|e| e.to_string())?;
     image::save_buffer(
         salida,

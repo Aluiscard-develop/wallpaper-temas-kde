@@ -193,6 +193,11 @@ impl Salida {
         (id != spa::sys::SPA_ID_INVALID && id != 0).then_some(id)
     }
 
+    /// Si hay alguien conectado recibiendo cuadros.
+    pub fn recibiendo(&self) -> bool {
+        matches!(self.flujo.state(), pw::stream::StreamState::Streaming)
+    }
+
     /// Cambia el cuadro y lo manda.
     pub fn enviar(&self, rgba: Vec<u8>) {
         self.cuadro.borrow_mut().rgba = rgba;

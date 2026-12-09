@@ -50,7 +50,7 @@ pub mod banderas {
 }
 
 /// Textura decodificada a RGBA8 (solo el mipmap 0 de la primera imagen).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Textura {
     pub formato: Formato,
     pub banderas: u32,
@@ -59,6 +59,22 @@ pub struct Textura {
     pub ancho_imagen: u32,
     pub alto_imagen: u32,
     pub rgba: Vec<u8>,
+    /// Imágenes 2.ª en adelante (hojas de fotogramas de un GIF largo), mismo formato que `rgba`.
+    pub otras_imagenes: Vec<Vec<u8>>,
+    /// Fotogramas de un GIF; vacío si la textura es fija.
+    pub fotogramas: Vec<Fotograma>,
+}
+
+/// Un fotograma de una textura animada.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fotograma {
+    /// Índice de la imagen (0 = `rgba`, 1 = `otras_imagenes[0]`…).
+    pub imagen: usize,
+    /// Segundos.
+    pub duracion: f32,
+    /// Rectángulo en UV: `[u0, v0, u1, v1]`.
+    pub uv: [f32; 4],
+    pub tam: [u32; 2],
 }
 
 impl Textura {
@@ -68,6 +84,36 @@ impl Textura {
 
     pub fn sujetar_uv(&self) -> bool {
         self.banderas & banderas::SUJETAR_UV != 0
+    }
+
+    pub fn animada(&self) -> bool {
+        self.fotogramas.len() > 1
+    }
+
+    /// Fotograma que toca en el segundo `t` (en bucle).
+    pub fn fotograma(&self, t: f32) -> Option<&Fotograma> {
+        let total: f32 = self.fotogramas.iter().map(|f| f.duracion).sum();
+        if total <= 0.0 {
+            return self.fotogramas.first();
+        }
+        let mut resto = t.rem_euclid(total);
+        for f in &self.fotogramas {
+            if resto < f.duracion {
+                return Some(f);
+            }
+            resto -= f.duracion;
+        }
+        self.fotogramas.last()
+    }
+
+    /// Imagen y rectángulo UV para el segundo `t`.
+    pub fn uv_en(&self, t: f32) -> (usize, [f32; 4]) {
+        if let Some(f) = self.fotograma(t) {
+            (f.imagen, f.uv)
+        } else {
+            let [u, v] = self.escala_uv();
+            (0, [0.0, 0.0, u, v])
+        }
     }
 
     /// Parte de la textura que ocupa la imagen, en coordenadas UV.
@@ -119,52 +165,128 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
     if imagenes == 0 {
         return Err(Error::formato("textura sin imágenes"));
     }
-    let mipmaps = l.tam()?;
-    if mipmaps == 0 {
-        return Err(Error::formato("imagen sin mipmaps"));
+    let mut leidas = Vec::with_capacity(imagenes);
+    for _ in 0..imagenes {
+        leidas.push(leer_imagen(&mut l, version, formato, formato_archivo)?);
     }
-    let ancho_mip = dimension(l.i32()?)?;
-    let alto_mip = dimension(l.i32()?)?;
-    let (lz4, descomprimido) = if version >= 2 {
-        (l.i32()? != 0, l.tam()?)
+    let (ancho_mip, alto_mip) = (leidas[0].0, leidas[0].1);
+    let fotogramas = if banderas & banderas::GIF != 0 {
+        leer_fotogramas(&mut l, [ancho_mip, alto_mip])?
     } else {
-        (false, 0)
+        Vec::new()
     };
-    let tam = l.tam()?;
-    let crudo = l.bytes(tam)?;
-    let crudo = if lz4 {
-        lz4_flex::block::decompress(crudo, descomprimido)
-            .map_err(|e| Error::formato(format!("LZ4: {e}")))?
-    } else {
-        crudo.to_vec()
+    let (ancho_imagen, alto_imagen) = match fotogramas.first() {
+        // En un GIF la «imagen» es un fotograma.
+        Some(f) => (f.tam[0], f.tam[1]),
+        None => (ancho_imagen.min(ancho_mip), alto_imagen.min(alto_mip)),
     };
-
-    let mut textura = Textura {
+    let mut rgba = Vec::new();
+    let mut otras = Vec::new();
+    for (i, (_, _, datos)) in leidas.into_iter().enumerate() {
+        if i == 0 {
+            rgba = datos;
+        } else {
+            otras.push(datos);
+        }
+    }
+    Ok(Textura {
         formato,
         banderas,
         ancho: ancho_mip,
         alto: alto_mip,
-        ancho_imagen: ancho_imagen.min(ancho_mip),
-        alto_imagen: alto_imagen.min(alto_mip),
-        rgba: Vec::new(),
-    };
-    if formato_archivo == -1 {
-        textura.rgba = a_rgba(formato, &crudo, ancho_mip, alto_mip)?;
-    } else {
-        let imagen = image::load_from_memory(&crudo)
-            .map_err(|e| Error::formato(format!("imagen incrustada: {e}")))?
-            .into_rgba8();
-        let (w, h) = imagen.dimensions();
-        if (w, h) != (ancho_mip, alto_mip) {
-            // La imagen incrustada ya viene sin relleno.
-            textura.ancho = w;
-            textura.alto = h;
-            textura.ancho_imagen = ancho_imagen.min(w);
-            textura.alto_imagen = alto_imagen.min(h);
-        }
-        textura.rgba = imagen.into_raw();
+        ancho_imagen,
+        alto_imagen,
+        rgba,
+        otras_imagenes: otras,
+        fotogramas,
+    })
+}
+
+/// Una imagen: se decodifica su mipmap 0 y se saltan los demás. Devuelve `(ancho, alto, rgba)`.
+fn leer_imagen(
+    l: &mut Lector,
+    version: u32,
+    formato: Formato,
+    formato_archivo: i32,
+) -> Resultado<(u32, u32, Vec<u8>)> {
+    let mipmaps = l.tam()?;
+    if mipmaps == 0 {
+        return Err(Error::formato("imagen sin mipmaps"));
     }
-    Ok(textura)
+    let mut primera = None;
+    for _ in 0..mipmaps {
+        let ancho = dimension(l.i32()?)?;
+        let alto = dimension(l.i32()?)?;
+        let (lz4, descomprimido) = if version >= 2 {
+            (l.i32()? != 0, l.tam()?)
+        } else {
+            (false, 0)
+        };
+        let tam = l.tam()?;
+        let crudo = l.bytes(tam)?;
+        if primera.is_some() {
+            continue;
+        }
+        let crudo = if lz4 {
+            lz4_flex::block::decompress(crudo, descomprimido)
+                .map_err(|e| Error::formato(format!("LZ4: {e}")))?
+        } else {
+            crudo.to_vec()
+        };
+        primera = Some(if formato_archivo == -1 {
+            (ancho, alto, a_rgba(formato, &crudo, ancho, alto)?)
+        } else {
+            // Imagen incrustada (PNG, JPEG…): ya viene sin relleno, manda su tamaño.
+            let imagen = image::load_from_memory(&crudo)
+                .map_err(|e| Error::formato(format!("imagen incrustada: {e}")))?
+                .into_rgba8();
+            let (w, h) = imagen.dimensions();
+            (w, h, imagen.into_raw())
+        });
+    }
+    primera.ok_or_else(|| Error::formato("imagen sin mipmaps"))
+}
+
+/// Fotogramas de un GIF (`TEXS000N`): imagen, duración y rectángulo dentro de la textura.
+fn leer_fotogramas(l: &mut Lector, tam_textura: [u32; 2]) -> Resultado<Vec<Fotograma>> {
+    let version = etiqueta(l, "TEXS")?;
+    if !(1..=3).contains(&version) {
+        return Err(Error::formato(format!("TEXS{version:04}")));
+    }
+    let cuantos = l.tam()?;
+    if version >= 3 {
+        l.i32()?;
+        l.i32()?;
+    }
+    let mut lista = Vec::with_capacity(cuantos.min(4096));
+    for _ in 0..cuantos {
+        let imagen = l.tam()?;
+        let duracion = l.f32()?;
+        let mut valores = [0.0f32; 6];
+        for n in &mut valores {
+            *n = if version == 1 {
+                #[allow(clippy::cast_precision_loss)] // coordenadas en píxeles
+                {
+                    l.i32()? as f32
+                }
+            } else {
+                l.f32()?
+            };
+        }
+        // x, y, ancho, (ancho en y), (alto en x), alto: los cruzados indican giro; se ignoran.
+        let [x, y, ancho, _, _, alto] = valores;
+        let (ancho, alto) = (ancho.abs(), alto.abs());
+        #[allow(clippy::cast_precision_loss)]
+        let [tw, th] = [tam_textura[0] as f32, tam_textura[1] as f32];
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        lista.push(Fotograma {
+            imagen,
+            duracion: duracion.max(0.001),
+            uv: [x / tw, y / th, (x + ancho) / tw, (y + alto) / th],
+            tam: [ancho.round() as u32, alto.round() as u32],
+        });
+    }
+    Ok(lista)
 }
 
 fn a_rgba(formato: Formato, crudo: &[u8], ancho: u32, alto: u32) -> Resultado<Vec<u8>> {
@@ -209,6 +331,30 @@ fn a_rgba(formato: Formato, crudo: &[u8], ancho: u32, alto: u32) -> Resultado<Ve
         Formato::Dxt3 => bloques(texpresso::Format::Bc2),
         Formato::Dxt5 => bloques(texpresso::Format::Bc3),
     }
+}
+
+/// Escribe un `.tex` de GIF en memoria (para pruebas): una imagen y fotogramas
+/// `(duración, x, y, ancho, alto)` en píxeles, con `TEXS0003`.
+pub fn construir_gif(
+    tam: (u32, u32),
+    pixeles: &[u8],
+    fotogramas: &[(f32, f32, f32, f32, f32)],
+) -> Vec<u8> {
+    let mut s = construir(3, 0, tam, tam, -1, false, pixeles);
+    // Banderas: justo tras «TEXV0005\0TEXI0001\0» y el formato.
+    s[22..26].copy_from_slice(&banderas::GIF.to_le_bytes());
+    s.extend_from_slice(b"TEXS0003\0");
+    let n = i32::try_from(fotogramas.len()).unwrap_or(0);
+    for v in [n, 0, 0] {
+        s.extend_from_slice(&v.to_le_bytes());
+    }
+    for &(duracion, x, y, w, h) in fotogramas {
+        s.extend_from_slice(&0i32.to_le_bytes());
+        for v in [duracion, x, y, w, 0.0, 0.0, h] {
+            s.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    s
 }
 
 /// Escribe un `.tex` en memoria (para pruebas): una imagen y un mipmap.
@@ -321,6 +467,25 @@ mod pruebas {
             (3, 2, 3, 2)
         );
         assert_eq!(&t.rgba[..4], &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn lee_los_fotogramas_de_un_gif() {
+        let datos = construir_gif(
+            (4, 2),
+            &cuadro(4, 2),
+            &[(0.1, 0.0, 0.0, 2.0, 2.0), (0.3, 2.0, 0.0, 2.0, 2.0)],
+        );
+        let t = leer(&datos).unwrap();
+        assert!(t.animada());
+        assert_eq!((t.ancho_imagen, t.alto_imagen), (2, 2));
+        assert_eq!(t.uv_en(0.05), (0, [0.0, 0.0, 0.5, 1.0]));
+        assert_eq!(t.uv_en(0.2), (0, [0.5, 0.0, 1.0, 1.0]));
+        // En bucle: 0.45 s = 0.05 s de la segunda vuelta.
+        assert_eq!(t.uv_en(0.45).1, [0.0, 0.0, 0.5, 1.0]);
+        let fija = leer(&construir(2, 0, (4, 4), (2, 4), -1, false, &cuadro(4, 4))).unwrap();
+        assert!(!fija.animada());
+        assert_eq!(fija.uv_en(9.0), (0, [0.0, 0.0, 0.5, 1.0]));
     }
 
     #[test]

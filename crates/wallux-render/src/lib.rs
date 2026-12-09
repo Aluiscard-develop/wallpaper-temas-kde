@@ -3,5 +3,6 @@
 
 pub mod geometria;
 pub mod gpu;
+pub mod hilo;
 pub mod salida;
 pub mod servidor;
