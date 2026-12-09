@@ -49,7 +49,7 @@ rotación al azar del plugin lo había cambiado), así que `desinstalar` ocultó
 su página de Steam. Se deshizo con `wallux mostrar 2799397646`; los archivos no se tocaron. Ese
 caso queda cubierto por la prueba automática, no en vivo.
 
-### Fondos web en blanco (2026-12-08): causa encontrada, parche listo
+### Fondos web en blanco (2026-12-08): resuelto con el parche
 
 Con el plugin `0.8.0.r760` y `qt6-webengine 6.14` un fondo web (Bocchi Terminal) se queda en
 blanco sin errores en el diario. Probado fuera de Plasma con un `WebEngineView` mínimo: la página
@@ -58,7 +58,8 @@ de dos archivos; con `settings.localContentCanAccessFileUrls: true` cargan y Boc
 plugin solo activa `localContentCanAccessRemoteUrls`. No es del fondo ni de la lectura de
 `qwebchannel.js` (comprobado: `FileHelper.readFile` devuelve el script entero).
 
-Arreglo: `parches/plugin-web.sh` añade esa línea a `backend/QtWebView.qml` (necesita sudo; guarda
+Aplicado en la PC el 2026-12-08 y verificado: tras `plasmashell --replace`, Bocchi Terminal se ve
+en la pantalla 1 (captura). Arreglo: `parches/plugin-web.sh` añade esa línea a `backend/QtWebView.qml` (necesita sudo; guarda
 `.orig`; `deshacer` lo revierte; probado sobre una copia). Reporte para el plugin: pendiente de
 abrirlo en RainyPixel/wallpaper-engine-kde-plugin (pedir OK, es público).
 
