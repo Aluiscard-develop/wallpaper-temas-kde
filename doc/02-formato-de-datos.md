@@ -71,6 +71,21 @@ de Wallux. Existe solo mientras hay un tema de Wallux puesto; `wallux tema --qui
 esquema = "BreezeDark"
 ```
 
+## Fondos agregados
+
+`~/.local/share/wallux/fondos/<id>/` (o `$XDG_DATA_HOME/wallux/fondos`). Los crea `wallux agregar`
+o el botón «Agregar fondo…»: copia del original más un `project.json` escrito por Wallux (mismo
+formato que el de Wallpaper Engine, con `"wallux": {"origen": …}`). El id es `wallux-<título>`
+(`-2`, `-3`… si se repite), así nunca choca con un id del Workshop.
+
+- Imagen (png, jpg, webp, gif, bmp): `index.html` con la imagen incrustada (`data:`) y
+  `preview.<ext>`; tipo `web`.
+- Vídeo (mp4, webm, mkv, mov, avi, m4v): `video.<ext>`; tipo `video`.
+- Carpeta con `index.html`: se copia entera; tipo `web`.
+- Carpeta con `project.json`: se copia entera y se conserva su tipo.
+
+Desinstalar uno lo manda a la papelera, como un proyecto propio.
+
 ## Estado del rotador
 
 `~/.local/state/wallux/estado.json`. Interno: playlist en curso, posición, historial y la copia de

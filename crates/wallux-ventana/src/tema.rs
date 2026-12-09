@@ -73,6 +73,7 @@ mod pruebas {
             config: dir.path().join("config"),
             estado: dir.path().join("estado"),
             cache: dir.path().join("cache"),
+            datos: dir.path().join("datos"),
             runtime: dir.path().to_path_buf(),
             config_usuario: dir.path().join("cfg"),
         };

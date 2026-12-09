@@ -84,6 +84,8 @@ wallux atajo Meta+F9                             # atajo del selector; --quitar,
 wallux propia crear Noches && wallux propia anadir Noches 2799397646 1616446193
 wallux desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
 wallux mostrar 2799397646                      # si al final no te desuscribiste
+wallux agregar ~/Imágenes/playa.jpg --etiqueta Playa   # imagen, vídeo o carpeta web a Wallux
+wallux workshop                                # abre el Workshop en Steam para suscribirte
 wallux restaurar
 ```
 

@@ -54,7 +54,12 @@ rm -f "$BIN/wallux" "$BIN/wallux-ventana" "$APPS/wallux-ventana.desktop" \
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/wallux"
 ESTADO="${XDG_STATE_HOME:-$HOME/.local/state}/wallux"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/wallux"
+DATOS="${XDG_DATA_HOME:-$HOME/.local/share}/wallux"
 rm -rf "$CACHE"
+# Los fondos agregados con «wallux agregar» son copias tuyas: nunca se borran solos.
+if [ -d "$DATOS/fondos" ]; then
+  echo "Tus fondos agregados siguen en $DATOS/fondos (bórralos a mano si no los quieres)."
+fi
 if [ "$todo" = si ]; then
   rm -rf "$CONFIG"
   if [ "$respaldo_pendiente" = no ]; then rm -rf "$ESTADO"; else
