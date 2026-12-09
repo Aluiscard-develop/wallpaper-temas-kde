@@ -3,7 +3,7 @@
 //! ```text
 //! "TEXV0005\0" "TEXI0001\0"
 //! formato i32 · banderas i32 · ancho/alto de textura i32 · ancho/alto de imagen i32 · u32
-//! "TEXB000N\0" · imágenes i32 · [N≥3: formato FreeImage i32] · [N=4: es MP4 i32]
+//! "TEXB000N\0" · imágenes i32 · [N≥3: formato `FreeImage` i32] · [N=4: es MP4 i32]
 //! por imagen: mipmaps i32; por mipmap: ancho i32 · alto i32 ·
 //!   [N≥2: lz4 i32 · tamaño descomprimido i32] · tamaño i32 · datos
 //! ```

@@ -13,6 +13,9 @@ use wallux_render::gpu::{EscenaGpu, Gpu, Lienzo};
 const AYUDA: &str = "\
 wallux-render — renderizador propio de Wallux (Vulkan)
 
+  wallux-render servir                     residente: pinta las escenas de las pantallas con el
+                                             fondo «Wallux» y las manda a Plasma por PipeWire
+                                             (lo arranca wallux-render.service)
   wallux-render info <id|carpeta>          capas de la escena y lo que aún no se pinta
   wallux-render captura <id|carpeta> <salida.png> [--ancho 1920] [--alto 1080]
                 [--encaje ajustar|recortar|estirar]
@@ -62,6 +65,7 @@ fn ejecutar() -> Result<(), String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        ["servir"] => servir(),
         ["info", fondo] => info(fondo),
         ["captura", fondo, salida] => captura(fondo, Path::new(salida), [ancho, alto], encaje),
         _ => {
@@ -69,6 +73,19 @@ fn ejecutar() -> Result<(), String> {
             Err("orden no reconocida".into())
         }
     }
+}
+
+fn servir() -> Result<(), String> {
+    let rutas = Rutas::desde_entorno();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let plasma = kde::Plasma::nuevo(kde::PlasmaDbus, rutas.global_del_plugin(), home);
+    wallux_render::servidor::servir(
+        plasma,
+        &rutas.wallpaper_engine().join("assets"),
+        &rutas.appletsrc(),
+    )
 }
 
 fn numero(args: &mut lexopt::Parser) -> Result<u32, String> {
