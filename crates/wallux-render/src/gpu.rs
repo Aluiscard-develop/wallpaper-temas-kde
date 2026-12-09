@@ -15,6 +15,7 @@ use crate::audio::{Audio, Espectro};
 use crate::efectos::EfectosGpu;
 use crate::geometria::{Vista, esquinas};
 use crate::guiones::Guiones;
+use crate::mips::{self, Mipmaps};
 use crate::particulas::ParticulasGpu;
 use escena::guion::Propiedad;
 
@@ -47,6 +48,7 @@ pub struct Gpu {
     aditiva: wgpu::RenderPipeline,
     particulas_alfa: wgpu::RenderPipeline,
     particulas_aditiva: wgpu::RenderPipeline,
+    mipmaps: Mipmaps,
 }
 
 #[repr(C)]
@@ -86,7 +88,8 @@ impl Gpu {
         let [alfa, aditiva, particulas_alfa, particulas_aditiva] =
             tuberias(&dispositivo, &disposicion);
         let (muestreo_repetido, muestreo_sujeto, cuadrado) = recursos_comunes(&dispositivo);
-        let blanco = textura_rgba(&dispositivo, &cola, 1, 1, &[255; 4]);
+        let blanco = textura_rgba(&dispositivo, &cola, 1, 1, &[255; 4], None);
+        let mipmaps = Mipmaps::nuevos(&dispositivo);
         Ok(Self {
             dispositivo,
             cola,
@@ -100,6 +103,7 @@ impl Gpu {
             aditiva,
             particulas_alfa,
             particulas_aditiva,
+            mipmaps,
         })
     }
 
@@ -112,38 +116,65 @@ impl Gpu {
     }
 
     fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
-        textura_rgba(&self.dispositivo, &self.cola, ancho, alto, rgba)
+        textura_rgba(
+            &self.dispositivo,
+            &self.cola,
+            ancho,
+            alto,
+            rgba,
+            Some(&self.mipmaps),
+        )
     }
 }
 
+/// Sube una imagen RGBA; con `mipmaps`, también le genera los niveles reducidos.
 fn textura_rgba(
     dispositivo: &wgpu::Device,
     cola: &wgpu::Queue,
     ancho: u32,
     alto: u32,
     rgba: &[u8],
+    mipmaps: Option<&Mipmaps>,
 ) -> wgpu::TextureView {
-    let textura = dispositivo.create_texture_with_data(
-        cola,
-        &wgpu::TextureDescriptor {
-            label: Some("capa"),
-            size: wgpu::Extent3d {
-                width: ancho,
-                height: alto,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMATO,
-            // COPY_SRC: los pases «copy» de los efectos pueden copiar la imagen de la capa.
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
+    let niveles = if mipmaps.is_some() {
+        mips::niveles(ancho, alto)
+    } else {
+        1
+    };
+    let tam = wgpu::Extent3d {
+        width: ancho,
+        height: alto,
+        depth_or_array_layers: 1,
+    };
+    let textura = dispositivo.create_texture(&wgpu::TextureDescriptor {
+        label: Some("capa"),
+        size: tam,
+        mip_level_count: niveles,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMATO,
+        // COPY_SRC: los pases «copy» de los efectos pueden copiar la imagen de la capa.
+        // RENDER_ATTACHMENT: para pintar los mipmaps.
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    cola.write_texture(
+        textura.as_image_copy(),
         rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(ancho * 4),
+            rows_per_image: Some(alto),
+        },
+        tam,
     );
+    if let Some(m) = mipmaps {
+        m.generar(dispositivo, cola, &textura);
+    }
     textura.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
@@ -236,6 +267,8 @@ fn recursos_comunes(dispositivo: &wgpu::Device) -> (wgpu::Sampler, wgpu::Sampler
             address_mode_v: borde,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // Partículas y texturas de efectos pequeñas en pantalla usan sus mipmaps.
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         })
     };
@@ -336,11 +369,19 @@ fn capa_gpu(
     } else {
         wgpu::AddressMode::Repeat
     };
+    // Pixel art: sin interpolar y sin mipmaps (siempre el nivel 0).
+    let (mipmap_filter, lod_max_clamp) = if filtro == wgpu::FilterMode::Linear {
+        (wgpu::MipmapFilterMode::Linear, 32.0)
+    } else {
+        (wgpu::MipmapFilterMode::Nearest, 0.0)
+    };
     let muestreo = gpu.dispositivo.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: borde,
         address_mode_v: borde,
         mag_filter: filtro,
         min_filter: filtro,
+        mipmap_filter,
+        lod_max_clamp,
         ..Default::default()
     });
     let uniforme = gpu.dispositivo.create_buffer(&wgpu::BufferDescriptor {

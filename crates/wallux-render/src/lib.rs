@@ -8,6 +8,7 @@ pub mod geometria;
 pub mod gpu;
 pub mod guiones;
 pub mod hilo;
+pub mod mips;
 pub mod particulas;
 pub mod salida;
 pub mod servidor;

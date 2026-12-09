@@ -313,3 +313,47 @@ void main() {
     let rgba = lienzo.leer(&gpu).unwrap();
     assert!(rgba[(5 * 10 + 5) * 4] > 250, "{:?}", &rgba[..4]);
 }
+
+#[test]
+fn al_reducir_usa_mipmaps_y_no_parpadea() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    // Tablero de 1 píxel: reducido 16 veces debe verse gris, no blanco o negro.
+    let mut tablero = Vec::with_capacity(128 * 128 * 4);
+    for y in 0..128 {
+        for x in 0..128 {
+            let v = if (x + y) % 2 == 0 { 255 } else { 0 };
+            tablero.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"orthogonalprojection":{"width":128,"height":128}},
+                "objects":[{"image":"models/t.json","origin":"64 64 0","size":"128 128"}]}"#,
+        ),
+        ("models/t.json", br#"{"material":"materials/t.json"}"#),
+        (
+            "materials/t.json",
+            br#"{"passes":[{"blending":"translucent","textures":["t"]}]}"#,
+        ),
+        (
+            "materials/t.tex",
+            &tex::construir(3, 0, (128, 128), (128, 128), -1, false, &tablero),
+        ),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    let lienzo = Lienzo::nuevo(&gpu, [7, 7]);
+    escena.pintar(&gpu, &lienzo.vista, [7, 7], Encaje::Estirar, 0.0);
+    let rgba = lienzo.leer(&gpu).unwrap();
+    for p in rgba.chunks(4) {
+        assert!(p[0].abs_diff(128) < 20, "{p:?}");
+    }
+}
