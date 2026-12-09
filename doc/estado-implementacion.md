@@ -48,12 +48,18 @@ rotación al azar del plugin lo había cambiado), así que `desinstalar` ocultó
 su página de Steam. Se deshizo con `wegestor mostrar 2799397646`; los archivos no se tocaron. Ese
 caso queda cubierto por la prueba automática, no en vivo.
 
-### Fondos web en blanco (2026-12-08, sin resolver)
+### Fondos web en blanco (2026-12-08): causa encontrada, parche listo
 
-Con el plugin `0.8.0.r760` un fondo web (Bocchi Terminal) se queda en blanco y sin errores en el
-diario. En `backend/QtWebView.qml` la URL solo se carga cuando `scriptsReady` pasa a `true`, y
-eso depende de leer `:/qtwebchannel/qwebchannel.js` con el `FileHelper` del plugin. Sospecha: esa
-lectura no devuelve el script y la página nunca se carga. Arreglarlo es tocar el plugin (principio 2).
+Con el plugin `0.8.0.r760` y `qt6-webengine 6.14` un fondo web (Bocchi Terminal) se queda en
+blanco sin errores en el diario. Probado fuera de Plasma con un `WebEngineView` mínimo: la página
+carga, pero **todas** sus subcargas `file://` (scripts y estilos) fallan, incluso en una página
+de dos archivos; con `settings.localContentCanAccessFileUrls: true` cargan y Bocchi se ve. El
+plugin solo activa `localContentCanAccessRemoteUrls`. No es del fondo ni de la lectura de
+`qwebchannel.js` (comprobado: `FileHelper.readFile` devuelve el script entero).
+
+Arreglo: `parches/plugin-web.sh` añade esa línea a `backend/QtWebView.qml` (necesita sudo; guarda
+`.orig`; `deshacer` lo revierte; probado sobre una copia). Reporte para el plugin: pendiente de
+abrirlo en RainyPixel/wallpaper-engine-kde-plugin (pedir OK, es público).
 
 ### Pendiente de probar a mano
 
