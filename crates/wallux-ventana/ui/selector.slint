@@ -123,6 +123,11 @@ export component Selector inherits Window {
     property <int> primera-fila: max(0, min(Math.floor(root.actual / root.columnas) - Math.floor(root.filas / 2), self.total-filas - self.filas));
     property <length> izquierda-rejilla: (root.width - (self.columnas * (self.celda + self.hueco) - self.hueco)) / 2;
     property <length> abajo-rejilla: self.arriba-rejilla + min(self.filas, max(1, self.total-filas)) * (self.alto-celda + self.hueco);
+    // Animación de entrada al abrir el selector: 0 → 1. Las tarjetas suben y aparecen.
+    property <float> entrada: 0;
+    animate entrada { duration: 420ms; easing: ease-out; }
+    property <length> subida: (1 - self.entrada) * 60px;
+
     // Donde van la pastilla del título y la ayuda, según el modo.
     property <length> pie: root.rejilla ? self.abajo-rejilla + 6px : self.centro-y + self.alto-grande / 2 + 28px;
 
@@ -162,8 +167,9 @@ export component Selector inherits Window {
             x: self.grande ? root.centro-x - root.ancho-grande / 2
                 : self.rel > 0 ? root.borde-derecho + root.separacion + (self.rel - 1) * root.paso - root.corrimiento-chico / 2
                 : root.borde-izquierdo - root.separacion - (self.dist - 1) * root.paso - root.ancho-chico + root.corrimiento-chico / 2;
-            y: root.centro-y - self.height / 2;
-            opacity: self.grande ? 1 : max(0.25, 1 - self.dist * 0.1);
+            // Al entrar, las de los lados llegan un poco más tarde que la del centro.
+            y: root.centro-y - self.height / 2 + root.subida * (1 + self.dist * 0.25);
+            opacity: root.entrada * (self.grande ? 1 : max(0.25, 1 - self.dist * 0.1));
             animate x, width, height, opacity { duration: 220ms; easing: ease-out; }
 
             Image {
@@ -186,10 +192,13 @@ export component Selector inherits Window {
                 x: parent.width - self.width - (tarjeta.grande ? 14px : 6px);
                 y: tarjeta.grande ? 10px : 6px;
             }
-            if tarjeta.grande && root.volteada: Detalles {
-                // Dentro del paralelogramo, sin las puntas.
-                x: root.corrimiento-grande;
-                width: parent.width - 2 * root.corrimiento-grande;
+            if tarjeta.grande: Detalles {
+                // Dentro del paralelogramo, sin las puntas. Al voltear se abre desde el centro.
+                width: (parent.width - 2 * root.corrimiento-grande) * (root.volteada ? 1 : 0.6);
+                x: (parent.width - self.width) / 2;
+                visible: self.opacity > 0.01;
+                opacity: root.volteada ? 1 : 0;
+                animate opacity, width { duration: 200ms; easing: ease-out; }
                 titulo: c.titulo;
                 texto: root.detalles;
             }
@@ -211,11 +220,14 @@ export component Selector inherits Window {
             property <bool> elegida: i == root.actual;
             visible: self.fila >= root.primera-fila && self.fila < root.primera-fila + root.filas;
             x: root.izquierda-rejilla + Math.mod(i, root.columnas) * (root.celda + root.hueco);
-            y: root.arriba-rejilla + (self.fila - root.primera-fila) * (root.alto-celda + root.hueco);
+            y: root.arriba-rejilla + (self.fila - root.primera-fila) * (root.alto-celda + root.hueco) + root.subida;
             width: root.celda;
             height: root.alto-celda;
+            opacity: root.entrada;
             border-radius: 10px;
             background: self.elegida ? #ffffff26 : transparent;
+            animate y { duration: 180ms; easing: ease-out; }
+            animate background { duration: 150ms; }
 
             Rectangle {
                 x: 6px;
@@ -266,9 +278,12 @@ export component Selector inherits Window {
         }
     }
 
-    if root.rejilla && root.volteada && root.cartas.length > 0: Detalles {
-        width: min(root.width - 80px, 640px);
-        height: min(root.height - 200px, 420px);
+    if root.rejilla && root.cartas.length > 0: Detalles {
+        width: min(root.width - 80px, 640px) * (root.volteada ? 1 : 0.85);
+        height: min(root.height - 200px, 420px) * (root.volteada ? 1 : 0.85);
+        visible: self.opacity > 0.01;
+        opacity: root.volteada ? 1 : 0;
+        animate opacity, width, height { duration: 200ms; easing: ease-out; }
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         titulo: root.cartas[root.actual].titulo;
@@ -397,5 +412,22 @@ export component Selector inherits Window {
             reject
         }
     }
-    init => { foco.focus(); }
+    // Al cambiar de modo se repite la entrada.
+    changed rejilla => {
+        root.entrada = 0;
+        reentrada.running = true;
+    }
+    reentrada := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.entrada = 1;
+        }
+    }
+
+    init => {
+        root.entrada = 1;
+        foco.focus();
+    }
 }
