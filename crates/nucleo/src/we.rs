@@ -269,7 +269,8 @@ pub fn leer_playlists(config_we: &Path) -> Resultado<Vec<PlaylistWe>> {
     if !config_we.is_file() {
         return Err(Error::usuario(format!(
             "no encuentro {}. ¿Está instalado Wallpaper Engine en Steam? \
-             Puedes indicar otra carpeta de Steam con WALLUX_STEAM o en config.toml.",
+             Wallux lo busca en las bibliotecas de Steam (también Flatpak y Snap); si está en \
+             otro sitio, indica la carpeta con WALLUX_STEAM o en ~/.config/wallux/config.toml.",
             config_we.display()
         )));
     }

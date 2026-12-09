@@ -1,4 +1,7 @@
 //! Playlists propias (`playlists.toml`) y la vista unificada con las de Wallpaper Engine.
+//!
+//! El intervalo y el orden de una playlist de Wallpaper Engine se pueden cambiar sin tocar su
+//! `config.json`: el cambio se guarda aquí, en `[[we]]`, y tapa lo que dice Wallpaper Engine.
 
 use std::path::Path;
 
@@ -18,10 +21,20 @@ pub struct PlaylistPropia {
     pub fondos: Vec<String>,
 }
 
+/// Intervalo y orden propios para una playlist de Wallpaper Engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AjusteWe {
+    pub nombre: String,
+    pub intervalo_min: u32,
+    pub orden: Orden,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Propias {
-    #[serde(default, rename = "playlist")]
+    #[serde(default, rename = "playlist", skip_serializing_if = "Vec::is_empty")]
     pub playlists: Vec<PlaylistPropia>,
+    #[serde(default, rename = "we", skip_serializing_if = "Vec::is_empty")]
+    pub ajustes_we: Vec<AjusteWe>,
 }
 
 fn validar_intervalo(minutos: u32) -> Resultado<()> {
@@ -71,6 +84,15 @@ impl Propias {
             validar_intervalo(p.intervalo_min)?;
             if self.playlists[..i].iter().any(|o| o.nombre == p.nombre) {
                 return Err(Error::usuario(format!("hay dos playlists «{}»", p.nombre)));
+            }
+        }
+        for (i, a) in self.ajustes_we.iter().enumerate() {
+            validar_intervalo(a.intervalo_min)?;
+            if self.ajustes_we[..i].iter().any(|o| o.nombre == a.nombre) {
+                return Err(Error::usuario(format!(
+                    "hay dos ajustes para la playlist de Wallpaper Engine «{}»",
+                    a.nombre
+                )));
             }
         }
         Ok(())
@@ -147,6 +169,38 @@ impl Propias {
         playlist.orden = ajustes.orden;
         Ok(())
     }
+
+    /// Cambia intervalo y orden de una playlist de Wallpaper Engine (solo en este archivo).
+    pub fn ajustar_we(&mut self, nombre: &str, ajustes: Ajustes) -> Resultado<()> {
+        validar_intervalo(ajustes.intervalo_min)?;
+        let nuevo = AjusteWe {
+            nombre: nombre.to_owned(),
+            intervalo_min: ajustes.intervalo_min,
+            orden: ajustes.orden,
+        };
+        match self.ajustes_we.iter_mut().find(|a| a.nombre == nombre) {
+            Some(a) => *a = nuevo,
+            None => self.ajustes_we.push(nuevo),
+        }
+        Ok(())
+    }
+
+    /// Vuelve a usar lo que diga Wallpaper Engine; `false` si no había ajuste propio.
+    pub fn olvidar_we(&mut self, nombre: &str) -> bool {
+        let antes = self.ajustes_we.len();
+        self.ajustes_we.retain(|a| a.nombre != nombre);
+        self.ajustes_we.len() != antes
+    }
+
+    fn ajuste_we(&self, nombre: &str) -> Option<Ajustes> {
+        self.ajustes_we
+            .iter()
+            .find(|a| a.nombre == nombre)
+            .map(|a| Ajustes {
+                intervalo_min: a.intervalo_min,
+                orden: a.orden,
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -171,15 +225,21 @@ pub struct Playlist {
     pub nombre: String,
     pub origen: Origen,
     pub ajustes: Ajustes,
+    /// De Wallpaper Engine, pero con intervalo y orden cambiados en Wallux.
+    pub ajustada: bool,
     pub ids: Vec<String>,
 }
 
 pub fn todas(we: &[PlaylistWe], propias: &Propias) -> Vec<Playlist> {
-    let de_we = we.iter().map(|p| Playlist {
-        nombre: p.nombre.clone(),
-        origen: Origen::We,
-        ajustes: p.ajustes,
-        ids: p.ids(),
+    let de_we = we.iter().map(|p| {
+        let propio = propias.ajuste_we(&p.nombre);
+        Playlist {
+            nombre: p.nombre.clone(),
+            origen: Origen::We,
+            ajustes: propio.unwrap_or(p.ajustes),
+            ajustada: propio.is_some(),
+            ids: p.ids(),
+        }
     });
     let mias = propias.playlists.iter().map(|p| Playlist {
         nombre: p.nombre.clone(),
@@ -188,6 +248,7 @@ pub fn todas(we: &[PlaylistWe], propias: &Propias) -> Vec<Playlist> {
             intervalo_min: p.intervalo_min,
             orden: p.orden,
         },
+        ajustada: false,
         ids: p.fondos.clone(),
     });
     de_we.chain(mias).collect()
@@ -286,6 +347,51 @@ mod pruebas {
         .unwrap();
         assert!(matches!(Propias::leer(&ruta), Err(Error::Usuario(_))));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ajustes_propios_para_una_playlist_de_we() {
+        let we = vec![PlaylistWe {
+            nombre: "Fondoslinux".into(),
+            carpetas: vec!["/w/1".into()],
+            ajustes: Ajustes::default(),
+        }];
+        let mut propias = Propias::default();
+        let rapido = Ajustes {
+            intervalo_min: 2,
+            orden: Orden::Secuencial,
+        };
+        assert!(
+            propias
+                .ajustar_we(
+                    "Fondoslinux",
+                    Ajustes {
+                        intervalo_min: 0,
+                        ..rapido
+                    }
+                )
+                .is_err()
+        );
+        propias.ajustar_we("Fondoslinux", rapido).unwrap();
+        propias.ajustar_we("Fondoslinux", rapido).unwrap();
+        assert_eq!(propias.ajustes_we.len(), 1);
+        let lista = todas(&we, &propias);
+        assert_eq!((lista[0].ajustes, lista[0].ajustada), (rapido, true));
+
+        let dir = std::env::temp_dir().join(format!("wallux-ajuste-we-{}", std::process::id()));
+        let ruta = dir.join("playlists.toml");
+        propias.guardar(&ruta).unwrap();
+        assert!(std::fs::read_to_string(&ruta).unwrap().contains("[[we]]"));
+        assert_eq!(Propias::leer(&ruta).unwrap(), propias);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert!(propias.olvidar_we("Fondoslinux"));
+        assert!(!propias.olvidar_we("Fondoslinux"));
+        let lista = todas(&we, &propias);
+        assert_eq!(
+            (lista[0].ajustes, lista[0].ajustada),
+            (Ajustes::default(), false)
+        );
     }
 
     #[test]

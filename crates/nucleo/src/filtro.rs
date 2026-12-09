@@ -4,7 +4,8 @@ use crate::we::{Fondo, Tipo};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filtro {
-    /// Se busca en el título y en el id, sin distinguir mayúsculas ni tildes.
+    /// Se busca en el título, el id y las etiquetas, sin distinguir mayúsculas ni tildes. Una
+    /// palabra que empieza por `-` excluye los fondos que la tengan.
     pub texto: String,
     /// Vacío = cualquier tipo.
     pub tipos: Vec<Tipo>,
@@ -45,9 +46,22 @@ impl Filtro {
             return false;
         }
         let texto = normalizar(self.texto.trim());
-        texto.is_empty()
-            || texto.split_whitespace().all(|palabra| {
-                normalizar(&fondo.titulo).contains(palabra) || fondo.id.contains(palabra)
+        if texto.is_empty() {
+            return true;
+        }
+        let titulo = normalizar(&fondo.titulo);
+        let etiquetas: Vec<String> = fondo.etiquetas.iter().map(|e| normalizar(e)).collect();
+        let tiene = |palabra: &str| {
+            titulo.contains(palabra)
+                || fondo.id.contains(palabra)
+                || etiquetas.iter().any(|e| e.contains(palabra))
+        };
+        texto
+            .split_whitespace()
+            .all(|palabra| match palabra.strip_prefix('-') {
+                Some("") => true,
+                Some(excluida) => !tiene(excluida),
+                None => tiene(palabra),
             })
     }
 
@@ -115,6 +129,16 @@ mod pruebas {
             ..Filtro::default()
         };
         assert_eq!(ids(&nada), Vec::<String>::new());
+        let por_etiqueta = Filtro {
+            texto: "cyber".into(),
+            ..Filtro::default()
+        };
+        assert_eq!(ids(&por_etiqueta), ["111"]);
+        let sin_anime = Filtro {
+            texto: "-anime -".into(),
+            ..Filtro::default()
+        };
+        assert_eq!(ids(&sin_anime), ["333"]);
         assert!(Filtro::default().vacio());
     }
 

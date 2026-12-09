@@ -84,6 +84,30 @@ impl<S: Shell> Servicio<S> {
         self.playlists = propias::todas(&de_we, &mias);
     }
 
+    /// Si cambió el intervalo de la playlist en curso, el próximo cambio se recalcula desde el
+    /// último: con un intervalo más corto que lo ya esperado, cambia en la siguiente vuelta.
+    /// El orden nuevo se usa al volver a reproducirla (no se baraja a mitad de vuelta).
+    fn actualizar_intervalo(&mut self, ahora: u64) {
+        let Some(e) = self.en_curso.as_mut() else {
+            return;
+        };
+        let Some(nueva) = self
+            .playlists
+            .iter()
+            .find(|p| p.nombre == e.playlist.nombre && p.origen == e.playlist.origen)
+        else {
+            return;
+        };
+        let antes_s = u64::from(e.playlist.ajustes.intervalo_min) * 60;
+        let ahora_s = u64::from(nueva.ajustes.intervalo_min) * 60;
+        if antes_s == ahora_s {
+            return;
+        }
+        let ultimo_cambio = e.proximo.saturating_sub(antes_s);
+        e.proximo = (ultimo_cambio + ahora_s).max(ahora);
+        e.playlist.ajustes.intervalo_min = nueva.ajustes.intervalo_min;
+    }
+
     /// Retoma la playlist que sonaba antes de reiniciar, sin cambiar el fondo ahora.
     pub fn reanudar(&mut self, ahora: u64) -> Resultado<()> {
         let Some(r) = self.estado.reproduccion.clone() else {
@@ -131,7 +155,10 @@ impl<S: Shell> Servicio<S> {
             }
             Peticion::Detener => self.detener()?,
             Peticion::Restaurar => self.restaurar()?,
-            Peticion::Recargar => self.recargar(),
+            Peticion::Recargar => {
+                self.recargar();
+                self.actualizar_intervalo(ahora);
+            }
         }
         Ok(self.estado_actual(ahora))
     }

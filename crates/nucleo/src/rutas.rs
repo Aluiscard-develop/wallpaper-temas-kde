@@ -7,6 +7,8 @@ pub struct Rutas {
     pub config: PathBuf,
     pub estado: PathBuf,
     pub cache: PathBuf,
+    /// `~/.local/share/wallux`: los fondos que agregas (ver `agregar`).
+    pub datos: PathBuf,
     pub runtime: PathBuf,
     /// `~/.config`, donde viven los archivos de Plasma y del plugin.
     pub config_usuario: PathBuf,
@@ -33,6 +35,7 @@ impl Rutas {
         let config_usuario = var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         let estado = var("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state"));
         let cache = var("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
+        let datos = var("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
         let runtime = var("XDG_RUNTIME_DIR").unwrap_or_else(std::env::temp_dir);
         for base in [&config_usuario, &estado, &cache] {
             migrar_nombre_antiguo(base);
@@ -40,12 +43,14 @@ impl Rutas {
         let config = config_usuario.join("wallux");
         let steam = var("WALLUX_STEAM")
             .or_else(|| steam_de_config(&config.join("config.toml"), &home))
+            .or_else(|| crate::steam::buscar_biblioteca(&home))
             .unwrap_or_else(|| home.join(".local/share/Steam"));
         Self {
             steam,
             config,
             estado: estado.join("wallux"),
             cache: cache.join("wallux"),
+            datos: datos.join("wallux"),
             runtime,
             config_usuario,
         }
@@ -59,14 +64,21 @@ impl Rutas {
         self.wallpaper_engine().join("config.json")
     }
 
-    /// Carpetas donde hay fondos: Workshop, proyectos propios y los de serie.
+    /// Carpetas donde hay fondos: Workshop, proyectos propios, los de serie y los agregados con
+    /// Wallux.
     pub fn carpetas_de_fondos(&self) -> Vec<PathBuf> {
         let we = self.wallpaper_engine();
         vec![
             self.steam.join("steamapps/workshop/content/431960"),
             we.join("projects/myprojects"),
             we.join("projects/defaultprojects"),
+            self.fondos_agregados(),
         ]
+    }
+
+    /// Donde `wallux agregar` copia los fondos (nunca dentro de Wallpaper Engine).
+    pub fn fondos_agregados(&self) -> PathBuf {
+        crate::agregar::carpeta(&self.datos)
     }
 
     pub fn ocultos(&self) -> PathBuf {
@@ -75,6 +87,21 @@ impl Rutas {
 
     pub fn playlists_propias(&self) -> PathBuf {
         self.config.join("playlists.toml")
+    }
+
+    /// Favoritos, recientes, modo y orden del selector a pantalla completa.
+    pub fn selector(&self) -> PathBuf {
+        self.config.join("selector.toml")
+    }
+
+    /// Esquema de color que había antes del primer tema de Wallux.
+    pub fn respaldo_tema(&self) -> PathBuf {
+        self.estado.join("tema.toml")
+    }
+
+    /// `kdeglobals`, donde Plasma anota el esquema de color en uso.
+    pub fn kdeglobals(&self) -> PathBuf {
+        self.config_usuario.join("kdeglobals")
     }
 
     pub fn archivo_estado(&self) -> PathBuf {

@@ -2,7 +2,7 @@
 //! desuscribirse (Steam borra los archivos); los proyectos propios van a la papelera; los que trae
 //! Wallpaper Engine solo se ocultan (sus archivos son de la instalación de Wallpaper Engine).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use nucleo::desinstalar::{Ocultos, Procedencia, biblioteca_visible, procedencia};
@@ -13,6 +13,44 @@ use nucleo::{Error, Resultado};
 pub trait Sistema {
     fn abrir(&self, url: &str) -> Resultado<()>;
     fn a_la_papelera(&self, ruta: &Path) -> Resultado<()>;
+    /// Diálogo para elegir un fondo que agregar; `None` si se cancela.
+    fn elegir_fondo(&self) -> Resultado<Option<PathBuf>> {
+        Ok(None)
+    }
+}
+
+/// Página del Workshop de Wallpaper Engine en el cliente de Steam: al suscribirte, Steam descarga
+/// el fondo a la carpeta del Workshop y Wallux lo ve al recargar.
+pub const WORKSHOP: &str = "steam://url/SteamWorkshopPage/431960";
+
+const FILTRO: &str = "*.png *.jpg *.jpeg *.webp *.gif *.bmp *.mp4 *.webm *.mkv *.mov *.avi *.m4v \
+                      project.json index.html";
+
+/// Lanza un diálogo y devuelve lo que escribió en la salida; `None` si no existe el programa o
+/// se canceló.
+fn dialogo(programa: &str, args: &[&str]) -> Resultado<Option<PathBuf>> {
+    let salida = match Command::new(programa)
+        .args(args)
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(salida) => salida,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(Error::sistema(format!(
+                "no se pudo ejecutar {programa}: {e}"
+            )));
+        }
+    };
+    let texto = String::from_utf8_lossy(&salida.stdout);
+    let ruta = texto.trim_end_matches(['\n', '\r']);
+    Ok((salida.status.success() && !ruta.is_empty()).then(|| PathBuf::from(ruta)))
+}
+
+fn hay(programa: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|rutas| {
+        std::env::split_paths(&rutas).any(|carpeta| carpeta.join(programa).is_file())
+    })
 }
 
 /// `xdg-open` para abrir Steam y `gio trash` (o `kioclient`) para la papelera.
@@ -54,6 +92,38 @@ impl Sistema for SistemaReal {
         Err(Error::sistema(format!(
             "no se pudo mandar a la papelera {texto}"
         )))
+    }
+
+    /// `kdialog` (viene con Plasma) o, si no está, `zenity`.
+    fn elegir_fondo(&self) -> Resultado<Option<PathBuf>> {
+        let inicio = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        if hay("kdialog") {
+            let filtro = format!("Fondos ({FILTRO})");
+            return dialogo(
+                "kdialog",
+                &[
+                    "--title",
+                    "Agregar fondo a Wallux",
+                    "--getopenfilename",
+                    &inicio,
+                    &filtro,
+                ],
+            );
+        }
+        if hay("zenity") {
+            let filtro = format!("Fondos | {FILTRO}");
+            return dialogo(
+                "zenity",
+                &[
+                    "--file-selection",
+                    "--title=Agregar fondo a Wallux",
+                    &format!("--file-filter={filtro}"),
+                ],
+            );
+        }
+        Err(Error::usuario(
+            "no encuentro kdialog ni zenity para elegir el archivo; usa «wallux agregar <ruta>»",
+        ))
     }
 }
 

@@ -3,6 +3,7 @@
 
 mod miniaturas;
 mod selector;
+pub mod tema;
 
 pub use selector::{OpcionesSelector, montar_selector};
 
@@ -13,6 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use kde::atajo::{self, GlobalAccel};
 use kde::{Plasma, Shell};
 use nucleo::estado::{CambioPantalla, Encaje};
 use nucleo::filtro::Filtro;
@@ -44,9 +46,13 @@ pub struct Opciones {
     pub miniaturas: bool,
     /// Abrir Steam y usar la papelera al desinstalar (las pruebas pasan un doble).
     pub sistema: Rc<dyn Sistema>,
+    /// Atajo del selector en kglobalaccel (las pruebas pasan un doble).
+    pub atajos: Rc<dyn GlobalAccel>,
 }
 
 struct App {
+    /// Copia de `Opciones::miniaturas`, para los fondos que se agregan con la ventana abierta.
+    generar_miniaturas: bool,
     rutas: Rutas,
     shell: Fabrica,
     biblioteca: Biblioteca,
@@ -65,6 +71,7 @@ struct App {
     estado: EstadoRotador,
     rotador: bool,
     sistema: Rc<dyn Sistema>,
+    atajos: Rc<dyn GlobalAccel>,
 }
 
 thread_local! {
@@ -109,8 +116,14 @@ fn mostrar(ui: &Ventana, resultado: Resultado<String>) {
 }
 
 impl App {
-    fn nueva(rutas: Rutas, shell: Fabrica, sistema: Rc<dyn Sistema>) -> Self {
+    fn nueva(
+        rutas: Rutas,
+        shell: Fabrica,
+        sistema: Rc<dyn Sistema>,
+        atajos: Rc<dyn GlobalAccel>,
+    ) -> Self {
         let mut app = Self {
+            generar_miniaturas: false,
             rutas,
             shell,
             biblioteca: Biblioteca::default(),
@@ -127,6 +140,7 @@ impl App {
             estado: EstadoRotador::default(),
             rotador: false,
             sistema,
+            atajos,
         };
         app.recargar_biblioteca();
         app
@@ -242,10 +256,10 @@ impl App {
         });
         if let Some(p) = vista {
             ui.set_vista_titulo(p.nombre.as_str().into());
-            let origen = if p.origen == Origen::We {
-                "Playlist de Wallpaper Engine (solo lectura)"
-            } else {
-                "Playlist propia"
+            let origen = match (p.origen, p.ajustada) {
+                (Origen::We, false) => "Playlist de Wallpaper Engine",
+                (Origen::We, true) => "Playlist de Wallpaper Engine (tiempo ajustado en Wallux)",
+                (Origen::Propia, _) => "Playlist propia",
             };
             ui.set_vista_detalle(
                 format!(
@@ -256,6 +270,7 @@ impl App {
                 .into(),
             );
             ui.set_vista_propia(p.origen == Origen::Propia);
+            ui.set_vista_ajustada(p.ajustada);
             ui.set_vista_sonando(
                 sonando.is_some_and(|r| r.nombre == p.nombre && r.origen == p.origen),
             );
@@ -265,6 +280,7 @@ impl App {
             ui.set_vista_titulo("Biblioteca".into());
             ui.set_vista_detalle("Todos los fondos instalados de Wallpaper Engine".into());
             ui.set_vista_propia(false);
+            ui.set_vista_ajustada(false);
             ui.set_vista_sonando(false);
         }
         self.pintar_estado(ui);
@@ -363,6 +379,23 @@ impl App {
         let _ = cliente::pedir(&self.rutas.socket(), Peticion::Recargar);
         self.recargar_playlists();
         Ok(())
+    }
+
+    /// Lee de KDE el atajo actual del selector (solo al abrir «Pantallas» o al cambiarlo).
+    fn pintar_atajo(&self, ui: &Ventana) {
+        let texto = match atajo::actual(&*self.atajos) {
+            Ok(Some(t)) => atajo::describir(t),
+            Ok(None) | Err(_) => String::new(),
+        };
+        ui.set_atajo(texto.as_str().into());
+        ui.set_atajo_escrito(texto.into());
+    }
+
+    fn vista_playlist(&self) -> Resultado<(String, Origen)> {
+        self.vista
+            .and_then(|i| self.playlists.get(i))
+            .map(|p| (p.nombre.clone(), p.origen))
+            .ok_or_else(|| Error::usuario("elige antes una playlist"))
     }
 
     fn vista_propia(&self) -> Resultado<String> {
@@ -525,9 +558,29 @@ fn conectar_pantallas(ui: &Ventana) {
             app.en_pantallas = true;
             ui.set_vista(-2);
             ui.set_mensaje("".into());
+            app.pintar_atajo(ui);
             if let Err(e) = app.pintar_pantallas(ui) {
                 mostrar(ui, Err(e));
             }
+        });
+    });
+    let c = con_ui(ui);
+    ui.on_cambiar_atajo(move |texto| {
+        c(&|ui, app| {
+            let r = atajo::interpretar(&texto)
+                .and_then(|t| atajo::cambiar(&*app.atajos, Some(t)).map(|()| t))
+                .map(|t| format!("El selector se abre con {}.", atajo::describir(t)));
+            app.pintar_atajo(ui);
+            mostrar(ui, r);
+        });
+    });
+    let c = con_ui(ui);
+    ui.on_quitar_atajo(move || {
+        c(&|ui, app| {
+            let r = atajo::cambiar(&*app.atajos, None)
+                .map(|()| "El selector ya no tiene atajo.".to_owned());
+            app.pintar_atajo(ui);
+            mostrar(ui, r);
         });
     });
     let c = con_ui(ui);
@@ -578,7 +631,53 @@ fn conectar(ui: &Ventana) {
     conectar_reproduccion(ui);
     conectar_playlists(ui);
     conectar_desinstalar(ui);
+    conectar_agregar(ui);
     conectar_pantallas(ui);
+}
+
+/// «Agregar fondo…» copia lo elegido a la carpeta de Wallux; «Workshop» abre Steam para
+/// suscribirse (Steam lo descarga y sale al volver a abrir la ventana).
+fn conectar_agregar(ui: &Ventana) {
+    let c = con_ui(ui);
+    ui.on_agregar_fondo(move || {
+        c(&|ui, app| {
+            let ruta = match app.sistema.elegir_fondo() {
+                Ok(Some(ruta)) => ruta,
+                Ok(None) => return,
+                Err(e) => return mostrar(ui, Err(e)),
+            };
+            let r = nucleo::agregar::agregar(&ruta, &app.rutas.fondos_agregados(), None, &[]);
+            let r = r.map(|fondo| {
+                let _ = cliente::pedir(&app.rutas.socket(), Peticion::Recargar);
+                app.recargar_biblioteca();
+                app.vista = None;
+                app.en_pantallas = false;
+                ui.set_seleccion(fondo.id.as_str().into());
+                app.pintar(ui);
+                if app.generar_miniaturas
+                    && let Some(previa) = fondo.vista_previa.clone()
+                {
+                    cargar_miniaturas(ui, vec![(fondo.id.clone(), previa)], app.rutas.miniaturas());
+                }
+                format!(
+                    "«{}» agregado a la biblioteca. Pulsa «Poner» para usarlo.",
+                    fondo.titulo
+                )
+            });
+            mostrar(ui, r);
+        });
+    });
+    let c = con_ui(ui);
+    ui.on_abrir_workshop(move || {
+        c(&|ui, app| {
+            let r = app.sistema.abrir(desinstalar::WORKSHOP).map(|()| {
+                "Workshop abierto en Steam: lo que suscribas se descarga y sale aquí al volver a \
+                 abrir Wallux."
+                    .to_owned()
+            });
+            mostrar(ui, r);
+        });
+    });
 }
 
 fn conectar_desinstalar(ui: &Ventana) {
@@ -790,11 +889,30 @@ fn conectar_playlists(ui: &Ventana) {
                     Orden::Aleatorio
                 },
             };
-            let r = app
-                .vista_propia()
-                .and_then(|nombre| app.editar_propias(|p| p.ajustar(&nombre, ajustes)));
+            let r = app.vista_playlist().and_then(|(nombre, origen)| {
+                app.editar_propias(|p| match origen {
+                    Origen::We => p.ajustar_we(&nombre, ajustes),
+                    Origen::Propia => p.ajustar(&nombre, ajustes),
+                })
+            });
             app.pintar(ui);
             mostrar(ui, r.map(|()| "Ajustes guardados.".into()));
+        });
+    });
+    let c = con_ui.clone();
+    ui.on_intervalo_original(move || {
+        c(&|ui, app| {
+            let r = app.vista_playlist().and_then(|(nombre, _)| {
+                app.editar_propias(|p| {
+                    p.olvidar_we(&nombre);
+                    Ok(())
+                })
+            });
+            app.pintar(ui);
+            mostrar(
+                ui,
+                r.map(|()| "Vuelve a usar el tiempo de Wallpaper Engine.".into()),
+            );
         });
     });
     conectar_fondos_de_playlist(ui);
@@ -852,9 +970,11 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         shell,
         miniaturas: con_miniaturas,
         sistema,
+        atajos,
     } = opciones;
     let ui = Ventana::new()?;
-    let mut app = App::nueva(rutas.clone(), shell.clone(), sistema);
+    let mut app = App::nueva(rutas.clone(), shell.clone(), sistema, atajos);
+    app.generar_miniaturas = con_miniaturas;
     let aviso = app.recargar_playlists();
     app.consultar();
     if !app.rotador {

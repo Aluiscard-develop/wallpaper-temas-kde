@@ -12,6 +12,16 @@ orden = "aleatorio"         # aleatorio | secuencial
 fondos = ["2799397646", "1616446193", "3336571356"]   # ids del Workshop
 ```
 
+Las playlists de Wallpaper Engine no se tocan: si cambias su intervalo u orden en Wallux, se
+guarda aquí y tapa lo que diga su `config.json` (`wallux intervalo <playlist> --original` lo quita).
+
+```toml
+[[we]]
+nombre = "Fondoslinux"      # playlist de Wallpaper Engine
+intervalo_min = 10          # 1–1440
+orden = "secuencial"
+```
+
 Reglas:
 
 - `nombre` único entre las propias. Si coincide con una de Wallpaper Engine, en la CLI se elige con
@@ -37,6 +47,44 @@ id se borra solo de la lista. `wallux mostrar <id>` lo devuelve.
 ```toml
 ocultos = ["2799397646"]
 ```
+
+## Selector
+
+`~/.config/wallux/selector.toml`: lo que el selector recuerda entre usos. Lo escribe el selector;
+se puede borrar sin perder nada más.
+
+```toml
+modo = "rejilla"        # o "carrusel"
+orden = "recientes"     # "lista", "nombre", "instalados" o "recientes"
+favoritos = ["2799397646"]
+recientes = ["2799397646"]  # puestos desde el selector, el último primero (máximo 100)
+```
+
+## Tema de color
+
+`~/.local/state/wallux/tema.toml`: el esquema de color de Plasma que había antes del primer tema
+de Wallux. Existe solo mientras hay un tema de Wallux puesto; `wallux tema --quitar` o
+`wallux restaurar` aplican ese esquema y lo borran. Los esquemas de Wallux son
+`~/.local/share/color-schemes/WalluxA.colors` y `WalluxB.colors` (se alternan).
+
+```toml
+esquema = "BreezeDark"
+```
+
+## Fondos agregados
+
+`~/.local/share/wallux/fondos/<id>/` (o `$XDG_DATA_HOME/wallux/fondos`). Los crea `wallux agregar`
+o el botón «Agregar fondo…»: copia del original más un `project.json` escrito por Wallux (mismo
+formato que el de Wallpaper Engine, con `"wallux": {"origen": …}`). El id es `wallux-<título>`
+(`-2`, `-3`… si se repite), así nunca choca con un id del Workshop.
+
+- Imagen (png, jpg, webp, gif, bmp): `index.html` con la imagen incrustada (`data:`) y
+  `preview.<ext>`; tipo `web`.
+- Vídeo (mp4, webm, mkv, mov, avi, m4v): `video.<ext>`; tipo `video`.
+- Carpeta con `index.html`: se copia entera; tipo `web`.
+- Carpeta con `project.json`: se copia entera y se conserva su tipo.
+
+Desinstalar uno lo manda a la papelera, como un proyecto propio.
 
 ## Estado del rotador
 

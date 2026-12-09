@@ -3,6 +3,7 @@
 //! Lee los archivos de Wallpaper Engine (solo lectura), filtra la biblioteca, decide el orden de
 //! reproducción y guarda las playlists propias. Sin procesos, sin D-Bus, sin red.
 
+pub mod agregar;
 pub mod desinstalar;
 pub mod error;
 pub mod estado;
@@ -11,6 +12,9 @@ pub mod propias;
 pub mod protocolo;
 pub mod reproductor;
 pub mod rutas;
+pub mod selector;
+pub mod steam;
+pub mod tema;
 pub mod we;
 
 pub use error::{Error, Resultado};

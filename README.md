@@ -15,10 +15,19 @@ es la app para gestionarlos:
 
 - **Ventana** para ver los fondos instalados con miniatura, buscarlos por nombre, tipo y etiqueta,
   y ponerlos en una pantalla o en todas.
-- **Selector a pantalla completa** con **Ctrl+Alt+Mayús+W**: ← → para elegir, ↑ ↓ para cambiar de
-  lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra.
+- **Selector a pantalla completa** con **Ctrl+Alt+Mayús+W** (o el atajo que elijas en
+  «Pantallas» o con `wallux atajo Meta+F9`): ← → para elegir, ↑ ↓ para cambiar de
+  lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra. M cambia
+  entre carrusel y rejilla, `/` busca (título o etiqueta; `-palabra` excluye), Tab filtra por
+  tipo, Alt+← → cambia el orden, R salta a uno al azar, F marca favorito, Mayús+F muestra solo
+  favoritos, Espacio da la vuelta a la tarjeta para ver sus datos y T pone los colores del fondo
+  elegido en todo Plasma (Mayús+T, en claro).
+- **Temas de color** sacados del fondo: `wallux tema <id> [--claro]`; `wallux tema --quitar` o
+  `wallux restaurar` devuelven tu esquema de antes.
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
-  como filtro al azar), y **playlists propias** creadas desde la ventana.
+  como filtro al azar), y **playlists propias** creadas desde la ventana. Cuánto dura cada fondo
+  se cambia en cualquiera de las dos (`wallux intervalo Fondoslinux 10`); en las de Wallpaper
+  Engine se guarda en Wallux, sin tocar su `config.json`, y vale al momento si está sonando.
 - **Pantallas como en Wallpaper Engine:** cada monitor con su resolución y orientación, y cómo
   encaja el fondo (ajustar, rellenar o estirar, con vista previa), FPS, sonido y volumen; o un fondo
   extendido por todas. `wallux pantallas`, `wallux ajustar --pantalla 1 --encaje recortar --fps 30`.
@@ -36,18 +45,31 @@ cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de W
 
 - KDE Plasma 6 (probado en Wayland, CachyOS) con `wallpaper-engine-kde-plugin` como tipo de fondo,
   **sin** su «modo global».
-- Wallpaper Engine de Steam (app 431960). Si Steam no está en `~/.local/share/Steam`, indícalo en
-  `~/.config/wallux/config.toml` (`steam = "~/ruta"`) o en `WALLUX_STEAM`.
-- Rust estable (para compilar).
+- Wallpaper Engine de Steam (app 431960). Wallux lo encuentra solo en `~/.local/share/Steam`,
+  `~/.steam`, Steam Flatpak o Snap, y en cualquier biblioteca de otro disco. Si aun así no lo ve,
+  indica la carpeta en `~/.config/wallux/config.toml` (`steam = "~/ruta"`) o en `WALLUX_STEAM`.
+- Rust estable (para compilar; el instalador avisa si falta).
 
 ## Instalación
 
 ```bash
-git clone https://github.com/Aluiscard-develop/wallpaper-temas-kde
-cd wallpaper-temas-kde
+git clone https://github.com/Aluiscard-develop/Wallux
+cd Wallux
 empaquetado/instalar.sh                          # binarios en ~/.local/bin, lanzadores y atajo
 systemctl --user enable --now wallux           # opcional: para que las playlists avancen solas
 ```
+
+Para actualizar: `git pull` y vuelve a ejecutar `empaquetado/instalar.sh` (respeta tu atajo y
+reinicia el rotador si estaba en marcha).
+
+### Desinstalar
+
+```bash
+empaquetado/desinstalar.sh          # restaura el escritorio y quita Wallux; conserva tus playlists
+empaquetado/desinstalar.sh --todo   # además borra playlists propias, ocultos y ajustes
+```
+
+No toca Wallpaper Engine ni el plugin.
 
 ## Uso desde la terminal
 
@@ -57,11 +79,30 @@ wallux playlists -d
 wallux poner 2799397646 --pantalla 1
 wallux reproducir Fondoslinux [--we|--propia] [--pantalla N]
 wallux siguiente | anterior | detener | estado
+wallux intervalo Fondoslinux 10 [--orden secuencial]   # --original vuelve al de Wallpaper Engine
+wallux atajo Meta+F9                             # atajo del selector; --quitar, --original
 wallux propia crear Noches && wallux propia anadir Noches 2799397646 1616446193
 wallux desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
 wallux mostrar 2799397646                      # si al final no te desuscribiste
+wallux agregar ~/Imágenes/playa.jpg --etiqueta Playa   # imagen, vídeo o carpeta web a Wallux
+wallux workshop                                # abre el Workshop en Steam para suscribirte
 wallux restaurar
 ```
+
+## Problemas frecuentes
+
+| Síntoma | Qué hacer |
+|---|---|
+| «no hay sesión de D-Bus» o «plasmashell no está en marcha» | Wallux habla con Plasma: ejecútalo dentro de tu sesión de KDE Plasma 6, no por SSH ni desde otra sesión. |
+| `wallux fondos` dice «0 de 0 fondos» | No encontró Wallpaper Engine: indica la carpeta de Steam con `WALLUX_STEAM` o `steam = "…"` en `~/.config/wallux/config.toml`. |
+| El fondo no cambia en el escritorio | En «Configurar fondo de escritorio» el tipo debe ser *Wallpaper Engine* y su «modo global» debe estar apagado. |
+| Un fondo web se ve en blanco | Fallo del plugin con Qt 6.14: aplica `sudo parches/plugin-web.sh` (`sudo parches/plugin-web.sh deshacer` lo revierte) y reinicia Plasma. |
+| La playlist no avanza sola | El rotador no está en marcha: `systemctl --user enable --now wallux`; `wallux estado` lo confirma. |
+| El atajo no abre el selector | Otra acción lo usa: elige otro con `wallux atajo Meta+F9` o en «Pantallas». |
+| Quiero dejarlo todo como antes | `wallux restaurar` (o «Restaurar escritorio» en la ventana). |
+
+Los mensajes de error de la CLI terminan con código 2 si es algo que puedes corregir (un nombre o
+una opción) y 3 si falló el sistema (D-Bus, permisos, disco).
 
 ## Desarrollo
 
