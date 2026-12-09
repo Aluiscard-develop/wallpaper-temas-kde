@@ -1,0 +1,336 @@
+//! Texturas `.tex` de Wallpaper Engine.
+//!
+//! ```text
+//! "TEXV0005\0" "TEXI0001\0"
+//! formato i32 · banderas i32 · ancho/alto de textura i32 · ancho/alto de imagen i32 · u32
+//! "TEXB000N\0" · imágenes i32 · [N≥3: formato FreeImage i32] · [N=4: es MP4 i32]
+//! por imagen: mipmaps i32; por mipmap: ancho i32 · alto i32 ·
+//!   [N≥2: lz4 i32 · tamaño descomprimido i32] · tamaño i32 · datos
+//! ```
+//!
+//! La textura puede ser mayor que la imagen (relleno hasta potencia de dos): la imagen ocupa la
+//! esquina superior izquierda. Si el formato de `FreeImage` no es −1, cada mipmap es un archivo de imagen
+//! (PNG, JPEG…) en vez de píxeles crudos.
+
+use crate::lector::Lector;
+use crate::{Error, Resultado};
+
+/// Formato de los píxeles crudos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Formato {
+    Rgba8888,
+    Dxt5,
+    Dxt3,
+    Dxt1,
+    Rg88,
+    R8,
+}
+
+impl Formato {
+    fn desde_codigo(codigo: i32) -> Resultado<Self> {
+        Ok(match codigo {
+            0 => Self::Rgba8888,
+            4 => Self::Dxt5,
+            6 => Self::Dxt3,
+            7 => Self::Dxt1,
+            8 => Self::Rg88,
+            9 => Self::R8,
+            otro => return Err(Error::formato(format!("formato de textura {otro}"))),
+        })
+    }
+}
+
+pub mod banderas {
+    /// Muestreo sin interpolar (pixel art).
+    pub const SIN_INTERPOLAR: u32 = 1;
+    /// Coordenadas fijadas al borde en vez de repetir.
+    pub const SUJETAR_UV: u32 = 2;
+    /// Hoja de fotogramas de un GIF (`TEXS`).
+    pub const GIF: u32 = 4;
+}
+
+/// Textura decodificada a RGBA8 (solo el mipmap 0 de la primera imagen).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Textura {
+    pub formato: Formato,
+    pub banderas: u32,
+    pub ancho: u32,
+    pub alto: u32,
+    pub ancho_imagen: u32,
+    pub alto_imagen: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Textura {
+    pub fn sin_interpolar(&self) -> bool {
+        self.banderas & banderas::SIN_INTERPOLAR != 0
+    }
+
+    pub fn sujetar_uv(&self) -> bool {
+        self.banderas & banderas::SUJETAR_UV != 0
+    }
+
+    /// Parte de la textura que ocupa la imagen, en coordenadas UV.
+    pub fn escala_uv(&self) -> [f32; 2] {
+        #[allow(clippy::cast_precision_loss)] // tamaños de textura, muy por debajo de 2^24
+        [
+            self.ancho_imagen as f32 / self.ancho.max(1) as f32,
+            self.alto_imagen as f32 / self.alto.max(1) as f32,
+        ]
+    }
+}
+
+fn etiqueta(l: &mut Lector, prefijo: &str) -> Resultado<u32> {
+    let texto = l.cadena_terminada()?;
+    texto
+        .strip_prefix(prefijo)
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| Error::formato(format!("se esperaba {prefijo}…, hay {texto:?}")))
+}
+
+fn dimension(n: i32) -> Resultado<u32> {
+    u32::try_from(n)
+        .ok()
+        .filter(|&d| (1..=16384).contains(&d))
+        .ok_or_else(|| Error::formato(format!("dimensión no válida: {n}")))
+}
+
+pub fn leer(datos: &[u8]) -> Resultado<Textura> {
+    let mut l = Lector::new(datos);
+    etiqueta(&mut l, "TEXV")?;
+    etiqueta(&mut l, "TEXI")?;
+    let formato = Formato::desde_codigo(l.i32()?)?;
+    #[allow(clippy::cast_sign_loss)] // es un campo de bits
+    let banderas = l.i32()? as u32;
+    let ancho = dimension(l.i32()?)?;
+    let alto = dimension(l.i32()?)?;
+    let ancho_imagen = dimension(l.i32()?)?.min(ancho);
+    let alto_imagen = dimension(l.i32()?)?.min(alto);
+    l.u32()?;
+    let version = etiqueta(&mut l, "TEXB")?;
+    if !(1..=4).contains(&version) {
+        return Err(Error::formato(format!("TEXB{version:04}")));
+    }
+    let imagenes = l.tam()?;
+    let formato_archivo = if version >= 3 { l.i32()? } else { -1 };
+    if version >= 4 && l.i32()? != 0 {
+        return Err(Error::formato("textura de vídeo MP4 (aún no se admite)"));
+    }
+    if imagenes == 0 {
+        return Err(Error::formato("textura sin imágenes"));
+    }
+    let mipmaps = l.tam()?;
+    if mipmaps == 0 {
+        return Err(Error::formato("imagen sin mipmaps"));
+    }
+    let ancho_mip = dimension(l.i32()?)?;
+    let alto_mip = dimension(l.i32()?)?;
+    let (lz4, descomprimido) = if version >= 2 {
+        (l.i32()? != 0, l.tam()?)
+    } else {
+        (false, 0)
+    };
+    let tam = l.tam()?;
+    let crudo = l.bytes(tam)?;
+    let crudo = if lz4 {
+        lz4_flex::block::decompress(crudo, descomprimido)
+            .map_err(|e| Error::formato(format!("LZ4: {e}")))?
+    } else {
+        crudo.to_vec()
+    };
+
+    let mut textura = Textura {
+        formato,
+        banderas,
+        ancho: ancho_mip,
+        alto: alto_mip,
+        ancho_imagen: ancho_imagen.min(ancho_mip),
+        alto_imagen: alto_imagen.min(alto_mip),
+        rgba: Vec::new(),
+    };
+    if formato_archivo == -1 {
+        textura.rgba = a_rgba(formato, &crudo, ancho_mip, alto_mip)?;
+    } else {
+        let imagen = image::load_from_memory(&crudo)
+            .map_err(|e| Error::formato(format!("imagen incrustada: {e}")))?
+            .into_rgba8();
+        let (w, h) = imagen.dimensions();
+        if (w, h) != (ancho_mip, alto_mip) {
+            // La imagen incrustada ya viene sin relleno.
+            textura.ancho = w;
+            textura.alto = h;
+            textura.ancho_imagen = ancho_imagen.min(w);
+            textura.alto_imagen = alto_imagen.min(h);
+        }
+        textura.rgba = imagen.into_raw();
+    }
+    Ok(textura)
+}
+
+fn a_rgba(formato: Formato, crudo: &[u8], ancho: u32, alto: u32) -> Resultado<Vec<u8>> {
+    let (w, h) = (ancho as usize, alto as usize);
+    let pixeles = w * h;
+    let corto = |necesita: usize| {
+        Error::formato(format!(
+            "faltan píxeles: {} de {necesita} bytes",
+            crudo.len()
+        ))
+    };
+    let bloques = |f: texpresso::Format| -> Resultado<Vec<u8>> {
+        let necesita = f.compressed_size(w, h);
+        if crudo.len() < necesita {
+            return Err(corto(necesita));
+        }
+        let mut salida = vec![0u8; pixeles * 4];
+        f.decompress(&crudo[..necesita], w, h, &mut salida);
+        Ok(salida)
+    };
+    match formato {
+        Formato::Rgba8888 => {
+            let necesita = pixeles * 4;
+            crudo
+                .get(..necesita)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| corto(necesita))
+        }
+        Formato::Rg88 => {
+            // Luminancia y alfa.
+            let datos = crudo.get(..pixeles * 2).ok_or_else(|| corto(pixeles * 2))?;
+            Ok(datos
+                .chunks_exact(2)
+                .flat_map(|p| [p[0], p[0], p[0], p[1]])
+                .collect())
+        }
+        Formato::R8 => {
+            let datos = crudo.get(..pixeles).ok_or_else(|| corto(pixeles))?;
+            Ok(datos.iter().flat_map(|&v| [v, v, v, 255]).collect())
+        }
+        Formato::Dxt1 => bloques(texpresso::Format::Bc1),
+        Formato::Dxt3 => bloques(texpresso::Format::Bc2),
+        Formato::Dxt5 => bloques(texpresso::Format::Bc3),
+    }
+}
+
+/// Escribe un `.tex` en memoria (para pruebas): una imagen y un mipmap.
+pub fn construir(
+    version_b: u32,
+    formato: i32,
+    tam_textura: (u32, u32),
+    tam_imagen: (u32, u32),
+    formato_archivo: i32,
+    lz4: bool,
+    pixeles: &[u8],
+) -> Vec<u8> {
+    let mut s = Vec::new();
+    let i = |s: &mut Vec<u8>, v: i64| {
+        s.extend_from_slice(&i32::try_from(v).unwrap_or(-1).to_le_bytes());
+    };
+    s.extend_from_slice(b"TEXV0005\0TEXI0001\0");
+    for v in [
+        i64::from(formato),
+        0,
+        i64::from(tam_textura.0),
+        i64::from(tam_textura.1),
+        i64::from(tam_imagen.0),
+        i64::from(tam_imagen.1),
+        0,
+    ] {
+        i(&mut s, v);
+    }
+    s.extend_from_slice(format!("TEXB{version_b:04}\0").as_bytes());
+    i(&mut s, 1);
+    if version_b >= 3 {
+        i(&mut s, i64::from(formato_archivo));
+    }
+    if version_b >= 4 {
+        i(&mut s, 0);
+    }
+    i(&mut s, 1);
+    i(&mut s, i64::from(tam_textura.0));
+    i(&mut s, i64::from(tam_textura.1));
+    let datos = if lz4 {
+        lz4_flex::block::compress(pixeles)
+    } else {
+        pixeles.to_vec()
+    };
+    if version_b >= 2 {
+        i(&mut s, i64::from(lz4));
+        i(&mut s, i64::try_from(pixeles.len()).unwrap_or(0));
+    }
+    i(&mut s, i64::try_from(datos.len()).unwrap_or(0));
+    s.extend_from_slice(&datos);
+    s
+}
+
+#[cfg(test)]
+#[allow(clippy::float_cmp)] // se comparan valores leídos tal cual, sin cuentas
+mod pruebas {
+    use super::*;
+
+    fn cuadro(w: u32, h: u32) -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|i| {
+                let v = u8::try_from(i % 256).unwrap();
+                [v, 255 - v, 7, 255]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lee_rgba_crudo_con_y_sin_lz4() {
+        let pix = cuadro(4, 4);
+        for (version, lz4) in [(1, false), (2, false), (2, true), (3, true), (4, false)] {
+            let datos = construir(version, 0, (4, 4), (3, 2), -1, lz4, &pix);
+            let t = leer(&datos).unwrap();
+            assert_eq!(
+                (t.ancho, t.alto, t.ancho_imagen, t.alto_imagen),
+                (4, 4, 3, 2)
+            );
+            assert_eq!(t.rgba, pix, "TEXB{version} lz4={lz4}");
+            assert_eq!(t.escala_uv(), [0.75, 0.5]);
+        }
+    }
+
+    #[test]
+    fn convierte_r8_y_rg88() {
+        let t = leer(&construir(3, 9, (2, 1), (2, 1), -1, false, &[10, 20])).unwrap();
+        assert_eq!(t.rgba, [10, 10, 10, 255, 20, 20, 20, 255]);
+        let t = leer(&construir(3, 8, (1, 1), (1, 1), -1, false, &[9, 128])).unwrap();
+        assert_eq!(t.rgba, [9, 9, 9, 128]);
+    }
+
+    #[test]
+    fn descomprime_dxt() {
+        // Un bloque DXT1 de 4×4 con los dos colores a blanco: todo blanco.
+        let bloque = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+        let t = leer(&construir(3, 7, (4, 4), (4, 4), -1, false, &bloque)).unwrap();
+        assert_eq!(t.rgba.len(), 64);
+        assert!(t.rgba.iter().all(|&b| b == 255));
+    }
+
+    #[test]
+    fn lee_una_imagen_incrustada() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 4]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // Declara 4×4 de textura pero la imagen incrustada mide 3×2.
+        let t = leer(&construir(3, 0, (4, 4), (3, 2), 13, false, &png)).unwrap();
+        assert_eq!(
+            (t.ancho, t.alto, t.ancho_imagen, t.alto_imagen),
+            (3, 2, 3, 2)
+        );
+        assert_eq!(&t.rgba[..4], &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn rechaza_datos_rotos() {
+        assert!(leer(b"TEXV0005\0TEXI0001\0").is_err());
+        assert!(leer(b"hola").is_err());
+        let mut datos = construir(2, 0, (4, 4), (4, 4), -1, false, &cuadro(4, 4));
+        datos.truncate(datos.len() - 1);
+        assert!(leer(&datos).is_err());
+        // Formato desconocido.
+        assert!(leer(&construir(2, 3, (1, 1), (1, 1), -1, false, &[0; 4])).is_err());
+    }
+}
