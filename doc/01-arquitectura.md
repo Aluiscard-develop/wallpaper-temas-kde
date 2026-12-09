@@ -139,6 +139,14 @@ y `screenGeometry(i)` en el scripting de Plasma la de cada pantalla. Si falla, a
 El atajo es un servicio de kglobalaccel (`[services][wallux-selector.desktop] _launch`), que
 lanza el `.desktop` al pulsarlo.
 
+### Motor de cada pantalla (ADR 0003)
+
+El fondo de cada escritorio lo pinta el plugin de Wallpaper Engine o el fondo «Wallux»
+(`com.github.aluiscard.wallux`), que usa las mismas claves. Los scripts leen y escriben en el grupo
+del plugin de cada escritorio; la clave especial `_plugin` de `script_escribir` cambia de plugin
+antes de escribir (motor y restaurar). Las escenas del motor Wallux las pinta `wallux-render` y
+llegan por PipeWire (`NodeId`). Detalle en [`07-renderizador.md`](07-renderizador.md).
+
 ### Playlists propias
 
 `~/.config/wallux/playlists.toml`, formato en [`02-formato-de-datos.md`](02-formato-de-datos.md).

@@ -43,6 +43,9 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### V1–V9 — Renderizador propio con Vulkan (pedido 2026-12-09)
+- Motor por pantalla: plugin de WE o Wallux. Hitos en [`07-renderizador.md`](07-renderizador.md).
+
 ### R14 — Ajustes por pantalla (como en Wallpaper Engine)
 - Encaje, FPS, sonido y extender por monitor, con resolución y orientación a la vista; reversible.
 
