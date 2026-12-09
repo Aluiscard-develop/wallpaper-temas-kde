@@ -16,6 +16,7 @@ pub mod particulas;
 pub mod pkg;
 pub mod shader;
 pub mod tex;
+pub mod texto;
 pub mod valores;
 
 use std::fmt;
