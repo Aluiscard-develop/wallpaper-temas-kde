@@ -383,6 +383,8 @@ pub struct EscenaGpu {
     pub escena: Escena,
     capas: Vec<CapaGpu>,
     particulas: Vec<ParticulasGpu>,
+    /// Se crea al pintar, cuando se sabe el tamaño de la salida.
+    bloom: Option<crate::bloom::BloomGpu>,
 }
 
 impl EscenaGpu {
@@ -413,6 +415,7 @@ impl EscenaGpu {
             escena,
             capas,
             particulas,
+            bloom: None,
         }
     }
 
@@ -458,12 +461,18 @@ impl EscenaGpu {
                 efectos.pintar(gpu, &mut codificador, segundos, dia);
             }
         }
+        if let Some(ajustes) = e.bloom
+            && self.bloom.as_ref().is_none_or(|b| b.tam != tam)
+        {
+            self.bloom = Some(crate::bloom::BloomGpu::nuevo(gpu, ajustes, tam));
+        }
+        let lienzo = self.bloom.as_ref().map_or(destino, |b| b.escena());
         {
             let [r, g, b] = e.fondo.map(f64::from);
             let mut pase = codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("escena"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: destino,
+                    view: lienzo,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -499,6 +508,9 @@ impl EscenaGpu {
                 pase.draw(0..6, 0..1);
                 particulas(&mut pase, i + 1);
             }
+        }
+        if let Some(b) = &self.bloom {
+            b.pintar(&mut codificador, destino);
         }
         gpu.cola.submit([codificador.finish()]);
     }

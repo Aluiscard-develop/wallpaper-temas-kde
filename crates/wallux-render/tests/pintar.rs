@@ -70,6 +70,33 @@ fn pinta_capas_con_mezcla_por_alfa() {
     assert!(cerca(pixel(90, 10), [0, 128, 127]), "{:?}", pixel(90, 10));
 }
 
+#[test]
+fn el_resplandor_derrama_lo_brillante_sobre_lo_vecino() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let rojo_en = |bloom| {
+        let mut e = escena_de_prueba();
+        e.bloom = bloom;
+        let mut escena = EscenaGpu::subir(&gpu, e);
+        let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+        escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+        let rgba = lienzo.leer(&gpu).unwrap();
+        // Fondo azul, a 3 píxeles del borde de la capa roja.
+        rgba[(75 * 100 + 53) * 4]
+    };
+    assert_eq!(rojo_en(None), 0);
+    let con = rojo_en(Some(escena::escena::Bloom {
+        fuerza: 1.0,
+        umbral: 0.5,
+    }));
+    assert!(con > 10, "rojo derramado: {con}");
+}
+
 const VERTICE_WE: &str = "\
 #include \"common.h\"
 uniform mat4 g_ModelViewProjectionMatrix;

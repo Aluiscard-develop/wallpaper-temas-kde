@@ -66,11 +66,20 @@ pub struct ObjetoParticulas {
     pub definicion: Definicion,
 }
 
+/// Resplandor de la escena entera (`general.bloom`): lo que pasa de `umbral` se difumina y se suma
+/// con `fuerza`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bloom {
+    pub fuerza: f32,
+    pub umbral: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Escena {
     pub ancho: f32,
     pub alto: f32,
     pub fondo: [f32; 3],
+    pub bloom: Option<Bloom>,
     pub capas: Vec<Capa>,
     /// Sistemas de partículas, cada uno con su sitio entre las capas.
     pub particulas: Vec<ObjetoParticulas>,
@@ -115,6 +124,10 @@ impl Cargador<'_> {
             self.omitir("cámara en perspectiva");
         }
         let fondo = vector_n(general.get("clearcolor"), [0.0, 0.0, 0.0]);
+        let bloom = booleano(general.get("bloom"), false).then(|| Bloom {
+            fuerza: numero(general.get("bloomstrength"), 2.0),
+            umbral: numero(general.get("bloomthreshold"), 0.65),
+        });
         let objetos = json
             .get("objects")
             .and_then(Value::as_array)
@@ -168,6 +181,7 @@ impl Cargador<'_> {
             ancho,
             alto,
             fondo,
+            bloom,
             capas,
             particulas,
             omitido: self.omitido,
@@ -396,7 +410,7 @@ mod pruebas {
     #[test]
     fn carga_capas_de_imagen_y_anota_lo_omitido() {
         let f = fuente(&json!({
-            "general": {"clearcolor": "0.1 0.2 0.3",
+            "general": {"clearcolor": "0.1 0.2 0.3", "bloom": true, "bloomthreshold": 0.5,
                         "orthogonalprojection": {"width": 1920, "height": 1080}},
             "objects": [
                 {"name": "cielo", "image": "models/pc.json"},
@@ -415,6 +429,13 @@ mod pruebas {
         let e = cargar(&f, "scene.json").unwrap();
         assert_eq!((e.ancho, e.alto), (1920.0, 1080.0));
         assert_eq!(e.fondo, [0.1, 0.2, 0.3]);
+        assert_eq!(
+            e.bloom,
+            Some(Bloom {
+                fuerza: 2.0,
+                umbral: 0.5
+            })
+        );
         let nombres: Vec<_> = e.capas.iter().map(|c| c.nombre.as_str()).collect();
         assert_eq!(nombres, ["cielo", "chica", "luz"]);
 
