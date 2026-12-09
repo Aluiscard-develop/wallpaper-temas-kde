@@ -1,14 +1,16 @@
-# wallpaper-temas-kde
+<p align="center"><img src="media/icono.svg" width="128" alt="Icono de Wallux"></p>
 
-**Gestor ligero de Wallpaper Engine para KDE Plasma 6 (Linux), en Rust.**
-*Lightweight Wallpaper Engine manager for KDE Plasma 6 on Linux, written in Rust.*
+# Wallux
 
-> Estado: **MVP terminado** (hitos R0–R8 y selector con atajo). Detalle y medidas en
-> [`doc/estado-implementacion.md`](doc/estado-implementacion.md). El programa se llama `wegestor`
-> (nombre provisional).
+**Tus fondos de Wallpaper Engine, en tu escritorio Linux.** Ligero, hecho en Rust, para KDE Plasma 6.
+*Your Wallpaper Engine wallpapers on your Linux desktop. Lightweight, written in Rust, for KDE Plasma 6.*
+
+> Estado: **MVP terminado** (hitos R0–R13). Detalle y medidas en
+> [`doc/estado-implementacion.md`](doc/estado-implementacion.md). Antes se llamaba `wegestor`: al
+> instalar Wallux se migran tus datos y se quita la versión anterior.
 
 Wallpaper Engine (Steam + Proton) no puede poner fondos en el escritorio de Linux; eso lo hace
-[wallpaper-engine-kde-plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin). `wegestor`
+[wallpaper-engine-kde-plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin). `wallux`
 es la app para gestionarlos:
 
 - **Ventana** para ver los fondos instalados con miniatura, buscarlos por nombre, tipo y etiqueta,
@@ -18,10 +20,10 @@ es la app para gestionarlos:
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
   como filtro al azar), y **playlists propias** creadas desde la ventana.
 - **Desinstalar fondos** desde la ventana (menú de la tarjeta o botón, con confirmación) o con
-  `wegestor desinstalar <id>`: los del Workshop se ocultan y se abre su página de Steam para
+  `wallux desinstalar <id>`: los del Workshop se ocultan y se abre su página de Steam para
   desuscribirte; tus proyectos propios van a la papelera; los que trae Wallpaper Engine se
-  ocultan (`wegestor mostrar <id>` los devuelve).
-- **Reversible**: «Restaurar escritorio» (o `wegestor restaurar`) devuelve el fondo y los ajustes
+  ocultan (`wallux mostrar <id>` los devuelve).
+- **Reversible**: «Restaurar escritorio» (o `wallux restaurar`) devuelve el fondo y los ajustes
   del plugin que había antes de usarlo.
 
 Ligero: rotador de ~4 MB y 0 % de CPU en reposo; la ventana (~50 MB) y el selector (~65 MB) se
@@ -32,7 +34,7 @@ cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de W
 - KDE Plasma 6 (probado en Wayland, CachyOS) con `wallpaper-engine-kde-plugin` como tipo de fondo,
   **sin** su «modo global».
 - Wallpaper Engine de Steam (app 431960). Si Steam no está en `~/.local/share/Steam`, indícalo en
-  `~/.config/wegestor/config.toml` (`steam = "~/ruta"`) o en `WEGESTOR_STEAM`.
+  `~/.config/wallux/config.toml` (`steam = "~/ruta"`) o en `WALLUX_STEAM`.
 - Rust estable (para compilar).
 
 ## Instalación
@@ -41,21 +43,21 @@ cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de W
 git clone https://github.com/Aluiscard-develop/wallpaper-temas-kde
 cd wallpaper-temas-kde
 empaquetado/instalar.sh                          # binarios en ~/.local/bin, lanzadores y atajo
-systemctl --user enable --now wegestor           # opcional: para que las playlists avancen solas
+systemctl --user enable --now wallux           # opcional: para que las playlists avancen solas
 ```
 
 ## Uso desde la terminal
 
 ```bash
-wegestor fondos --buscar neon --tipo video --etiqueta Anime
-wegestor playlists -d
-wegestor poner 2799397646 --pantalla 1
-wegestor reproducir Fondoslinux [--we|--propia] [--pantalla N]
-wegestor siguiente | anterior | detener | estado
-wegestor propia crear Noches && wegestor propia anadir Noches 2799397646 1616446193
-wegestor desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
-wegestor mostrar 2799397646                      # si al final no te desuscribiste
-wegestor restaurar
+wallux fondos --buscar neon --tipo video --etiqueta Anime
+wallux playlists -d
+wallux poner 2799397646 --pantalla 1
+wallux reproducir Fondoslinux [--we|--propia] [--pantalla N]
+wallux siguiente | anterior | detener | estado
+wallux propia crear Noches && wallux propia anadir Noches 2799397646 1616446193
+wallux desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
+wallux mostrar 2799397646                      # si al final no te desuscribiste
+wallux restaurar
 ```
 
 ## Desarrollo

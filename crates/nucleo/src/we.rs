@@ -269,7 +269,7 @@ pub fn leer_playlists(config_we: &Path) -> Resultado<Vec<PlaylistWe>> {
     if !config_we.is_file() {
         return Err(Error::usuario(format!(
             "no encuentro {}. ¿Está instalado Wallpaper Engine en Steam? \
-             Puedes indicar otra carpeta de Steam con WEGESTOR_STEAM o en config.toml.",
+             Puedes indicar otra carpeta de Steam con WALLUX_STEAM o en config.toml.",
             config_we.display()
         )));
     }

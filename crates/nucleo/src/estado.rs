@@ -68,7 +68,7 @@ mod pruebas {
 
     #[test]
     fn ida_y_vuelta_y_archivo_danado() {
-        let dir = std::env::temp_dir().join(format!("wegestor-estado-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-estado-{}", std::process::id()));
         let ruta = dir.join("estado.json");
         assert_eq!(Estado::cargar(&ruta), (Estado::default(), None));
         let estado = Estado {

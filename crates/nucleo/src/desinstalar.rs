@@ -131,7 +131,7 @@ mod pruebas {
 
     #[test]
     fn ocultos_se_guardan_y_se_podan() {
-        let dir = std::env::temp_dir().join(format!("wegestor-ocultos-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-ocultos-{}", std::process::id()));
         let ruta = dir.join("ocultos.toml");
         assert_eq!(Ocultos::leer(&ruta).unwrap(), Ocultos::default());
         let mut o = Ocultos::default();

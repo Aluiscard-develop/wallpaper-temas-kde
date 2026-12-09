@@ -5,32 +5,33 @@
 | Hito | Estado | Verificado con |
 |---|---|---|
 | R0 — Cimientos | hecho | Workspace, CI y hooks de Cargo; pruebas de concepto abajo |
-| R1 — Leer la biblioteca | hecho | `wegestor fondos`: 105 fondos (Workshop + proyectos); `playlists`: «Fondoslinux», 55 instalados y 12 que faltan |
-| R2 — Poner un fondo | hecho | `wegestor poner` en el escritorio real: 0,02 s, 4,3 MB de pico; respaldo en `estado.json` |
+| R1 — Leer la biblioteca | hecho | `wallux fondos`: 105 fondos (Workshop + proyectos); `playlists`: «Fondoslinux», 55 instalados y 12 que faltan |
+| R2 — Poner un fondo | hecho | `wallux poner` en el escritorio real: 0,02 s, 4,3 MB de pico; respaldo en `estado.json` |
 | R3 — Rotador | hecho | Escritorio real: reproducir en la pantalla 1, siguiente/anterior, cambio a mano detectado, retoma tras reiniciar |
 | R4 — Ventana: biblioteca | hecho | Capturas; miniaturas en caché |
 | R5 — Buscar y filtrar | hecho | Prueba de interfaz (texto, tipo, etiqueta) |
 | R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
 | R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
 | R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R13 — Nombre Wallux e icono | hecho | Crates, binarios, rutas, servicio, lanzadores y atajo renombrados; migración de `~/.config|.local/state|.cache/wegestor` (prueba + en la PC: ocultos, respaldo y miniaturas pasaron a `wallux`); instalador quita lo de `wegestor`; atajo invocado por D-Bus abre el selector. Icono original (pantalla con atardecer + «L» de luz), revisado a 256 y 48 px |
 | R12 — Fondos sin `type` | hecho | Se deduce por la extensión del archivo (prueba); en la PC aparecen Audiophile y Techno (112 fondos). Que el plugin los dibuje no está comprobado: Audiophile es un visualizador y sin audio sale casi negro |
 | R11 — Ocultar los incluidos | hecho | Prueba de integración; en la PC: `desinstalar arsenal` lo oculta (111 → 110 fondos, archivos intactos) y `mostrar arsenal` lo devuelve |
 | R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido solo oculto (R11), puesto rechazado, poda); botón de la ventana con doble clic. En la PC: ocultar y mostrar un incluido, `mostrar`, y un Workshop real (ver nota) |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
---workspace` → 40 pruebas en verde (núcleo 23, kde 7, servicio y socket 7, miniaturas 2, interfaz 1
+--workspace` → 42 pruebas en verde (núcleo 25, kde 7, servicio y socket 7, miniaturas 2, interfaz 1
 con dos recorridos).
 
 ### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)
 
 | Proceso | RSS | CPU en reposo | Notas |
 |---|---|---|---|
-| `wegestor rotador` | 4,3 MB | 0 ticks en 30 s | 2 hilos; mira `appletsrc` con un `stat` cada 5 s |
-| `wegestor poner` | 4,3 MB de pico | — | 0,02 s |
-| `wegestor-ventana` (software) | 50 MB | 0 ticks en 10 s | 105 fondos con miniatura |
-| `wegestor-ventana` (femtovg) | 256 MB + 29 MiB de VRAM | — | por eso se usa el renderizador por software |
-| `wegestor-ventana --selector` | 66 MB | — | tarjetas inclinadas solo de las ~19 cercanas; vista grande del centro |
+| `wallux rotador` | 4,3 MB | 0 ticks en 30 s | 2 hilos; mira `appletsrc` con un `stat` cada 5 s |
+| `wallux poner` | 4,3 MB de pico | — | 0,02 s |
+| `wallux-ventana` (software) | 50 MB | 0 ticks en 10 s | 105 fondos con miniatura |
+| `wallux-ventana` (femtovg) | 256 MB + 29 MiB de VRAM | — | por eso se usa el renderizador por software |
+| `wallux-ventana --selector` | 66 MB | — | tarjetas inclinadas solo de las ~19 cercanas; vista grande del centro |
 
 ### Pruebas de concepto de R0
 
@@ -45,7 +46,7 @@ con dos recorridos).
 
 Al probar «no se desinstala lo que está puesto» se usó un id que ya no estaba en pantalla (la
 rotación al azar del plugin lo había cambiado), así que `desinstalar` ocultó «Doom Marine» y abrió
-su página de Steam. Se deshizo con `wegestor mostrar 2799397646`; los archivos no se tocaron. Ese
+su página de Steam. Se deshizo con `wallux mostrar 2799397646`; los archivos no se tocaron. Ese
 caso queda cubierto por la prueba automática, no en vivo.
 
 ### Fondos web en blanco (2026-12-08): causa encontrada, parche listo

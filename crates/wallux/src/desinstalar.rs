@@ -66,7 +66,7 @@ pub enum Desinstalado {
     Papelera {
         titulo: String,
     },
-    /// Viene con Wallpaper Engine: solo se oculta en wegestor.
+    /// Viene con Wallpaper Engine: solo se oculta en wallux.
     Oculto {
         id: String,
         titulo: String,
@@ -82,7 +82,7 @@ impl Desinstalado {
             ),
             Self::Papelera { titulo } => format!("«{titulo}» enviado a la papelera."),
             Self::Oculto { id, titulo } => format!(
-                "«{titulo}» viene con Wallpaper Engine: queda oculto (wegestor mostrar {id} lo devuelve)."
+                "«{titulo}» viene con Wallpaper Engine: queda oculto (wallux mostrar {id} lo devuelve)."
             ),
         }
     }

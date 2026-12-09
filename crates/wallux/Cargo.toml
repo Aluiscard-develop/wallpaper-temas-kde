@@ -1,5 +1,5 @@
 [package]
-name = "wegestor"
+name = "wallux"
 description = "Gestor ligero de Wallpaper Engine para KDE Plasma 6: CLI y rotador de playlists"
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ rust-version.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "wegestor"
+name = "wallux"
 path = "src/main.rs"
 
 [dependencies]

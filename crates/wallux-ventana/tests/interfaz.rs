@@ -11,7 +11,7 @@ use nucleo::rutas::Rutas;
 use serde_json::{Value, json};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
-use wegestor_ventana::{Opciones, OpcionesSelector, Ventana, montar, montar_selector};
+use wallux_ventana::{Opciones, OpcionesSelector, Ventana, montar, montar_selector};
 
 #[derive(Clone)]
 struct PlasmaFalso(Arc<Mutex<Vec<Value>>>);
@@ -84,7 +84,7 @@ impl Entorno {
         std::fs::write(we.join("config.json"), config.to_string()).unwrap();
         let rutas = Rutas {
             steam,
-            config: dir.path().join("config/wegestor"),
+            config: dir.path().join("config/wallux"),
             estado: dir.path().join("estado"),
             cache: dir.path().join("cache"),
             runtime: dir.path().join("run"),
@@ -101,7 +101,7 @@ impl Entorno {
         }
     }
 
-    fn shell(&self) -> wegestor_ventana::Fabrica {
+    fn shell(&self) -> wallux_ventana::Fabrica {
         let compartido = self.escritorios.clone();
         Rc::new(move || Box::new(PlasmaFalso(compartido.clone())))
     }
@@ -111,7 +111,7 @@ impl Entorno {
 #[derive(Default)]
 struct SistemaFalso(std::cell::RefCell<Vec<String>>);
 
-impl wegestor::desinstalar::Sistema for SistemaFalso {
+impl wallux::desinstalar::Sistema for SistemaFalso {
     fn abrir(&self, url: &str) -> nucleo::Resultado<()> {
         self.0.borrow_mut().push(url.to_owned());
         Ok(())
@@ -249,7 +249,7 @@ fn recorrido_por_la_ventana() {
     ui.hide().unwrap();
 }
 
-fn tecla(ui: &wegestor_ventana::Selector, tecla: Key) {
+fn tecla(ui: &wallux_ventana::Selector, tecla: Key) {
     let texto: slint::SharedString = tecla.into();
     ui.window().dispatch_event(WindowEvent::KeyPressed {
         text: texto.clone(),

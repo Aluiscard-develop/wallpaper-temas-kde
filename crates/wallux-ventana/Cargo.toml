@@ -1,5 +1,5 @@
 [package]
-name = "wegestor-ventana"
+name = "wallux-ventana"
 description = "Ventana del gestor de Wallpaper Engine: biblioteca, filtros y playlists"
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ build = "build.rs"
 [dependencies]
 nucleo.workspace = true
 kde.workspace = true
-wegestor = { path = "../wegestor" }
+wallux = { path = "../wallux" }
 slint = { version = "1.19.1", features = ["renderer-software"] }
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png"] }
 

@@ -14,7 +14,7 @@ use nucleo::rutas::Rutas;
 use nucleo::we::{self, Biblioteca};
 use nucleo::{Error, Resultado};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
-use wegestor::cliente;
+use wallux::cliente;
 
 use crate::interfaz::{Carta, Selector};
 use crate::{Fabrica, atender_local, miniaturas, plasma};

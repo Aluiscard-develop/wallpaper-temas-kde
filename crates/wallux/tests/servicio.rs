@@ -8,7 +8,7 @@ use nucleo::rutas::Rutas;
 use nucleo::{Error, Resultado};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use wegestor::Servicio;
+use wallux::Servicio;
 
 /// Plasma de mentira: dos pantallas, la 0 con el plugin. Aplica los scripts de escritura.
 #[derive(Clone)]
@@ -92,7 +92,7 @@ impl Entorno {
         std::fs::write(we.join("config.json"), config.to_string()).unwrap();
         let rutas = Rutas {
             steam,
-            config: raiz.join("config/wegestor"),
+            config: raiz.join("config/wallux"),
             estado: raiz.join("estado"),
             cache: raiz.join("cache"),
             runtime: raiz.join("run"),
@@ -303,20 +303,20 @@ fn reproduce_playlists_propias() {
 fn rotador_por_socket() {
     let e = Entorno::nuevo();
     let socket = e.rutas.socket();
-    let escucha = wegestor::rotador::abrir_socket(&socket).unwrap();
-    assert!(wegestor::rotador::abrir_socket(&socket).is_err());
+    let escucha = wallux::rotador::abrir_socket(&socket).unwrap();
+    assert!(wallux::rotador::abrir_socket(&socket).is_err());
     let s = e.servicio();
-    std::thread::spawn(move || wegestor::rotador::ejecutar(s, escucha));
+    std::thread::spawn(move || wallux::rotador::ejecutar(s, escucha));
 
-    let estado = wegestor::cliente::pedir(&socket, reproducir("Noche"))
+    let estado = wallux::cliente::pedir(&socket, reproducir("Noche"))
         .unwrap()
         .unwrap();
     assert_eq!(fondo(&estado), "111");
-    let error = wegestor::cliente::pedir(&socket, reproducir("X")).unwrap_err();
+    let error = wallux::cliente::pedir(&socket, reproducir("X")).unwrap_err();
     assert!(matches!(error, Error::Usuario(_)));
     let otro = e.rutas.runtime.join("otro.sock");
     assert_eq!(
-        wegestor::cliente::pedir(&otro, Peticion::Estado).unwrap(),
+        wallux::cliente::pedir(&otro, Peticion::Estado).unwrap(),
         None
     );
 }
@@ -325,7 +325,7 @@ fn rotador_por_socket() {
 #[derive(Default)]
 struct SistemaFalso(Mutex<Vec<String>>);
 
-impl wegestor::desinstalar::Sistema for SistemaFalso {
+impl wallux::desinstalar::Sistema for SistemaFalso {
     fn abrir(&self, url: &str) -> Resultado<()> {
         self.0.lock().unwrap().push(url.to_owned());
         Ok(())
@@ -344,7 +344,7 @@ impl wegestor::desinstalar::Sistema for SistemaFalso {
 #[test]
 fn desinstalar_fondos() {
     use nucleo::desinstalar::biblioteca_visible;
-    use wegestor::desinstalar::{Desinstalado, desinstalar, mostrar};
+    use wallux::desinstalar::{Desinstalado, desinstalar, mostrar};
 
     let e = Entorno::nuevo();
     let we = e.rutas.wallpaper_engine();
