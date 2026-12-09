@@ -43,6 +43,9 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R14 — Ajustes por pantalla (como en Wallpaper Engine)
+- Encaje, FPS, sonido y extender por monitor, con resolución y orientación a la vista; reversible.
+
 ### R13 — Nombre Wallux e icono propio
 - Renombrar de `wegestor` a Wallux migrando los datos; icono original con una «L» de Linux.
 

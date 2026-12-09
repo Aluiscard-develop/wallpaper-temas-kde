@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kde::{Plasma, Shell};
+use nucleo::estado::{CambioPantalla, Encaje};
 use nucleo::filtro::Filtro;
 use nucleo::propias::{self, Origen, Playlist, Propias};
 use nucleo::protocolo::{EstadoRotador, Peticion};
@@ -31,7 +32,7 @@ use wallux::{Servicio, cliente, segundos_monotonos, semilla};
 mod interfaz {
     slint::include_modules!();
 }
-pub use interfaz::{Carta, ItemPlaylist, Selector, Tarjeta, Ventana};
+pub use interfaz::{Carta, ItemPantalla, ItemPlaylist, Selector, Tarjeta, Ventana};
 
 /// Crea el acceso a plasmashell. En la ventana real, D-Bus; en las pruebas, un doble.
 pub type Fabrica = Rc<dyn Fn() -> Box<dyn Shell>>;
@@ -54,6 +55,10 @@ struct App {
     pantallas: Vec<i32>,
     filtro: Filtro,
     vista: Option<usize>,
+    /// La sección «Pantallas» está abierta (en vez de la biblioteca o una playlist).
+    en_pantallas: bool,
+    /// Vistas previas a tamaño medio para la sección «Pantallas».
+    previas: HashMap<String, Image>,
     pantalla: Option<i32>,
     miniaturas: HashMap<String, Image>,
     tarjetas: Rc<VecModel<Tarjeta>>,
@@ -114,6 +119,8 @@ impl App {
             pantallas: Vec::new(),
             filtro: Filtro::default(),
             vista: None,
+            en_pantallas: false,
+            previas: HashMap::new(),
             pantalla: None,
             miniaturas: HashMap::new(),
             tarjetas: Rc::new(VecModel::default()),
@@ -228,7 +235,11 @@ impl App {
         ui.set_propias(ModelRc::new(VecModel::from(propias)));
 
         let vista = self.vista.and_then(|i| self.playlists.get(i));
-        ui.set_vista(vista.map_or(-1, |_| i32::try_from(self.vista.unwrap_or(0)).unwrap_or(-1)));
+        ui.set_vista(if self.en_pantallas {
+            -2
+        } else {
+            vista.map_or(-1, |_| i32::try_from(self.vista.unwrap_or(0)).unwrap_or(-1))
+        });
         if let Some(p) = vista {
             ui.set_vista_titulo(p.nombre.as_str().into());
             let origen = if p.origen == Origen::We {
@@ -326,7 +337,10 @@ impl App {
             return Ok(());
         }
         self.rotador = false;
-        if !matches!(peticion, Peticion::Poner { .. } | Peticion::Restaurar) {
+        if !matches!(
+            peticion,
+            Peticion::Poner { .. } | Peticion::Restaurar | Peticion::Ajustar { .. }
+        ) {
             return Err(Error::usuario(
                 "el rotador no está en marcha: pulsa «Iniciar rotador»",
             ));
@@ -434,11 +448,134 @@ fn con_ui(ui: &Ventana) -> impl Fn(Accion) + Clone + 'static {
     }
 }
 
+/// Vista previa (primer fotograma) reducida, con su proporción, para la sección «Pantallas».
+fn previa_media(ruta: &std::path::Path) -> Option<Image> {
+    let rgba = image::open(ruta).ok()?.thumbnail(480, 480).to_rgba8();
+    Some(Image::from_rgba8(
+        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            rgba.as_raw(),
+            rgba.width(),
+            rgba.height(),
+        ),
+    ))
+}
+
+impl App {
+    /// Lee las pantallas del plugin y las pinta en la sección «Pantallas».
+    fn pintar_pantallas(&mut self, ui: &Ventana) -> Resultado<()> {
+        let escritorios: Vec<_> = plasma(&self.rutas, &self.shell)
+            .escritorios()?
+            .into_iter()
+            .filter(|e| e.plugin == kde::PLUGIN)
+            .collect();
+        let mut items = Vec::new();
+        for e in &escritorios {
+            let a = e.ajustes.unwrap_or_default();
+            let id = kde::id_de(e);
+            let fondo = id.as_ref().and_then(|id| self.biblioteca.por_id(id));
+            if let Some(f) = fondo
+                && !self.previas.contains_key(&f.id)
+                && let Some(img) = f.vista_previa.as_deref().and_then(previa_media)
+            {
+                self.previas.insert(f.id.clone(), img);
+            }
+            let (ancho, alto) = e.tamano.unwrap_or((16, 9));
+            #[allow(clippy::cast_precision_loss)] // tamaños de pantalla
+            let proporcion = alto as f32 / ancho.max(1) as f32;
+            let detalle = e.tamano.map_or_else(String::new, |(an, al)| {
+                format!(
+                    "{an} × {al} · {}",
+                    if al > an { "vertical" } else { "horizontal" }
+                )
+            });
+            items.push(ItemPantalla {
+                pantalla: e.pantalla,
+                titulo: format!("Pantalla {}", e.pantalla).into(),
+                detalle: detalle.into(),
+                fondo: fondo
+                    .map_or_else(|| id.clone().unwrap_or_default(), |f| f.titulo.clone())
+                    .into(),
+                vista_previa: fondo
+                    .and_then(|f| self.previas.get(&f.id).cloned())
+                    .unwrap_or_default(),
+                proporcion,
+                encaje: i32::try_from(a.encaje.modo()).unwrap_or(0),
+                fps: i32::try_from(a.fps).unwrap_or(15),
+                silencio: a.silencio,
+                volumen: i32::try_from(a.volumen).unwrap_or(100),
+            });
+        }
+        ui.set_extendido(
+            escritorios
+                .iter()
+                .any(|e| e.ajustes.is_some_and(|a| a.extender)),
+        );
+        ui.set_lista_pantallas(ModelRc::new(VecModel::from(items)));
+        Ok(())
+    }
+}
+
+fn conectar_pantallas(ui: &Ventana) {
+    let c = con_ui(ui);
+    ui.on_abrir_pantallas(move || {
+        c(&|ui, app| {
+            app.en_pantallas = true;
+            ui.set_vista(-2);
+            ui.set_mensaje("".into());
+            if let Err(e) = app.pintar_pantallas(ui) {
+                mostrar(ui, Err(e));
+            }
+        });
+    });
+    let c = con_ui(ui);
+    ui.on_ajustar_pantalla(move |pantalla, encaje, fps, silencio, volumen| {
+        c(&|ui, app| {
+            let cambio = CambioPantalla {
+                encaje: Some(Encaje::desde_modo(i64::from(encaje))),
+                fps: u32::try_from(fps).ok(),
+                silencio: Some(silencio),
+                volumen: u32::try_from(volumen).ok(),
+                extender: None,
+            };
+            let r = app.pedir(Peticion::Ajustar {
+                pantalla: Some(pantalla),
+                cambio,
+            });
+            let r = r.and_then(|()| app.pintar_pantallas(ui));
+            app.pintar_estado(ui);
+            mostrar(ui, r.map(|()| format!("Pantalla {pantalla} ajustada.")));
+        });
+    });
+    let c = con_ui(ui);
+    ui.on_extender(move |si| {
+        c(&|ui, app| {
+            let cambio = CambioPantalla {
+                extender: Some(si),
+                ..CambioPantalla::default()
+            };
+            let r = app
+                .pedir(Peticion::Ajustar {
+                    pantalla: None,
+                    cambio,
+                })
+                .and_then(|()| app.pintar_pantallas(ui));
+            app.pintar_estado(ui);
+            let texto = if si {
+                "Extendido: pon un fondo en «Todas las pantallas» para que cruce los monitores."
+            } else {
+                "Cada pantalla vuelve a dibujar su fondo entero."
+            };
+            mostrar(ui, r.map(|()| texto.into()));
+        });
+    });
+}
+
 fn conectar(ui: &Ventana) {
     conectar_filtros(ui);
     conectar_reproduccion(ui);
     conectar_playlists(ui);
     conectar_desinstalar(ui);
+    conectar_pantallas(ui);
 }
 
 fn conectar_desinstalar(ui: &Ventana) {
@@ -509,6 +646,7 @@ fn conectar_filtros(ui: &Ventana) {
     ui.on_abrir_vista(move |i| {
         c(&|ui, app| {
             app.vista = usize::try_from(i).ok();
+            app.en_pantallas = false;
             ui.set_mensaje("".into());
             app.pintar(ui);
         });

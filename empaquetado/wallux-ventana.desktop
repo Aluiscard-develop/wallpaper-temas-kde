@@ -9,3 +9,12 @@ Terminal=false
 Categories=Utility;Settings;DesktopSettings;
 Keywords=wallpaper;fondo;wallpaper engine;playlist;wallux;
 StartupWMClass=wallux-ventana
+Actions=pantallas;selector;
+
+[Desktop Action pantallas]
+Name=Pantallas
+Exec=@BIN@/wallux-ventana --pantallas
+
+[Desktop Action selector]
+Name=Selector de fondos
+Exec=@BIN@/wallux-ventana --selector

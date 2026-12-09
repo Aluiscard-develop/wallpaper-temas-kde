@@ -21,6 +21,9 @@ Biblioteca:
   wallux playlists [-d]
   wallux poner <id> [--pantalla N]        pone un fondo (todas las pantallas por defecto)
   wallux restaurar                         vuelve al fondo y ajustes de antes de usar wallux
+  wallux pantallas                         resolución, fondo y ajustes de cada pantalla
+  wallux ajustar [--pantalla N] [--encaje ajustar|recortar|estirar] [--fps 5-60]
+                 [--silencio si|no] [--volumen 0-100] [--extender si|no]
   wallux desinstalar <id> [--si]           Workshop: lo oculta y abre Steam para desuscribirte;
                                              proyecto propio: a la papelera (pide --si)
   wallux mostrar <id>                      vuelve a mostrar un fondo oculto
@@ -168,6 +171,8 @@ fn ejecutar() -> Resultado<()> {
             println!("Fondo y ajustes del plugin restaurados.");
             Ok(())
         }
+        "pantallas" => sin_argumentos(&mut args, || pantallas(&rutas)),
+        "ajustar" => ajustar(&rutas, &mut args),
         "desinstalar" => desinstalar(&rutas, &mut args),
         "mostrar" => {
             let id = texto(&mut args)?;
@@ -393,6 +398,100 @@ fn poner(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
         },
     )?);
     Ok(())
+}
+
+fn pantallas(rutas: &Rutas) -> Resultado<()> {
+    let biblioteca = nucleo::desinstalar::biblioteca_visible(rutas);
+    for e in plasma_en(rutas).escritorios()? {
+        let tamano = e.tamano.map_or_else(String::new, |(an, al)| {
+            let forma = if al > an { "vertical" } else { "horizontal" };
+            format!("{an}×{al} {forma}")
+        });
+        if e.plugin != kde::PLUGIN {
+            println!(
+                "Pantalla {}  {tamano}  (no usa el plugin de Wallpaper Engine)",
+                e.pantalla
+            );
+            continue;
+        }
+        let fondo = kde::id_de(&e)
+            .map(|id| {
+                biblioteca
+                    .por_id(&id)
+                    .map_or(id.clone(), |f| f.titulo.clone())
+            })
+            .unwrap_or_default();
+        let a = e.ajustes.unwrap_or_default();
+        let audio = if a.silencio {
+            "sin sonido".to_owned()
+        } else {
+            format!("volumen {}", a.volumen)
+        };
+        let extender = if a.extender { " · extendido" } else { "" };
+        println!(
+            "Pantalla {}  {tamano}  {} · {} FPS · {audio}{extender}\n  {fondo}",
+            e.pantalla,
+            a.encaje.nombre(),
+            a.fps
+        );
+    }
+    Ok(())
+}
+
+fn si_no(texto: &str) -> Resultado<bool> {
+    match texto.to_lowercase().as_str() {
+        "si" | "sí" | "s" | "true" => Ok(true),
+        "no" | "n" | "false" => Ok(false),
+        otro => Err(Error::usuario(format!("se esperaba si o no, no «{otro}»"))),
+    }
+}
+
+fn ajustar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    use nucleo::estado::{CambioPantalla, Encaje};
+    let mut cambio = CambioPantalla::default();
+    let mut en = None;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        let clave = match arg {
+            Long(nombre) => nombre.to_owned(),
+            otro => return Err(error_args(otro.unexpected())),
+        };
+        let v = args
+            .value()
+            .map_err(error_args)?
+            .string()
+            .map_err(error_args)?;
+        match clave.as_str() {
+            "pantalla" => en = Some(pantalla(v.into())?),
+            "encaje" => {
+                cambio.encaje = Some(Encaje::desde_clave(&v).ok_or_else(|| {
+                    Error::usuario(format!("encaje «{v}»: usa ajustar, recortar o estirar"))
+                })?);
+            }
+            "fps" => cambio.fps = Some(numero(&v)?),
+            "volumen" => cambio.volumen = Some(numero(&v)?),
+            "silencio" => cambio.silencio = Some(si_no(&v)?),
+            "extender" => cambio.extender = Some(si_no(&v)?),
+            otra => {
+                return Err(Error::usuario(format!(
+                    "opción --{otra} desconocida (mira: wallux --ayuda)"
+                )));
+            }
+        }
+    }
+    pedir_o_local(
+        rutas,
+        Peticion::Ajustar {
+            pantalla: en,
+            cambio,
+        },
+    )?;
+    pantallas(rutas)
+}
+
+fn numero(texto: &str) -> Resultado<u32> {
+    texto
+        .parse()
+        .map_err(|_| Error::usuario(format!("«{texto}» no es un número")))
 }
 
 fn desinstalar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {

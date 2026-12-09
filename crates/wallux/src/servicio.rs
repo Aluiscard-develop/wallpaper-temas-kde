@@ -3,7 +3,7 @@
 //! usan directamente cuando el rotador no está en marcha.
 
 use kde::{Plasma, Shell};
-use nucleo::estado::{Estado, Reproduccion};
+use nucleo::estado::{CambioPantalla, Estado, Reproduccion};
 use nucleo::propias::{self, Origen, Playlist, Propias};
 use nucleo::protocolo::{EstadoRotador, FondoActual, InfoReproduccion, Peticion};
 use nucleo::reproductor::{Azar, Posicion, Reproductor};
@@ -105,6 +105,7 @@ impl<S: Shell> Servicio<S> {
         match peticion {
             Peticion::Estado => {}
             Peticion::Poner { fondo, pantalla } => self.poner(&fondo, pantalla, ahora)?,
+            Peticion::Ajustar { pantalla, cambio } => self.ajustar(pantalla, &cambio)?,
             Peticion::Reproducir {
                 playlist,
                 origen,
@@ -235,6 +236,35 @@ impl<S: Shell> Servicio<S> {
             self.guardar()?;
         }
         Ok(())
+    }
+
+    fn ajustar(&mut self, pantalla: Option<i32>, cambio: &CambioPantalla) -> Resultado<()> {
+        cambio.validar()?;
+        if cambio.vacio() {
+            return Err(Error::usuario("no se indicó ningún ajuste que cambiar"));
+        }
+        let destinos = self.plasma.destinos(pantalla)?;
+        self.respaldar()?;
+        // Un respaldo de antes de que existieran los ajustes no los tiene: se completan con los de
+        // ahora, que aún no se han tocado, para que «restaurar» también los devuelva.
+        if let Some(respaldo) = self.estado.respaldo.as_mut()
+            && respaldo.iter().any(|e| e.ajustes.is_none())
+        {
+            for e in respaldo.iter_mut().filter(|e| e.ajustes.is_none()) {
+                e.ajustes = destinos
+                    .iter()
+                    .find(|d| d.id == e.id)
+                    .and_then(|d| d.ajustes);
+            }
+            self.guardar()?;
+        }
+        // «Extender» solo tiene sentido en todas las pantallas a la vez.
+        let destinos = if cambio.extender.is_some() && pantalla.is_some() {
+            self.plasma.destinos(None)?
+        } else {
+            destinos
+        };
+        self.plasma.ajustar(cambio, &destinos)
     }
 
     fn aplicar(&mut self, id: &str, pantalla: Option<i32>) -> Resultado<()> {

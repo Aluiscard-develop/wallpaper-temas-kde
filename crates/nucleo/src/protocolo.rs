@@ -15,6 +15,12 @@ pub enum Peticion {
         #[serde(default)]
         pantalla: Option<i32>,
     },
+    /// Ajustes de pantalla (encaje, FPS, audio, extender); lo que no se indica no cambia.
+    Ajustar {
+        #[serde(default)]
+        pantalla: Option<i32>,
+        cambio: crate::estado::CambioPantalla,
+    },
     Reproducir {
         playlist: String,
         #[serde(default)]

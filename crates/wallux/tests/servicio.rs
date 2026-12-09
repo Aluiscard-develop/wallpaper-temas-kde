@@ -18,7 +18,8 @@ impl PlasmaFalso {
     fn nuevo() -> Self {
         Self(Arc::new(Mutex::new(vec![
             json!({"id": 500, "pantalla": 0, "plugin": PLUGIN,
-                   "fuente": "file:$HOME/orig/1/scene.json+scene", "workshop": "1", "aleatorio": "true"}),
+                   "fuente": "file:$HOME/orig/1/scene.json+scene", "workshop": "1", "aleatorio": "true",
+                   "modo": 0, "fps": 15, "silencio": "true", "volumen": 100, "extender": "false"}),
             json!({"id": 501, "pantalla": 1, "plugin": "org.kde.image",
                    "fuente": "", "workshop": "", "aleatorio": "false"}),
         ])))
@@ -28,6 +29,12 @@ impl PlasmaFalso {
         let escritorios = self.0.lock().unwrap();
         let e = escritorios.iter().find(|e| e["id"] == id).unwrap();
         e[clave].as_str().unwrap().to_owned()
+    }
+
+    fn clave_num(&self, id: i64, clave: &str) -> i64 {
+        let escritorios = self.0.lock().unwrap();
+        let e = escritorios.iter().find(|e| e["id"] == id).unwrap();
+        e[clave].as_i64().unwrap()
     }
 
     fn cambiar_a_mano(&self, workshop: &str) {
@@ -52,9 +59,23 @@ impl Shell for PlasmaFalso {
             if e["plugin"] != PLUGIN {
                 continue;
             }
-            e["fuente"] = valores["WallpaperSource"].clone();
-            e["workshop"] = valores["WallpaperWorkShopId"].clone();
-            e["aleatorio"] = json!(valores["RandomizeWallpaper"].to_string());
+            let mut copiar = |clave: &str, a: &str, texto: bool| {
+                if let Some(v) = valores.get(clave) {
+                    e[a] = if texto {
+                        json!(v.to_string().trim_matches('"'))
+                    } else {
+                        v.clone()
+                    };
+                }
+            };
+            copiar("WallpaperSource", "fuente", false);
+            copiar("WallpaperWorkShopId", "workshop", false);
+            copiar("RandomizeWallpaper", "aleatorio", true);
+            copiar("DisplayMode", "modo", false);
+            copiar("Fps", "fps", false);
+            copiar("MuteAudio", "silencio", true);
+            copiar("Volume", "volumen", false);
+            copiar("SpanScreens", "extender", true);
         }
         Ok("1".into())
     }
@@ -427,4 +448,54 @@ fn desinstalar_fondos() {
     assert_eq!(ids().len(), 3);
     let texto = std::fs::read_to_string(e.rutas.ocultos()).unwrap();
     assert!(!texto.contains("333"), "{texto}");
+}
+
+#[test]
+fn ajustar_pantalla_y_restaurar() {
+    use nucleo::estado::{CambioPantalla, Encaje};
+    let e = Entorno::nuevo();
+    let mut s = e.servicio();
+    let cambio = CambioPantalla {
+        encaje: Some(Encaje::Recortar),
+        fps: Some(30),
+        ..CambioPantalla::default()
+    };
+    s.atender(
+        Peticion::Ajustar {
+            pantalla: Some(0),
+            cambio,
+        },
+        0,
+    )
+    .unwrap();
+    assert_eq!(e.plasma.clave_num(500, "fps"), 30);
+    assert_eq!(e.plasma.clave_num(500, "modo"), 1);
+    assert_eq!(e.plasma.clave(500, "workshop"), "1", "no toca el fondo");
+
+    let vacio = s.atender(
+        Peticion::Ajustar {
+            pantalla: None,
+            cambio: CambioPantalla::default(),
+        },
+        0,
+    );
+    assert!(vacio.unwrap_err().texto().contains("ningún ajuste"));
+    let fuera = CambioPantalla {
+        fps: Some(1),
+        ..CambioPantalla::default()
+    };
+    assert!(
+        s.atender(
+            Peticion::Ajustar {
+                pantalla: None,
+                cambio: fuera
+            },
+            0
+        )
+        .is_err()
+    );
+
+    s.atender(Peticion::Restaurar, 0).unwrap();
+    assert_eq!(e.plasma.clave_num(500, "fps"), 15);
+    assert_eq!(e.plasma.clave_num(500, "modo"), 0);
 }

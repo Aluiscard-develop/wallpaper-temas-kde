@@ -10,6 +10,7 @@ use wallux_ventana::{Opciones, OpcionesSelector, montar, montar_selector};
 
 const AYUDA: &str = "\
 wallux-ventana                      abre el gestor de fondos
+wallux-ventana --pantallas          abre el gestor en la sección «Pantallas»
 wallux-ventana --selector [--pantalla N]
                                       selector a pantalla completa para la pantalla activa
 ";
@@ -17,6 +18,7 @@ wallux-ventana --selector [--pantalla N]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let selector = args.iter().any(|a| a == "--selector");
+    let en_pantallas = args.iter().any(|a| a == "--pantallas");
     let pantalla = match args.iter().position(|a| a == "--pantalla") {
         Some(i) => Some(
             args.get(i + 1)
@@ -61,6 +63,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         miniaturas: true,
         sistema: Rc::new(wallux::desinstalar::SistemaReal),
     })?;
+    if en_pantallas {
+        ventana.invoke_abrir_pantallas();
+    }
     ventana.run()?;
     Ok(())
 }

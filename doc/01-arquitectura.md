@@ -105,6 +105,16 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
 - Habla con el rotador por el socket; si no está, poner un fondo suelto funciona igual (llama a
   `kde` directamente).
 
+### Ajustes por pantalla
+
+Claves del plugin por escritorio: `DisplayMode` (0 ajustar, 1 rellenar recortando, 2 estirar),
+`Fps` (5–60), `MuteAudio`, `Volume` (0–100) y `SpanScreens` (extender: el plugin dibuja el fondo
+con la geometría de todo el escritorio). `script_leer` las lee junto con el tamaño de la pantalla
+(`screenGeometry`); `Peticion::Ajustar { pantalla, cambio }` aplica un `CambioPantalla` parcial
+sobre lo que ya hay. Los ajustes entran en el respaldo: si el respaldo es de antes de R14, se
+completan con los valores actuales justo antes del primer cambio. «Extender» se aplica siempre a
+todas las pantallas.
+
 ### Desinstalar
 
 `wallux::desinstalar` mira de qué carpeta viene el fondo (`nucleo::desinstalar::procedencia`):
