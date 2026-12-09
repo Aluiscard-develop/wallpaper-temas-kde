@@ -43,6 +43,14 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R16 — Selector: buscar, filtrar, favoritos y rejilla (ideas de skwd-wall)
+- Ideas tomadas de skwd-wall (MIT), reimplementadas en Slint sin copiar código.
+- `/` busca por título, id o etiqueta (`-palabra` excluye; también en la ventana); Tab recorre el
+  tipo; Alt+← → el orden (lista, nombre, recién instalados, usados hace poco); R salta a uno al
+  azar; F marca favorito y Mayús+F muestra solo favoritos; Espacio voltea la tarjeta con sus datos.
+- M cambia entre carrusel y rejilla; en la rejilla ↑ ↓ mueven de fila y Ctrl+↑ ↓ cambian de lista.
+- Modo, orden, favoritos y recientes se guardan en `selector.toml`.
+
 ### R15 — Intervalo de cualquier playlist y atajo del selector a elegir
 - Intervalo y orden también para las playlists de Wallpaper Engine, guardados en Wallux (`[[we]]`
   de `playlists.toml`); el cambio se aplica a la playlist que esté sonando.

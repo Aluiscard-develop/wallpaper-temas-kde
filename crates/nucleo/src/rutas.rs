@@ -77,6 +77,11 @@ impl Rutas {
         self.config.join("playlists.toml")
     }
 
+    /// Favoritos, recientes, modo y orden del selector a pantalla completa.
+    pub fn selector(&self) -> PathBuf {
+        self.config.join("selector.toml")
+    }
+
     pub fn archivo_estado(&self) -> PathBuf {
         self.estado.join("estado.json")
     }

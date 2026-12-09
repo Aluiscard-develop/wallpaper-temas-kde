@@ -17,7 +17,10 @@ es la app para gestionarlos:
   y ponerlos en una pantalla o en todas.
 - **Selector a pantalla completa** con **Ctrl+Alt+Mayús+W** (o el atajo que elijas en
   «Pantallas» o con `wallux atajo Meta+F9`): ← → para elegir, ↑ ↓ para cambiar de
-  lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra.
+  lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra. M cambia
+  entre carrusel y rejilla, `/` busca (título o etiqueta; `-palabra` excluye), Tab filtra por
+  tipo, Alt+← → cambia el orden, R salta a uno al azar, F marca favorito, Mayús+F muestra solo
+  favoritos y Espacio da la vuelta a la tarjeta para ver sus datos.
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
   como filtro al azar), y **playlists propias** creadas desde la ventana. Cuánto dura cada fondo
   se cambia en cualquiera de las dos (`wallux intervalo Fondoslinux 10`); en las de Wallpaper

@@ -48,6 +48,18 @@ id se borra solo de la lista. `wallux mostrar <id>` lo devuelve.
 ocultos = ["2799397646"]
 ```
 
+## Selector
+
+`~/.config/wallux/selector.toml`: lo que el selector recuerda entre usos. Lo escribe el selector;
+se puede borrar sin perder nada más.
+
+```toml
+modo = "rejilla"        # o "carrusel"
+orden = "recientes"     # "lista", "nombre", "instalados" o "recientes"
+favoritos = ["2799397646"]
+recientes = ["2799397646"]  # puestos desde el selector, el último primero (máximo 100)
+```
+
 ## Estado del rotador
 
 `~/.local/state/wallux/estado.json`. Interno: playlist en curso, posición, historial y la copia de
