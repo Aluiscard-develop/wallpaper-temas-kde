@@ -4,6 +4,7 @@ description = "Renderizador propio de Wallux con Vulkan: pinta fondos de escena 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [lib]
