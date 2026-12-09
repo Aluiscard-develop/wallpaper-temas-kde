@@ -234,9 +234,10 @@ impl Captura {
                 let tam = datos.chunk().size() as usize;
                 let Some(bytes) = datos.data() else { return };
                 let mut b = buferes.borrow_mut();
-                for marco in bytes[..tam.min(bytes.len())].chunks_exact(8) {
-                    let l = f32::from_le_bytes([marco[0], marco[1], marco[2], marco[3]]);
-                    let r = f32::from_le_bytes([marco[4], marco[5], marco[6], marco[7]]);
+                for marco in bytes[..tam.min(bytes.len())].as_chunks::<8>().0 {
+                    let [l0, l1, l2, l3, r0, r1, r2, r3] = *marco;
+                    let l = f32::from_le_bytes([l0, l1, l2, l3]);
+                    let r = f32::from_le_bytes([r0, r1, r2, r3]);
                     b.izquierda.push(l);
                     b.derecha.push(r);
                     if b.izquierda.len() == VENTANA {

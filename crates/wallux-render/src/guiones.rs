@@ -391,7 +391,7 @@ mod pruebas {
         g.avisos.clear();
         let cambios = g.cuadro(7.1, 0.1, 0.5, [1920, 1080], &Espectro::default());
         assert!(cambios.contains(&(0, Propiedad::Origen, Cambio::Vector([12.0, 20.0, 0.0]))));
-        assert!(g.avisos.is_empty());
+        assert_eq!(g.avisos, Vec::<String>::new());
 
         let mut c = capas[0].clone();
         assert!(aplicar(
@@ -445,7 +445,7 @@ mod pruebas {
         let antes = Instant::now();
         let cambios = g.cuadro(0.0, 0.0, 0.0, [1, 1], &Espectro::default());
         assert!(antes.elapsed() < Duration::from_secs(2));
-        assert!(cambios.is_empty());
+        assert_eq!(cambios, Vec::new());
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);
     }
 }
