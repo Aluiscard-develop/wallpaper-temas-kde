@@ -13,13 +13,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
 use kde::{PLUGIN_WALLUX, Plasma, Shell, archivo_de};
 use nucleo::estado::{Encaje, Escritorio};
 use pipewire as pw;
 
+use crate::audio::{Audio, Captura};
 pub use crate::hilo::Pedido;
 use crate::hilo::{Cuadro, Orden};
 use crate::salida::Salida;
@@ -72,6 +73,9 @@ pub struct Servidor<S: Shell> {
     visto: Option<SystemTime>,
     pantallas: BTreeMap<i64, Pantalla>,
     hilo: mpsc::Sender<Orden>,
+    audio: Arc<Audio>,
+    /// Viva solo mientras alguna escena visible usa el audio.
+    captura: Option<Captura>,
 }
 
 impl<S: Shell> Servidor<S> {
@@ -103,6 +107,14 @@ impl<S: Shell> Servidor<S> {
                 });
             }
             p.salida.refrescar();
+        }
+        match (self.audio.quiere(), self.captura.is_some()) {
+            (true, false) => match Captura::nueva(&self.core, Arc::clone(&self.audio)) {
+                Ok(c) => self.captura = Some(c),
+                Err(e) => eprintln!("wallux-render: captura de audio: {e}"),
+            },
+            (false, true) => self.captura = None,
+            _ => {}
         }
     }
 
@@ -161,6 +173,7 @@ impl<S: Shell> Servidor<S> {
             }
         }
         self.pantallas.clear();
+        self.captura = None;
     }
 }
 
@@ -178,10 +191,17 @@ pub fn servir<S: Shell + 'static>(
     let (a_hilo, ordenes) = mpsc::channel();
     let (cuadros_tx, cuadros_rx) = pw::channel::channel::<Cuadro>();
     let assets = assets.to_path_buf();
+    let audio = Arc::new(Audio::default());
+    let audio_hilo = Arc::clone(&audio);
     let hilo = std::thread::Builder::new()
         .name("pintado".into())
         .spawn(move || {
-            crate::hilo::ejecutar(&ordenes, &|c| cuadros_tx.send(c).is_ok(), &assets);
+            crate::hilo::ejecutar(
+                &ordenes,
+                &|c| cuadros_tx.send(c).is_ok(),
+                &assets,
+                &audio_hilo,
+            );
         })
         .map_err(|e| format!("no se pudo crear el hilo de pintado: {e}"))?;
 
@@ -192,6 +212,8 @@ pub fn servir<S: Shell + 'static>(
         visto: None,
         pantallas: BTreeMap::new(),
         hilo: a_hilo,
+        audio,
+        captura: None,
     }));
     let para_cuadros = Rc::clone(&servidor);
     let _recepcion = cuadros_rx.attach(bucle.loop_(), move |c| para_cuadros.borrow().recibir(c));

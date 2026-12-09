@@ -12,6 +12,7 @@ serde_json.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tga"] }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-decode"] }
 texpresso = "2.0.2"
+ab_glyph = "0.2"
 
 [dev-dependencies]
 naga = { version = "31.0.1", features = ["glsl-in"] }

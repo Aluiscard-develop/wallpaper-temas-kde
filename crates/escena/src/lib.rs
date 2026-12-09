@@ -11,11 +11,13 @@
 pub mod archivos;
 pub mod efecto;
 pub mod escena;
+pub mod guion;
 mod lector;
 pub mod particulas;
 pub mod pkg;
 pub mod shader;
 pub mod tex;
+pub mod texto;
 pub mod valores;
 
 use std::fmt;

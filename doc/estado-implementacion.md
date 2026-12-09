@@ -28,6 +28,8 @@
 | V3 — Escenas animadas en tiempo real | hecho, sin probar en la PC | Bucle por pantalla a sus FPS, solo pinta si hay animación y alguien mira; sprites `TEXS` |
 | V4 — Efectos de WE (en parte) | hecho, sin probar en la PC | Shaders de WE traducidos a GLSL 450 (validado con naga), pases, intermedias y copias; falta `_rt_FullFrameBuffer` de la escena entera |
 | V6 — Partículas (en parte) | hecho, sin probar en la PC | Emisores, inicializadores y operadores comunes en CPU, dibujo por instancias |
+| V8 — Texto, resplandor y audio (en parte) | hecho, sin probar en la PC | Capas de texto con `ab_glyph`; `bloom` en 4 pases a media resolución; espectro del audio del equipo (FFT propia) para efectos y guiones |
+| V9 — SceneScript (en parte) | hecho, sin probar en la PC | QuickJS (`rquickjs`) solo en `wallux-render`; relojes y propiedades animadas por guion; límite de tiempo y memoria |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test

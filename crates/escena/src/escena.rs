@@ -3,7 +3,7 @@
 //! Coordenadas de escena como en Wallpaper Engine: origen abajo a la izquierda, `y` hacia arriba,
 //! `origin` es el centro del objeto y `angles` va en radianes.
 //!
-//! Hito V1: capas de imagen estáticas. Lo que aún no se pinta (efectos, partículas, texto, sonido,
+//! Capas de imagen y de texto, efectos y partículas. Lo que aún no se pinta (sonido,
 //! luces, modelos 3D, marionetas) se anota en [`Escena::omitido`] para medir cuánto falta.
 
 use std::collections::{BTreeMap, HashMap};
@@ -13,9 +13,11 @@ use serde_json::Value;
 
 use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
+use crate::guion::{self, Guion, Propiedad};
 use crate::particulas::Definicion;
 use crate::tex::{self, Textura};
-use crate::valores::{booleano, numero, vector_n};
+use crate::texto;
+use crate::valores::{booleano, crudo, numero, vector_n};
 use crate::{Error, Resultado};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,20 @@ pub struct Capa {
     pub mezcla: Mezcla,
     /// Efectos en orden; la imagen pasa por todos antes de pintarse.
     pub efectos: Vec<Efecto>,
+    /// Falso solo si un guion la oculta (las ocultas sin guion ni se cargan).
+    pub visible: bool,
+    /// Propiedades que cambia un guion de SceneScript en cada cuadro.
+    pub guiones: Vec<Guion>,
+    /// Si es de texto: cómo volver a rasterizarlo cuando un guion lo cambia.
+    pub texto: Option<TextoVivo>,
+}
+
+/// Lo necesario para volver a rasterizar una capa de texto.
+#[derive(Debug, Clone)]
+pub struct TextoVivo {
+    pub ttf: Arc<Vec<u8>>,
+    pub ajustes: texto::Ajustes,
+    pub valor: String,
 }
 
 /// Un objeto de partículas de la escena.
@@ -66,11 +82,20 @@ pub struct ObjetoParticulas {
     pub definicion: Definicion,
 }
 
+/// Resplandor de la escena entera (`general.bloom`): lo que pasa de `umbral` se difumina y se suma
+/// con `fuerza`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bloom {
+    pub fuerza: f32,
+    pub umbral: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Escena {
     pub ancho: f32,
     pub alto: f32,
     pub fondo: [f32; 3],
+    pub bloom: Option<Bloom>,
     pub capas: Vec<Capa>,
     /// Sistemas de partículas, cada uno con su sitio entre las capas.
     pub particulas: Vec<ObjetoParticulas>,
@@ -115,6 +140,10 @@ impl Cargador<'_> {
             self.omitir("cámara en perspectiva");
         }
         let fondo = vector_n(general.get("clearcolor"), [0.0, 0.0, 0.0]);
+        let bloom = booleano(general.get("bloom"), false).then(|| Bloom {
+            fuerza: numero(general.get("bloomstrength"), 2.0),
+            umbral: numero(general.get("bloomthreshold"), 0.65),
+        });
         let objetos = json
             .get("objects")
             .and_then(Value::as_array)
@@ -123,7 +152,11 @@ impl Cargador<'_> {
         let mut capas = Vec::new();
         let mut particulas = Vec::new();
         for objeto in objetos {
-            if !booleano(objeto.get("visible"), true) {
+            let con_guion = objeto
+                .get("visible")
+                .and_then(|v| v.get("script"))
+                .is_some();
+            if !con_guion && !booleano(objeto.get("visible"), true) {
                 continue;
             }
             if let Some(archivo) = objeto.get("particle").and_then(Value::as_str) {
@@ -137,12 +170,21 @@ impl Cargador<'_> {
                 }
                 continue;
             }
+            if objeto.get("text").is_some() {
+                match self.texto(objeto, [ancho, alto]) {
+                    Ok(capa) => capas.push(capa),
+                    Err(e) => {
+                        self.omitir("texto");
+                        self.avisos.push(format!("texto: {e}"));
+                    }
+                }
+                continue;
+            }
             let Some(imagen) = objeto.get("image").and_then(Value::as_str) else {
-                let tipo = ["text", "sound", "light", "model"]
+                let tipo = ["sound", "light", "model"]
                     .into_iter()
                     .find(|k| objeto.get(*k).is_some())
                     .map_or("objeto desconocido", |k| match k {
-                        "text" => "texto",
                         "sound" => "sonido",
                         "light" => "luces",
                         _ => "modelos 3D",
@@ -168,10 +210,76 @@ impl Cargador<'_> {
             ancho,
             alto,
             fondo,
+            bloom,
             capas,
             particulas,
             omitido: self.omitido,
             avisos: self.avisos,
+        })
+    }
+
+    /// Una capa de texto: la textura sale de rasterizar el texto.
+    fn texto(&mut self, objeto: &Value, escena: [f32; 2]) -> Resultado<Capa> {
+        let campo = objeto.get("text").unwrap_or(&Value::Null);
+        let texto = crudo(campo).as_str().unwrap_or("").to_owned();
+        let ttf = match objeto.get("font").and_then(Value::as_str) {
+            Some(ruta) if !ruta.starts_with("systemfont") => self.fuente.leer(ruta).ok(),
+            _ => None,
+        }
+        .or_else(texto::fuente_del_sistema)
+        .ok_or_else(|| Error::Falta("una fuente para el texto".into()))?;
+        let caja = objeto
+            .get("size")
+            .map(|v| vector_n(Some(v), [0.0, 0.0]))
+            .filter(|[w, h]| *w > 0.0 && *h > 0.0);
+        let ajustes = texto::Ajustes {
+            puntos: numero(objeto.get("pointsize"), 32.0),
+            horizontal: texto::Alineacion::desde(
+                crudo(objeto.get("horizontalalign").unwrap_or(&Value::Null))
+                    .as_str()
+                    .unwrap_or("center"),
+            ),
+            vertical: texto::Alineacion::desde(
+                crudo(objeto.get("verticalalign").unwrap_or(&Value::Null))
+                    .as_str()
+                    .unwrap_or("center"),
+            ),
+            relleno: numero(objeto.get("padding"), 0.0),
+            caja,
+        };
+        let textura = Arc::new(texto::rasterizar(&ttf, &texto, &ajustes)?);
+        let vivo = TextoVivo {
+            ttf: Arc::new(ttf),
+            ajustes,
+            valor: texto,
+        };
+        #[allow(clippy::cast_precision_loss)] // tamaños de textura
+        let tam = [textura.ancho as f32, textura.alto as f32];
+        let origen = vector_n(
+            objeto.get("origin"),
+            [escena[0] / 2.0, escena[1] / 2.0, 0.0],
+        );
+        let escala = vector_n(objeto.get("scale"), [1.0, 1.0, 1.0]);
+        let angulos = vector_n(objeto.get("angles"), [0.0, 0.0, 0.0]);
+        let brillo = numero(objeto.get("brightness"), 1.0);
+        Ok(Capa {
+            nombre: objeto
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            textura,
+            centro: [origen[0], origen[1]],
+            tam,
+            escala: [escala[0], escala[1]],
+            angulo: angulos[2],
+            color: vector_n(objeto.get("color"), [1.0, 1.0, 1.0]).map(|c| c * brillo),
+            alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
+            mezcla: Mezcla::Alfa,
+            efectos: self.efectos(objeto),
+            visible: booleano(objeto.get("visible"), true),
+            guiones: guion::de_objeto(objeto),
+            texto: Some(vivo),
         })
     }
 
@@ -249,6 +357,12 @@ impl Cargador<'_> {
             alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
             mezcla,
             efectos,
+            visible: booleano(objeto.get("visible"), true),
+            guiones: guion::de_objeto(objeto)
+                .into_iter()
+                .filter(|g| g.propiedad != Propiedad::Texto)
+                .collect(),
+            texto: None,
         }))
     }
 
@@ -394,9 +508,31 @@ mod pruebas {
     }
 
     #[test]
+    fn convierte_el_texto_en_una_capa() {
+        if texto::fuente_del_sistema().is_none() {
+            eprintln!("se omite: no hay fuentes del sistema");
+            return;
+        }
+        let f = fuente(&json!({
+            "general": {"orthogonalprojection": {"width": 100, "height": 100}},
+            "objects": [{"name": "reloj", "text": {"value": "12:00", "script": "…"},
+                         "font": "systemfont_arial", "pointsize": 20, "origin": "10 20 0",
+                         "color": "1 0 0"}]
+        }));
+        let e = cargar(&f, "scene.json").unwrap();
+        let c = &e.capas[0];
+        assert_eq!(c.nombre, "reloj");
+        assert_eq!(c.centro, [10.0, 20.0]);
+        assert_eq!(c.color, [1.0, 0.0, 0.0]);
+        assert!(c.tam[0] > c.tam[1] && c.tam[1] > 15.0, "{:?}", c.tam);
+        assert_eq!(c.guiones.len(), 1);
+        assert_eq!(c.texto.as_ref().unwrap().valor, "12:00");
+    }
+
+    #[test]
     fn carga_capas_de_imagen_y_anota_lo_omitido() {
         let f = fuente(&json!({
-            "general": {"clearcolor": "0.1 0.2 0.3",
+            "general": {"clearcolor": "0.1 0.2 0.3", "bloom": true, "bloomthreshold": 0.5,
                         "orthogonalprojection": {"width": 1920, "height": 1080}},
             "objects": [
                 {"name": "cielo", "image": "models/pc.json"},
@@ -415,6 +551,13 @@ mod pruebas {
         let e = cargar(&f, "scene.json").unwrap();
         assert_eq!((e.ancho, e.alto), (1920.0, 1080.0));
         assert_eq!(e.fondo, [0.1, 0.2, 0.3]);
+        assert_eq!(
+            e.bloom,
+            Some(Bloom {
+                fuerza: 2.0,
+                umbral: 0.5
+            })
+        );
         let nombres: Vec<_> = e.capas.iter().map(|c| c.nombre.as_str()).collect();
         assert_eq!(nombres, ["cielo", "chica", "luz"]);
 

@@ -11,9 +11,13 @@ use escena::tex::Textura;
 use nucleo::estado::Encaje;
 use wgpu::util::DeviceExt as _;
 
+use crate::audio::{Audio, Espectro};
 use crate::efectos::EfectosGpu;
 use crate::geometria::{Vista, esquinas};
+use crate::guiones::Guiones;
+use crate::mips::{self, Mipmaps};
 use crate::particulas::ParticulasGpu;
+use escena::guion::Propiedad;
 
 /// Formato del lienzo: RGBA de 8 bits sin sRGB, porque WE mezcla en espacio gamma.
 pub const FORMATO: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -44,6 +48,7 @@ pub struct Gpu {
     aditiva: wgpu::RenderPipeline,
     particulas_alfa: wgpu::RenderPipeline,
     particulas_aditiva: wgpu::RenderPipeline,
+    mipmaps: Mipmaps,
 }
 
 #[repr(C)]
@@ -83,7 +88,8 @@ impl Gpu {
         let [alfa, aditiva, particulas_alfa, particulas_aditiva] =
             tuberias(&dispositivo, &disposicion);
         let (muestreo_repetido, muestreo_sujeto, cuadrado) = recursos_comunes(&dispositivo);
-        let blanco = textura_rgba(&dispositivo, &cola, 1, 1, &[255; 4]);
+        let blanco = textura_rgba(&dispositivo, &cola, 1, 1, &[255; 4], None);
+        let mipmaps = Mipmaps::nuevos(&dispositivo);
         Ok(Self {
             dispositivo,
             cola,
@@ -97,6 +103,7 @@ impl Gpu {
             aditiva,
             particulas_alfa,
             particulas_aditiva,
+            mipmaps,
         })
     }
 
@@ -109,38 +116,65 @@ impl Gpu {
     }
 
     fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
-        textura_rgba(&self.dispositivo, &self.cola, ancho, alto, rgba)
+        textura_rgba(
+            &self.dispositivo,
+            &self.cola,
+            ancho,
+            alto,
+            rgba,
+            Some(&self.mipmaps),
+        )
     }
 }
 
+/// Sube una imagen RGBA; con `mipmaps`, también le genera los niveles reducidos.
 fn textura_rgba(
     dispositivo: &wgpu::Device,
     cola: &wgpu::Queue,
     ancho: u32,
     alto: u32,
     rgba: &[u8],
+    mipmaps: Option<&Mipmaps>,
 ) -> wgpu::TextureView {
-    let textura = dispositivo.create_texture_with_data(
-        cola,
-        &wgpu::TextureDescriptor {
-            label: Some("capa"),
-            size: wgpu::Extent3d {
-                width: ancho,
-                height: alto,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMATO,
-            // COPY_SRC: los pases «copy» de los efectos pueden copiar la imagen de la capa.
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
+    let niveles = if mipmaps.is_some() {
+        mips::niveles(ancho, alto)
+    } else {
+        1
+    };
+    let tam = wgpu::Extent3d {
+        width: ancho,
+        height: alto,
+        depth_or_array_layers: 1,
+    };
+    let textura = dispositivo.create_texture(&wgpu::TextureDescriptor {
+        label: Some("capa"),
+        size: tam,
+        mip_level_count: niveles,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMATO,
+        // COPY_SRC: los pases «copy» de los efectos pueden copiar la imagen de la capa.
+        // RENDER_ATTACHMENT: para pintar los mipmaps.
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    cola.write_texture(
+        textura.as_image_copy(),
         rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(ancho * 4),
+            rows_per_image: Some(alto),
+        },
+        tam,
     );
+    if let Some(m) = mipmaps {
+        m.generar(dispositivo, cola, &textura);
+    }
     textura.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
@@ -233,6 +267,8 @@ fn recursos_comunes(dispositivo: &wgpu::Device) -> (wgpu::Sampler, wgpu::Sampler
             address_mode_v: borde,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // Partículas y texturas de efectos pequeñas en pantalla usan sus mipmaps.
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         })
     };
@@ -333,11 +369,19 @@ fn capa_gpu(
     } else {
         wgpu::AddressMode::Repeat
     };
+    // Pixel art: sin interpolar y sin mipmaps (siempre el nivel 0).
+    let (mipmap_filter, lod_max_clamp) = if filtro == wgpu::FilterMode::Linear {
+        (wgpu::MipmapFilterMode::Linear, 32.0)
+    } else {
+        (wgpu::MipmapFilterMode::Nearest, 0.0)
+    };
     let muestreo = gpu.dispositivo.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: borde,
         address_mode_v: borde,
         mag_filter: filtro,
         min_filter: filtro,
+        mipmap_filter,
+        lod_max_clamp,
         ..Default::default()
     });
     let uniforme = gpu.dispositivo.create_buffer(&wgpu::BufferDescriptor {
@@ -383,6 +427,15 @@ pub struct EscenaGpu {
     pub escena: Escena,
     capas: Vec<CapaGpu>,
     particulas: Vec<ParticulasGpu>,
+    /// Se crea al pintar, cuando se sabe el tamaño de la salida.
+    bloom: Option<crate::bloom::BloomGpu>,
+    guiones: Option<Guiones>,
+    /// Espectro de audio compartido con la captura; `None` = silencio.
+    audio: Option<Arc<Audio>>,
+    /// Segundo del último cuadro, para el `frametime` de los guiones.
+    ultimo: f32,
+    /// Tamaño del último cuadro pintado; `None` = aún ninguno.
+    pintada: Option<[u32; 2]>,
 }
 
 impl EscenaGpu {
@@ -409,21 +462,94 @@ impl EscenaGpu {
                 )
             })
             .collect();
+        let guiones = Guiones::nuevos(&escena.capas);
+        if let Some(g) = &guiones {
+            for aviso in &g.avisos {
+                eprintln!("wallux-render: {aviso}");
+            }
+        }
         Self {
             escena,
             capas,
             particulas,
+            bloom: None,
+            guiones,
+            audio: None,
+            ultimo: 0.0,
+            pintada: None,
         }
     }
 
     /// ¿Cambia con el tiempo? Si no, basta con pintarla una vez.
     pub fn animada(&self) -> bool {
+        self.continua() || self.guiones.is_some()
+    }
+
+    /// Cambia en cada cuadro (sin contar los guiones, que pueden quedarse quietos).
+    fn continua(&self) -> bool {
         self.escena.capas.iter().any(|c| c.textura.animada())
-            || self.capas.iter().any(|c| c.efectos.is_some())
+            || self
+                .capas
+                .iter()
+                .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::animados))
             || !self.particulas.is_empty()
     }
 
+    /// Toma el audio del equipo para las escenas que reaccionan al sonido.
+    pub fn con_audio(&mut self, audio: Arc<Audio>) {
+        self.audio = Some(audio);
+    }
+
+    /// Si la escena reacciona al sonido (y hay que capturarlo).
+    pub fn usa_audio(&self) -> bool {
+        self.capas
+            .iter()
+            .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::usa_audio))
+            || self.guiones.as_ref().is_some_and(Guiones::usa_audio)
+    }
+
+    /// Corre los guiones de SceneScript y aplica lo que cambien a las capas.
+    /// Devuelve `true` si algo cambió.
+    fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32, audio: &Espectro) -> bool {
+        let Some(g) = &mut self.guiones else {
+            return false;
+        };
+        let dt = (segundos - self.ultimo).max(0.0);
+        self.ultimo = segundos;
+        let cambios = g.cuadro(segundos, dt, hora_del_dia(), tam, audio);
+        for aviso in g.avisos.drain(..) {
+            eprintln!("wallux-render: {aviso}");
+        }
+        let mut rehacer = Vec::new();
+        let mut cambio_algo = false;
+        for (i, propiedad, cambio) in cambios {
+            if crate::guiones::aplicar(&mut self.escena.capas[i], propiedad, cambio) {
+                cambio_algo = true;
+                if propiedad == Propiedad::Texto {
+                    rehacer.push(i);
+                }
+            }
+        }
+        rehacer.dedup();
+        for i in rehacer {
+            let capa = &mut self.escena.capas[i];
+            let Some(vivo) = &capa.texto else { continue };
+            match escena::texto::rasterizar(&vivo.ttf, &vivo.valor, &vivo.ajustes) {
+                Ok(t) => {
+                    #[allow(clippy::cast_precision_loss)] // tamaños de textura
+                    let tam_texto = [t.ancho as f32, t.alto as f32];
+                    capa.tam = tam_texto;
+                    capa.textura = Arc::new(t);
+                    self.capas[i] = capa_gpu(gpu, capa, &mut HashMap::new());
+                }
+                Err(e) => eprintln!("wallux-render: texto de «{}»: {e}", capa.nombre),
+            }
+        }
+        cambio_algo
+    }
+
     /// Pinta la escena en `destino` (de tamaño `tam`) en el segundo `t`. No espera a la GPU.
+    /// Devuelve `false` si no hizo falta pintar porque nada cambió desde el último cuadro.
     pub fn pintar(
         &mut self,
         gpu: &Gpu,
@@ -431,7 +557,14 @@ impl EscenaGpu {
         tam: [u32; 2],
         encaje: Encaje,
         segundos: f32,
-    ) {
+    ) -> bool {
+        let audio = self.audio.as_ref().map(|a| a.leer()).unwrap_or_default();
+        let cambio = self.guiones(gpu, tam, segundos, &audio);
+        // Un reloj solo cambia una vez por minuto: si nada se movió, ni se pinta ni se envía.
+        if !cambio && !self.continua() && self.pintada == Some(tam) {
+            return false;
+        }
+        self.pintada = Some(tam);
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
         let mut imagenes = Vec::with_capacity(self.capas.len());
@@ -455,15 +588,21 @@ impl EscenaGpu {
         let dia = hora_del_dia();
         for g in &self.capas {
             if let Some(efectos) = &g.efectos {
-                efectos.pintar(gpu, &mut codificador, segundos, dia);
+                efectos.pintar(gpu, &mut codificador, segundos, dia, &audio);
             }
         }
+        if let Some(ajustes) = e.bloom
+            && self.bloom.as_ref().is_none_or(|b| b.tam != tam)
+        {
+            self.bloom = Some(crate::bloom::BloomGpu::nuevo(gpu, ajustes, tam));
+        }
+        let lienzo = self.bloom.as_ref().map_or(destino, |b| b.escena());
         {
             let [r, g, b] = e.fondo.map(f64::from);
             let mut pase = codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("escena"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: destino,
+                    view: lienzo,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -491,6 +630,10 @@ impl EscenaGpu {
             };
             particulas(&mut pase, 0);
             for (i, (g, imagen)) in self.capas.iter().zip(imagenes).enumerate() {
+                if !e.capas[i].visible {
+                    particulas(&mut pase, i + 1);
+                    continue;
+                }
                 pase.set_pipeline(match g.mezcla {
                     Mezcla::Alfa => &gpu.alfa,
                     Mezcla::Aditiva => &gpu.aditiva,
@@ -500,7 +643,11 @@ impl EscenaGpu {
                 particulas(&mut pase, i + 1);
             }
         }
+        if let Some(b) = &self.bloom {
+            b.pintar(&mut codificador, destino);
+        }
         gpu.cola.submit([codificador.finish()]);
+        true
     }
 }
 

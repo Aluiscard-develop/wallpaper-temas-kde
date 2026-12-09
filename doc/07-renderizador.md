@@ -42,11 +42,11 @@ lista de `omitido` vacía.
 | V2 | Plugin puente, `wallux motor`, `wallux-render servir` por PipeWire, vídeo y web en el puente | hecho (PipeWire probado de punta a punta con GStreamer); falta probar en Plasma |
 | V3 | Tiempo real: bucle a los FPS de la pantalla, cuadros solo si hay animación, pausa sin consumidor, sprites animados (`TEXS`) | hecho (GIF animado probado por PipeWire); falta probar en Plasma |
 | V4 | **Efectos**: shaders de WE (`assets/shaders`, GLSL con su preprocesador y «combos») compilados a SPIR-V en la PC; pases, texturas de render (`_rt_*`), uniformes de tiempo, ratón y propiedades | en parte: pases, intermedias, combos, `g_Time`/`g_Daytime` y constantes de la escena; pases `command` de copia; faltan `_rt_FullFrameBuffer` de la escena entera, ratón y propiedades de usuario |
-| V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | pendiente |
+| V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | en parte: mipmaps de las capas; no se pinta ni se envía nada si la escena no cambió (efectos sin tiempo, relojes entre minuto y minuto); pausa con una ventana a pantalla completa (el fondo deja de recibir y el renderizador para); faltan dmabuf y BC comprimido |
 | V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | en parte: emisores caja/esfera, inicializadores comunes, 7 operadores, sprites con mezcla alfa/aditiva; faltan cuerdas, hijos, control points y atractores |
 | V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | pendiente |
-| V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | pendiente |
-| V9 | SceneScript (JavaScript de WE) | pendiente |
+| V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | en parte: capas de texto (fuente del fondo o del sistema) y resplandor (`bloom`); audio del equipo (monitor de la salida por `PipeWire`, 64 bandas por canal) para `g_AudioSpectrum…` y `engine.registerAudioBuffers`; falta el sonido propio de la escena |
+| V9 | SceneScript (JavaScript de WE) | en parte: guiones con QuickJS en `text`, `origin`, `scale`, `angles`, `alpha`, `color` y `visible`; `engine`, `Vec2`/`Vec3`, propiedades de guion, temporizadores, `WEMath`/`WEVector`/`WEColor`; faltan `thisScene` completo, efectos y animaciones desde guion, cursor |
 
 ### Orden y por qué
 
@@ -83,3 +83,8 @@ y (V5) dmabuf sin copias y texturas comprimidas en VRAM.
 - Efectos: un shader que naga no acepta (p. ej. conversiones implícitas de int a float) deja la capa
   sin ese efecto y lo anota en el registro; `wallux-render informe` cuenta cuántos fallan.
 - Partículas: se simulan en la CPU (pocas miles por escena; suficiente para lo común de WE).
+- SceneScript: cada guion tiene 100 ms por cuadro y 64 MB entre todos; si se pasa o lanza un error
+  se apaga ese guion y la escena sigue. Los ángulos que ve el guion van en grados.
+- Texto: si un guion lo cambia se vuelve a rasterizar (y, si la capa tiene efectos, a montarlos).
+- Audio: solo se captura mientras una escena visible lo usa. Sin sesión de WirePlumber (como en
+  CI) la captura no se conecta sola; el análisis y su paso a shaders y guiones sí tienen pruebas.

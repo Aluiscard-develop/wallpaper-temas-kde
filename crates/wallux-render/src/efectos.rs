@@ -11,6 +11,7 @@ use escena::efecto::{Efecto, Origen, Paso};
 use escena::shader::{self, Uniforme, enlace_muestreo, enlace_textura};
 use escena::tex::Textura;
 
+use crate::audio::Espectro;
 use crate::gpu::{FORMATO, Gpu};
 
 /// Uniformes que cambian en cada cuadro.
@@ -18,6 +19,11 @@ use crate::gpu::{FORMATO, Gpu};
 enum Dinamico {
     Tiempo,
     HoraDelDia,
+    /// `g_AudioSpectrum{n}{Left,Right}`.
+    Audio {
+        bandas: usize,
+        derecha: bool,
+    },
 }
 
 struct PaseGpu {
@@ -124,7 +130,18 @@ fn dinamico(nombre: &str) -> Option<Dinamico> {
     match nombre {
         "g_Time" => Some(Dinamico::Tiempo),
         "g_Daytime" => Some(Dinamico::HoraDelDia),
-        _ => None,
+        otro => {
+            let resto = otro.strip_prefix("g_AudioSpectrum")?;
+            let (bandas, derecha) = if let Some(n) = resto.strip_suffix("Left") {
+                (n, false)
+            } else {
+                (resto.strip_suffix("Right")?, true)
+            };
+            Some(Dinamico::Audio {
+                bandas: bandas.parse().ok()?,
+                derecha,
+            })
+        }
     }
 }
 
@@ -483,6 +500,21 @@ impl EfectosGpu {
         })
     }
 
+    /// Si cambian con el tiempo (algún pase lee la hora, el tiempo o el audio).
+    pub fn animados(&self) -> bool {
+        self.pases
+            .iter()
+            .any(|p| matches!(p, PasoGpu::Shader(p) if !p.dinamicos.is_empty()))
+    }
+
+    /// Si algún pase lee el espectro de audio.
+    pub fn usa_audio(&self) -> bool {
+        self.pases.iter().any(|p| {
+            matches!(p, PasoGpu::Shader(p)
+                if p.dinamicos.iter().any(|(_, d)| matches!(d, Dinamico::Audio { .. })))
+        })
+    }
+
     /// Textura con el resultado final, para pintar la capa.
     pub fn salida(&self) -> &wgpu::TextureView {
         &self.objetivos[self.salida]
@@ -495,6 +527,7 @@ impl EfectosGpu {
         codificador: &mut wgpu::CommandEncoder,
         segundos: f32,
         dia: f32,
+        audio: &Espectro,
     ) {
         for paso in &self.pases {
             let pase = match paso {
@@ -514,11 +547,13 @@ impl EfectosGpu {
             } else {
                 let mut bloque = pase.bloque.clone();
                 for (u, d) in &pase.dinamicos {
-                    let v = match d {
-                        Dinamico::Tiempo => segundos,
-                        Dinamico::HoraDelDia => dia,
-                    };
-                    shader::escribir(&mut bloque, u, &[v]);
+                    match d {
+                        Dinamico::Tiempo => shader::escribir(&mut bloque, u, &[segundos]),
+                        Dinamico::HoraDelDia => shader::escribir(&mut bloque, u, &[dia]),
+                        Dinamico::Audio { bandas, derecha } => {
+                            shader::escribir(&mut bloque, u, &audio.bandas(*bandas, *derecha));
+                        }
+                    }
                 }
                 gpu.cola.write_buffer(&pase.uniforme, 0, &bloque);
             }

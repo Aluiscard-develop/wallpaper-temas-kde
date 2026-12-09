@@ -53,7 +53,9 @@ fn pinta_capas_con_mezcla_por_alfa() {
     };
     let mut escena = EscenaGpu::subir(&gpu, escena_de_prueba());
     let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
-    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+    assert!(escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0));
+    // Escena quieta: el segundo cuadro no hace falta.
+    assert!(!escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 1.0));
     let rgba = lienzo.leer(&gpu).unwrap();
     let pixel = |x: usize, y: usize| {
         let i = (y * 100 + x) * 4;
@@ -68,6 +70,33 @@ fn pinta_capas_con_mezcla_por_alfa() {
     assert!(cerca(pixel(10, 10), [127, 128, 0]), "{:?}", pixel(10, 10));
     // Arriba a la derecha: verde al 50 % sobre azul.
     assert!(cerca(pixel(90, 10), [0, 128, 127]), "{:?}", pixel(90, 10));
+}
+
+#[test]
+fn el_resplandor_derrama_lo_brillante_sobre_lo_vecino() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let rojo_en = |bloom| {
+        let mut e = escena_de_prueba();
+        e.bloom = bloom;
+        let mut escena = EscenaGpu::subir(&gpu, e);
+        let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+        escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+        let rgba = lienzo.leer(&gpu).unwrap();
+        // Fondo azul, a 3 píxeles del borde de la capa roja.
+        rgba[(75 * 100 + 53) * 4]
+    };
+    assert_eq!(rojo_en(None), 0);
+    let con = rojo_en(Some(escena::escena::Bloom {
+        fuerza: 1.0,
+        umbral: 0.5,
+    }));
+    assert!(con > 10, "rojo derramado: {con}");
 }
 
 const VERTICE_WE: &str = "\
@@ -220,4 +249,111 @@ fn pinta_particulas() {
     // Un cuadrado blanco de 40 en el centro; las esquinas siguen negras.
     assert_eq!(pixel(50, 50), 255);
     assert_eq!(pixel(5, 5), 0);
+}
+
+#[test]
+fn los_efectos_reciben_el_espectro_de_audio() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let negro: Vec<u8> = [0u8, 0, 0, 255].repeat(4);
+    let sonido = "\
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform float g_AudioSpectrum16Left[16];
+void main() {
+    gl_FragColor = vec4(g_AudioSpectrum16Left[0], texSample2D(g_Texture0, v_TexCoord).g, 0.0, 1.0);
+}
+";
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"orthogonalprojection":{"width":10,"height":10}},
+                "objects":[{"image":"models/negro.json","origin":"5 5 0","size":"10 10",
+                  "effects":[{"file":"effects/sonido/effect.json"}]}]}"#,
+        ),
+        (
+            "models/negro.json",
+            br#"{"material":"materials/negro.json"}"#,
+        ),
+        (
+            "materials/negro.json",
+            br#"{"passes":[{"blending":"translucent","textures":["negro"]}]}"#,
+        ),
+        (
+            "materials/negro.tex",
+            &tex::construir(3, 0, (2, 2), (2, 2), -1, false, &negro),
+        ),
+        (
+            "effects/sonido/effect.json",
+            br#"{"passes":[{"material":"materials/effects/sonido.json"}]}"#,
+        ),
+        (
+            "materials/effects/sonido.json",
+            br#"{"passes":[{"shader":"effects/sonido"}]}"#,
+        ),
+        ("shaders/effects/sonido.vert", VERTICE_WE.as_bytes()),
+        ("shaders/effects/sonido.frag", sonido.as_bytes()),
+        ("shaders/common.h", b"\n"),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    assert!(escena.avisos.is_empty(), "{:?}", escena.avisos);
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    assert!(escena.usa_audio());
+    let audio = std::sync::Arc::new(wallux_render::audio::Audio::default());
+    audio.espectro.lock().unwrap().izquierda[..4].copy_from_slice(&[1.0; 4]);
+    escena.con_audio(audio);
+    let lienzo = Lienzo::nuevo(&gpu, [10, 10]);
+    escena.pintar(&gpu, &lienzo.vista, [10, 10], Encaje::Estirar, 0.0);
+    let rgba = lienzo.leer(&gpu).unwrap();
+    assert!(rgba[(5 * 10 + 5) * 4] > 250, "{:?}", &rgba[..4]);
+}
+
+#[test]
+fn al_reducir_usa_mipmaps_y_no_parpadea() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    // Tablero de 1 píxel: reducido 16 veces debe verse gris, no blanco o negro.
+    let mut tablero = Vec::with_capacity(128 * 128 * 4);
+    for y in 0..128 {
+        for x in 0..128 {
+            let v = if (x + y) % 2 == 0 { 255 } else { 0 };
+            tablero.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"orthogonalprojection":{"width":128,"height":128}},
+                "objects":[{"image":"models/t.json","origin":"64 64 0","size":"128 128"}]}"#,
+        ),
+        ("models/t.json", br#"{"material":"materials/t.json"}"#),
+        (
+            "materials/t.json",
+            br#"{"passes":[{"blending":"translucent","textures":["t"]}]}"#,
+        ),
+        (
+            "materials/t.tex",
+            &tex::construir(3, 0, (128, 128), (128, 128), -1, false, &tablero),
+        ),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    let lienzo = Lienzo::nuevo(&gpu, [7, 7]);
+    escena.pintar(&gpu, &lienzo.vista, [7, 7], Encaje::Estirar, 0.0);
+    let rgba = lienzo.leer(&gpu).unwrap();
+    for p in rgba.chunks(4) {
+        assert!(p[0].abs_diff(128) < 20, "{p:?}");
+    }
 }
