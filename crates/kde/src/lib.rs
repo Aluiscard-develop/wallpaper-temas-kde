@@ -184,6 +184,15 @@ pub fn archivo_de(fuente: &str) -> Option<(PathBuf, String)> {
 /// Cada escritorio se lee y se escribe en el grupo de su propio plugin.
 const GRUPO_JS: &str = "[\"Wallpaper\",d.wallpaperPlugin,\"General\"]";
 
+/// `[a, b]` de enteros → `(a, b)`.
+fn par(v: Option<&Value>) -> Option<(i32, i32)> {
+    let t = v?.as_array()?;
+    Some((
+        i32::try_from(t.first()?.as_i64()?).ok()?,
+        i32::try_from(t.get(1)?.as_i64()?).ok()?,
+    ))
+}
+
 pub fn script_leer() -> String {
     format!(
         "var r=[];desktops().forEach(function(d){{d.currentConfigGroup={GRUPO_JS};r.push({{\
@@ -194,7 +203,8 @@ pub fn script_leer() -> String {
          modo:Number(d.readConfig(\"DisplayMode\",0)),fps:Number(d.readConfig(\"Fps\",15)),\
          silencio:String(d.readConfig(\"MuteAudio\",true)),volumen:Number(d.readConfig(\"Volume\",100)),\
          extender:String(d.readConfig(\"SpanScreens\",false)),\
-         tam:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).width,screenGeometry(d.screen).height]:null}})}});\
+         tam:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).width,screenGeometry(d.screen).height]:null,\
+         pos:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).x,screenGeometry(d.screen).y]:null}})}});\
          print(JSON.stringify(r));"
     )
 }
@@ -268,13 +278,8 @@ pub fn interpretar_escritorios(salida: &str) -> Resultado<Vec<Escritorio>> {
                 workshop_id: texto(d, "workshop"),
                 aleatorio: texto(d, "aleatorio").eq_ignore_ascii_case("true"),
                 ajustes: ajustes_de(d),
-                tamano: d.get("tam").and_then(|t| {
-                    let t = t.as_array()?;
-                    Some((
-                        i32::try_from(t.first()?.as_i64()?).ok()?,
-                        i32::try_from(t.get(1)?.as_i64()?).ok()?,
-                    ))
-                }),
+                tamano: par(d.get("tam")),
+                posicion: par(d.get("pos")),
             })
         })
         .collect())
@@ -614,9 +619,10 @@ mod pruebas {
 
     #[test]
     fn ajustes_de_pantalla_se_leen_se_cambian_y_se_restauran() {
-        let salida = r#"[{"id":500,"pantalla":0,"plugin":"com.github.catsout.wallpaperEngineKde","fuente":"f+scene","workshop":"1","aleatorio":"false","modo":1,"fps":30,"silencio":"false","volumen":40,"extender":"false","tam":[1080,1920]}]"#;
+        let salida = r#"[{"id":500,"pantalla":0,"plugin":"com.github.catsout.wallpaperEngineKde","fuente":"f+scene","workshop":"1","aleatorio":"false","modo":1,"fps":30,"silencio":"false","volumen":40,"extender":"false","tam":[1080,1920],"pos":[1920,0]}]"#;
         let mut e = interpretar_escritorios(salida).unwrap().remove(0);
         assert_eq!(e.tamano, Some((1080, 1920)));
+        assert_eq!(e.posicion, Some((1920, 0)));
         let a = e.ajustes.unwrap();
         assert_eq!(
             (a.encaje, a.fps, a.silencio, a.volumen, a.extender),

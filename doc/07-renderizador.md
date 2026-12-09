@@ -44,7 +44,7 @@ lista de `omitido` vacía.
 | V4 | **Efectos**: shaders de WE (`assets/shaders`, GLSL con su preprocesador y «combos») compilados a SPIR-V en la PC; pases, texturas de render (`_rt_*`), uniformes de tiempo, ratón y propiedades | en parte: pases, intermedias, combos, `g_Time`/`g_Daytime` y constantes de la escena; pases `command` de copia; faltan `_rt_FullFrameBuffer` de la escena entera, ratón y propiedades de usuario |
 | V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | en parte: mipmaps de las capas; no se pinta ni se envía nada si la escena no cambió (efectos sin tiempo, relojes entre minuto y minuto); pausa con una ventana a pantalla completa (el fondo deja de recibir y el renderizador para); faltan dmabuf y BC comprimido |
 | V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | en parte: emisores caja/esfera, inicializadores comunes, 7 operadores, sprites con mezcla alfa/aditiva; faltan cuerdas, hijos, control points y atractores |
-| V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | pendiente |
+| V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | en parte: parallax con el ratón (script de KWin `wallux-raton` → D-Bus `com.github.aluiscard.WalluxRender.Cursor`), `g_PointerPosition` en efectos e `input.cursor…` en guiones; marionetas, 3D y luces esperan un fondo de ejemplo (formato `.mdl` sin documentar) |
 | V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | en parte: capas de texto (fuente del fondo o del sistema) y resplandor (`bloom`); audio del equipo (monitor de la salida por `PipeWire`, 64 bandas por canal) para `g_AudioSpectrum…` y `engine.registerAudioBuffers`; falta el sonido propio de la escena |
 | V9 | SceneScript (JavaScript de WE) | en parte: guiones con QuickJS en `text`, `origin`, `scale`, `angles`, `alpha`, `color` y `visible`; `engine`, `Vec2`/`Vec3`, propiedades de guion, temporizadores, `WEMath`/`WEVector`/`WEColor`; faltan `thisScene` completo, efectos y animaciones desde guion, cursor |
 
@@ -88,3 +88,6 @@ y (V5) dmabuf sin copias y texturas comprimidas en VRAM.
 - Texto: si un guion lo cambia se vuelve a rasterizar (y, si la capa tiene efectos, a montarlos).
 - Audio: solo se captura mientras una escena visible lo usa. Sin sesión de WirePlumber (como en
   CI) la captura no se conecta sola; el análisis y su paso a shaders y guiones sí tienen pruebas.
+- Ratón: Plasma no le da el cursor al fondo, así que lo manda un script de KWin (lo instala
+  `instalar.sh` y lo activa en `kwinrc`). El desplazamiento del parallax es una aproximación
+  (con cantidad y profundidad 1, un 5 % del tamaño de la escena hacia el lado contrario).

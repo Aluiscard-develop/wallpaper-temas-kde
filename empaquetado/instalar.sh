@@ -79,6 +79,18 @@ else
   rm -rf "$DESTINO" && mkdir -p "$DESTINO" && cp -r "$FONDO/." "$DESTINO/"
 fi
 
+# Script de KWin que pasa el ratón al renderizador (Plasma no se lo da al fondo): parallax.
+if [ "$RENDER" = si ] && command -v kpackagetool6 >/dev/null 2>&1; then
+  RATON="$RAIZ/empaquetado/kwin/wallux-raton"
+  kpackagetool6 --type KWin/Script --upgrade "$RATON" >/dev/null 2>&1 ||
+    kpackagetool6 --type KWin/Script --install "$RATON" >/dev/null 2>&1 || true
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kwinrc --group Plugins --key wallux-ratonEnabled true
+    dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure \
+      >/dev/null 2>&1 || true
+  fi
+fi
+
 # Atajo global: KDE lanza el .desktop. Se pone Ctrl+Alt+Mayús+W solo si no tiene ninguno, así
 # reinstalar no pisa el que se haya elegido con «wallux atajo» o en la ventana.
 "$BIN/wallux" atajo --instalar || echo "No se pudo registrar el atajo (¿sesión de KDE sin D-Bus?)."

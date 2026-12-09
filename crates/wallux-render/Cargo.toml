@@ -26,6 +26,7 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 lexopt = "0.3.2"
 rquickjs = { version = "0.15.0", features = ["loader"] }
 serde_json.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

@@ -33,6 +33,22 @@ pub enum Cambio {
     Vector([f32; 3]),
 }
 
+/// Lo que ven los guiones en un cuadro.
+#[derive(Debug, Clone, Copy)]
+pub struct Marco<'a> {
+    pub segundos: f32,
+    /// Segundos desde el cuadro anterior.
+    pub dt: f32,
+    pub dia: f32,
+    /// Pantalla en píxeles.
+    pub tam: [u32; 2],
+    /// Tamaño de la escena.
+    pub escena: [f32; 2],
+    /// Ratón en la pantalla, de 0 a 1 con `y` hacia abajo.
+    pub puntero: [f32; 2],
+    pub audio: &'a Espectro,
+}
+
 pub struct Guiones {
     // El contexto se suelta antes que el runtime (orden de declaración).
     contexto: Context,
@@ -170,14 +186,7 @@ impl Guiones {
     }
 
     /// Avanza un cuadro y devuelve los cambios: `(capa, propiedad, valor)`.
-    pub fn cuadro(
-        &mut self,
-        segundos: f32,
-        dt: f32,
-        dia: f32,
-        tam: [u32; 2],
-        audio: &Espectro,
-    ) -> Vec<(usize, Propiedad, Cambio)> {
+    pub fn cuadro(&mut self, m: &Marco<'_>) -> Vec<(usize, Propiedad, Cambio)> {
         self.limitar();
         self.cortado.store(false, Ordering::Relaxed);
         let contexto = self.contexto.clone();
@@ -187,11 +196,21 @@ impl Guiones {
                 let wallux: Object = ctx.globals().get("__wallux")?;
                 let cuadro: Function = wallux.get("cuadro")?;
                 let (izquierda, derecha) = if self.usa_audio {
-                    (audio.izquierda.to_vec(), audio.derecha.to_vec())
+                    (m.audio.izquierda.to_vec(), m.audio.derecha.to_vec())
                 } else {
                     (Vec::new(), Vec::new())
                 };
-                cuadro.call((segundos, dt, dia, tam[0], tam[1], izquierda, derecha))
+                let tiempo = [m.segundos, m.dt, m.dia];
+                #[allow(clippy::cast_precision_loss)] // tamaños de pantalla
+                let medidas = [
+                    m.tam[0] as f32,
+                    m.tam[1] as f32,
+                    m.escena[0],
+                    m.escena[1],
+                    m.puntero[0],
+                    m.puntero[1],
+                ];
+                cuadro.call((tiempo.to_vec(), medidas.to_vec(), izquierda, derecha))
             })();
             let lista = match resultado {
                 Ok(l) => l,
@@ -331,6 +350,19 @@ mod pruebas {
                 },
                 valor: "--:--".into(),
             }),
+            profundidad: [0.0, 0.0],
+        }
+    }
+
+    fn marco(segundos: f32, audio: &Espectro) -> Marco<'_> {
+        Marco {
+            segundos,
+            dt: 0.1,
+            dia: 0.5,
+            tam: [1920, 1080],
+            escena: [1920.0, 1080.0],
+            puntero: [0.25, 0.5],
+            audio,
         }
     }
 
@@ -378,7 +410,7 @@ mod pruebas {
         )];
         let mut g = Guiones::nuevos(&capas).unwrap();
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);
-        let cambios = g.cuadro(7.0, 0.016, 0.5, [1920, 1080], &Espectro::default());
+        let cambios = g.cuadro(&marco(7.0, &Espectro::default()));
         assert!(cambios.contains(&(0, Propiedad::Texto, Cambio::Texto("T5".into()))));
         assert!(cambios.contains(&(0, Propiedad::Origen, Cambio::Vector([11.0, 20.0, 0.0]))));
         assert!(cambios.contains(&(0, Propiedad::Angulos, Cambio::Vector([0.0, 0.0, 90.0]))));
@@ -389,7 +421,7 @@ mod pruebas {
         );
         // El origen sigue avanzando desde su último valor; el guion roto ya no corre.
         g.avisos.clear();
-        let cambios = g.cuadro(7.1, 0.1, 0.5, [1920, 1080], &Espectro::default());
+        let cambios = g.cuadro(&marco(7.1, &Espectro::default()));
         assert!(cambios.contains(&(0, Propiedad::Origen, Cambio::Vector([12.0, 20.0, 0.0]))));
         assert_eq!(g.avisos, Vec::<String>::new());
 
@@ -427,8 +459,27 @@ mod pruebas {
         assert!(g.usa_audio());
         let mut e = Espectro::default();
         e.izquierda[..4].copy_from_slice(&[1.0; 4]);
-        let cambios = g.cuadro(0.0, 0.0, 0.0, [1, 1], &e);
+        let cambios = g.cuadro(&marco(0.0, &e));
         assert_eq!(cambios, [(0, Propiedad::Alfa, Cambio::Numero(0.5))]);
+    }
+
+    #[test]
+    fn los_guiones_ven_el_raton() {
+        let capas = vec![capa(
+            "sigue",
+            vec![guion(
+                Propiedad::Origen,
+                "export function update(v) { return input.cursorWorldPosition; }",
+                json!(null),
+            )],
+        )];
+        let mut g = Guiones::nuevos(&capas).unwrap();
+        let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
+        // Puntero en (0.25, 0.5) de una escena de 1920×1080, con `y` hacia arriba.
+        assert_eq!(
+            cambios,
+            [(0, Propiedad::Origen, Cambio::Vector([480.0, 540.0, 0.0]))]
+        );
     }
 
     #[test]
@@ -443,7 +494,7 @@ mod pruebas {
         )];
         let mut g = Guiones::nuevos(&capas).unwrap();
         let antes = Instant::now();
-        let cambios = g.cuadro(0.0, 0.0, 0.0, [1, 1], &Espectro::default());
+        let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
         assert!(antes.elapsed() < Duration::from_secs(2));
         assert_eq!(cambios, Vec::new());
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);

@@ -173,7 +173,11 @@ globalThis.__wallux = {
   },
   // Avanza un cuadro: temporizadores y `update` de cada guion. Devuelve los valores nuevos
   // (texto, número, booleano o [x, y, z]); `null` si el guion falló o no tiene `update`.
-  cuadro(segundos, dt, dia, ancho, alto, izquierda, derecha) {
+  cuadro(tiempo, medidas, izquierda, derecha) {
+    const [segundos, dt, dia] = tiempo;
+    const [ancho, alto, anchoEscena, altoEscena, px, py] = medidas;
+    input.cursorScreenPosition = new Vec2(px * ancho, py * alto);
+    input.cursorWorldPosition = new Vec3(px * anchoEscena, (1 - py) * altoEscena, 0);
     if (izquierda.length) {
       for (const b of bufAudio) {
         llenar(b.left, izquierda);

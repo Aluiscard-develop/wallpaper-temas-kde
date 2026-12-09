@@ -5235,6 +5235,7 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "wgpu 31.0.1",
+ "zbus 6.6.0",
 ]
 
 [[package]]

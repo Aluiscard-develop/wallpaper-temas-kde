@@ -60,6 +60,8 @@ pub struct Capa {
     pub guiones: Vec<Guion>,
     /// Si es de texto: cómo volver a rasterizarlo cuando un guion lo cambia.
     pub texto: Option<TextoVivo>,
+    /// Cuánto se mueve con el parallax (`parallaxDepth`); 0 = fija.
+    pub profundidad: [f32; 2],
 }
 
 /// Lo necesario para volver a rasterizar una capa de texto.
@@ -90,12 +92,22 @@ pub struct Bloom {
     pub umbral: f32,
 }
 
+/// Parallax de la cámara con el ratón (`general.cameraparallax…`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Parallax {
+    pub cantidad: f32,
+    /// Segundos que tarda en seguir al ratón (suavizado).
+    pub retardo: f32,
+    pub influencia: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Escena {
     pub ancho: f32,
     pub alto: f32,
     pub fondo: [f32; 3],
     pub bloom: Option<Bloom>,
+    pub parallax: Option<Parallax>,
     pub capas: Vec<Capa>,
     /// Sistemas de partículas, cada uno con su sitio entre las capas.
     pub particulas: Vec<ObjetoParticulas>,
@@ -143,6 +155,11 @@ impl Cargador<'_> {
         let bloom = booleano(general.get("bloom"), false).then(|| Bloom {
             fuerza: numero(general.get("bloomstrength"), 2.0),
             umbral: numero(general.get("bloomthreshold"), 0.65),
+        });
+        let parallax = booleano(general.get("cameraparallax"), false).then(|| Parallax {
+            cantidad: numero(general.get("cameraparallaxamount"), 0.5),
+            retardo: numero(general.get("cameraparallaxdelay"), 0.1).max(0.0),
+            influencia: numero(general.get("cameraparallaxmouseinfluence"), 1.0),
         });
         let objetos = json
             .get("objects")
@@ -211,6 +228,7 @@ impl Cargador<'_> {
             alto,
             fondo,
             bloom,
+            parallax,
             capas,
             particulas,
             omitido: self.omitido,
@@ -280,6 +298,7 @@ impl Cargador<'_> {
             visible: booleano(objeto.get("visible"), true),
             guiones: guion::de_objeto(objeto),
             texto: Some(vivo),
+            profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
         })
     }
 
@@ -363,6 +382,7 @@ impl Cargador<'_> {
                 .filter(|g| g.propiedad != Propiedad::Texto)
                 .collect(),
             texto: None,
+            profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
         }))
     }
 
@@ -533,10 +553,12 @@ mod pruebas {
     fn carga_capas_de_imagen_y_anota_lo_omitido() {
         let f = fuente(&json!({
             "general": {"clearcolor": "0.1 0.2 0.3", "bloom": true, "bloomthreshold": 0.5,
+                        "cameraparallax": true, "cameraparallaxamount": 2,
                         "orthogonalprojection": {"width": 1920, "height": 1080}},
             "objects": [
                 {"name": "cielo", "image": "models/pc.json"},
                 {"name": "chica", "image": "models/fondo.json", "origin": "100 200 0",
+                 "parallaxDepth": "0.5 0.25",
                  "scale": "2 3 1", "angles": "0 0 1.5", "alpha": 0.5, "color": "1 0.5 0",
                  "effects": [{"file": "effects/shake/effect.json"}]},
                 {"name": "luz", "image": "models/brillo.json", "size": "10 20",
@@ -573,6 +595,8 @@ mod pruebas {
             ([2.0, 3.0], 1.5, 0.5)
         );
         assert_eq!(chica.color, [1.0, 0.5, 0.0]);
+        assert_eq!(chica.profundidad, [0.5, 0.25]);
+        assert_eq!(e.parallax.map(|p| p.cantidad), Some(2.0));
         assert_eq!(chica.mezcla, Mezcla::Alfa);
         assert!(
             Arc::ptr_eq(&cielo.textura, &chica.textura),
