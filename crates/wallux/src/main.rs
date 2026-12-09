@@ -27,6 +27,10 @@ Biblioteca:
   wallux desinstalar <id> [--si]           Workshop: lo oculta y abre Steam para desuscribirte;
                                              proyecto propio: a la papelera (pide --si)
   wallux mostrar <id>                      vuelve a mostrar un fondo oculto
+  wallux agregar <ruta> [--titulo T] [--etiqueta E]...
+                                           copia a Wallux una imagen, un vídeo, una carpeta web
+                                             (con index.html) o un proyecto (con project.json)
+  wallux workshop                          abre el Workshop de Wallpaper Engine en Steam
 
 Playlists (necesitan el rotador en marcha):
   wallux reproducir <playlist> [--we|--propia] [--pantalla N]
@@ -181,6 +185,16 @@ fn ejecutar() -> Resultado<()> {
             println!("El fondo {id} vuelve a verse.");
             Ok(())
         }
+        "agregar" => agregar(&rutas, &mut args),
+        "workshop" => sin_argumentos(&mut args, || {
+            use wallux::desinstalar::Sistema;
+            wallux::desinstalar::SistemaReal.abrir(wallux::desinstalar::WORKSHOP)?;
+            println!(
+                "Abriendo el Workshop en Steam. Lo que suscribas se descarga solo y sale en \
+                 «wallux fondos»."
+            );
+            Ok(())
+        }),
         "reproducir" => reproducir(&rutas, &mut args),
         "siguiente" => sin_argumentos(&mut args, || {
             describir(&pedir_rotador(&rutas, Peticion::Siguiente)?);
@@ -521,6 +535,36 @@ fn desinstalar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     })?;
     let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
     println!("{}", hecho.mensaje());
+    Ok(())
+}
+
+fn agregar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    let mut ruta = None;
+    let mut titulo = None;
+    let mut etiquetas = Vec::new();
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("titulo" | "título") => titulo = Some(texto(args)?),
+            Long("etiqueta") => etiquetas.push(texto(args)?),
+            Value(v) if ruta.is_none() => ruta = Some(std::path::PathBuf::from(v)),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    let ruta = ruta.ok_or_else(|| Error::usuario("falta la ruta del fondo que quieres agregar"))?;
+    let fondo = nucleo::agregar::agregar(
+        &ruta,
+        &rutas.fondos_agregados(),
+        titulo.as_deref(),
+        &etiquetas,
+    )?;
+    let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
+    println!(
+        "Agregado «{}» ({}) con id {}. Ponlo con: wallux poner {}",
+        fondo.titulo,
+        fondo.tipo.nombre(),
+        fondo.id,
+        fondo.id
+    );
     Ok(())
 }
 

@@ -47,6 +47,8 @@ pub struct Opciones {
 }
 
 struct App {
+    /// Copia de `Opciones::miniaturas`, para los fondos que se agregan con la ventana abierta.
+    generar_miniaturas: bool,
     rutas: Rutas,
     shell: Fabrica,
     biblioteca: Biblioteca,
@@ -111,6 +113,7 @@ fn mostrar(ui: &Ventana, resultado: Resultado<String>) {
 impl App {
     fn nueva(rutas: Rutas, shell: Fabrica, sistema: Rc<dyn Sistema>) -> Self {
         let mut app = Self {
+            generar_miniaturas: false,
             rutas,
             shell,
             biblioteca: Biblioteca::default(),
@@ -575,7 +578,53 @@ fn conectar(ui: &Ventana) {
     conectar_reproduccion(ui);
     conectar_playlists(ui);
     conectar_desinstalar(ui);
+    conectar_agregar(ui);
     conectar_pantallas(ui);
+}
+
+/// «Agregar fondo…» copia lo elegido a la carpeta de Wallux; «Workshop» abre Steam para
+/// suscribirse (Steam lo descarga y sale al volver a abrir la ventana).
+fn conectar_agregar(ui: &Ventana) {
+    let c = con_ui(ui);
+    ui.on_agregar_fondo(move || {
+        c(&|ui, app| {
+            let ruta = match app.sistema.elegir_fondo() {
+                Ok(Some(ruta)) => ruta,
+                Ok(None) => return,
+                Err(e) => return mostrar(ui, Err(e)),
+            };
+            let r = nucleo::agregar::agregar(&ruta, &app.rutas.fondos_agregados(), None, &[]);
+            let r = r.map(|fondo| {
+                let _ = cliente::pedir(&app.rutas.socket(), Peticion::Recargar);
+                app.recargar_biblioteca();
+                app.vista = None;
+                app.en_pantallas = false;
+                ui.set_seleccion(fondo.id.as_str().into());
+                app.pintar(ui);
+                if app.generar_miniaturas
+                    && let Some(previa) = fondo.vista_previa.clone()
+                {
+                    cargar_miniaturas(ui, vec![(fondo.id.clone(), previa)], app.rutas.miniaturas());
+                }
+                format!(
+                    "«{}» agregado a la biblioteca. Pulsa «Poner» para usarlo.",
+                    fondo.titulo
+                )
+            });
+            mostrar(ui, r);
+        });
+    });
+    let c = con_ui(ui);
+    ui.on_abrir_workshop(move || {
+        c(&|ui, app| {
+            let r = app.sistema.abrir(desinstalar::WORKSHOP).map(|()| {
+                "Workshop abierto en Steam: lo que suscribas se descarga y sale aquí al volver a \
+                 abrir Wallux."
+                    .to_owned()
+            });
+            mostrar(ui, r);
+        });
+    });
 }
 
 fn conectar_desinstalar(ui: &Ventana) {
@@ -852,6 +901,7 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
     } = opciones;
     let ui = Ventana::new()?;
     let mut app = App::nueva(rutas.clone(), shell.clone(), sistema);
+    app.generar_miniaturas = con_miniaturas;
     let aviso = app.recargar_playlists();
     app.consultar();
     if !app.rotador {

@@ -103,6 +103,7 @@ impl Entorno {
             config: dir.path().join("config/wallux"),
             estado: dir.path().join("estado"),
             cache: dir.path().join("cache"),
+            datos: dir.path().join("datos"),
             runtime: dir.path().join("run"),
             config_usuario: dir.path().join("config"),
         };
@@ -125,8 +126,12 @@ impl Entorno {
 }
 
 /// Apunta lo que se pediría a Steam o a la papelera.
+/// El segundo campo es lo que «elegiría» el diálogo de agregar fondo.
 #[derive(Default)]
-struct SistemaFalso(std::cell::RefCell<Vec<String>>);
+struct SistemaFalso(
+    std::cell::RefCell<Vec<String>>,
+    std::cell::RefCell<Option<std::path::PathBuf>>,
+);
 
 impl wallux::desinstalar::Sistema for SistemaFalso {
     fn abrir(&self, url: &str) -> nucleo::Resultado<()> {
@@ -137,6 +142,10 @@ impl wallux::desinstalar::Sistema for SistemaFalso {
     fn a_la_papelera(&self, ruta: &std::path::Path) -> nucleo::Resultado<()> {
         self.0.borrow_mut().push(ruta.display().to_string());
         Ok(())
+    }
+
+    fn elegir_fondo(&self) -> nucleo::Resultado<Option<std::path::PathBuf>> {
+        Ok(self.1.borrow_mut().take())
     }
 }
 
@@ -291,6 +300,40 @@ fn recorrido_por_la_ventana() {
     assert_eq!(titulos(&ui), ["Bosque", "Ciudad de noche"]);
     assert_eq!(*sistema.0.borrow(), ["steam://url/CommunityFilePage/333"]);
     assert_eq!(ui.get_seleccion(), "");
+
+    // Agregar un vídeo propio: se copia a la carpeta de Wallux y queda elegido. Cancelar el
+    // diálogo no hace nada.
+    let agregar = || {
+        ElementHandle::find_by_accessible_label(&ui, "Agregar fondo")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+    };
+    agregar();
+    assert_eq!(titulos(&ui).len(), 2);
+    assert!(!rutas.fondos_agregados().exists());
+    let video = rutas.datos.with_file_name("Mar en calma.mp4");
+    std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+    std::fs::write(&video, b"mp4").unwrap();
+    *sistema.1.borrow_mut() = Some(video);
+    agregar();
+    assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
+    assert_eq!(titulos(&ui), ["Bosque", "Ciudad de noche", "Mar en calma"]);
+    assert_eq!(ui.get_seleccion(), "wallux-mar-en-calma");
+    assert!(
+        rutas
+            .fondos_agregados()
+            .join("wallux-mar-en-calma/video.mp4")
+            .is_file()
+    );
+    ElementHandle::find_by_accessible_label(&ui, "Abrir el Workshop")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    assert_eq!(
+        sistema.0.borrow().last().unwrap(),
+        "steam://url/SteamWorkshopPage/431960"
+    );
     ui.hide().unwrap();
 }
 

@@ -116,6 +116,7 @@ impl Entorno {
             config: raiz.join("config/wallux"),
             estado: raiz.join("estado"),
             cache: raiz.join("cache"),
+            datos: raiz.join("datos"),
             runtime: raiz.join("run"),
             config_usuario: raiz.join("config"),
         };

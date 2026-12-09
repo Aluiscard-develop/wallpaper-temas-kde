@@ -27,7 +27,8 @@ pub fn procedencia(rutas: &Rutas, fondo: &Fondo) -> Procedencia {
         .position(|c| fondo.carpeta.parent() == Some(c.as_path()))
     {
         Some(0) => Procedencia::Workshop,
-        Some(1) => Procedencia::Propio,
+        // Los agregados con Wallux (3) son tan tuyos como los de `myprojects`.
+        Some(1 | 3) => Procedencia::Propio,
         _ => Procedencia::Incluido,
     }
 }
@@ -93,6 +94,7 @@ mod pruebas {
             config: raiz.join("config"),
             estado: raiz.join("estado"),
             cache: raiz.join("cache"),
+            datos: raiz.join("datos"),
             runtime: raiz.join("run"),
             config_usuario: raiz.join("xdg"),
         }
@@ -113,7 +115,7 @@ mod pruebas {
     #[test]
     fn procedencia_por_carpeta() {
         let r = rutas(Path::new("/r"));
-        let [workshop, propios, incluidos]: [PathBuf; 3] =
+        let [workshop, propios, incluidos, agregados]: [PathBuf; 4] =
             r.carpetas_de_fondos().try_into().unwrap();
         assert_eq!(
             procedencia(&r, &fondo(workshop.join("123"))),
@@ -121,6 +123,10 @@ mod pruebas {
         );
         assert_eq!(
             procedencia(&r, &fondo(propios.join("mio"))),
+            Procedencia::Propio
+        );
+        assert_eq!(
+            procedencia(&r, &fondo(agregados.join("wallux-x"))),
             Procedencia::Propio
         );
         assert_eq!(
