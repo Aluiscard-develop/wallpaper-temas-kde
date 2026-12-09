@@ -15,10 +15,13 @@ es la app para gestionarlos:
 
 - **Ventana** para ver los fondos instalados con miniatura, buscarlos por nombre, tipo y etiqueta,
   y ponerlos en una pantalla o en todas.
-- **Selector a pantalla completa** con **Ctrl+Alt+Mayús+W**: ← → para elegir, ↑ ↓ para cambiar de
+- **Selector a pantalla completa** con **Ctrl+Alt+Mayús+W** (o el atajo que elijas en
+  «Pantallas» o con `wallux atajo Meta+F9`): ← → para elegir, ↑ ↓ para cambiar de
   lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra.
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
-  como filtro al azar), y **playlists propias** creadas desde la ventana.
+  como filtro al azar), y **playlists propias** creadas desde la ventana. Cuánto dura cada fondo
+  se cambia en cualquiera de las dos (`wallux intervalo Fondoslinux 10`); en las de Wallpaper
+  Engine se guarda en Wallux, sin tocar su `config.json`, y vale al momento si está sonando.
 - **Pantallas como en Wallpaper Engine:** cada monitor con su resolución y orientación, y cómo
   encaja el fondo (ajustar, rellenar o estirar, con vista previa), FPS, sonido y volumen; o un fondo
   extendido por todas. `wallux pantallas`, `wallux ajustar --pantalla 1 --encaje recortar --fps 30`.
@@ -43,8 +46,8 @@ cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de W
 ## Instalación
 
 ```bash
-git clone https://github.com/Aluiscard-develop/wallpaper-temas-kde
-cd wallpaper-temas-kde
+git clone https://github.com/Aluiscard-develop/Wallux
+cd Wallux
 empaquetado/instalar.sh                          # binarios en ~/.local/bin, lanzadores y atajo
 systemctl --user enable --now wallux           # opcional: para que las playlists avancen solas
 ```
@@ -57,6 +60,8 @@ wallux playlists -d
 wallux poner 2799397646 --pantalla 1
 wallux reproducir Fondoslinux [--we|--propia] [--pantalla N]
 wallux siguiente | anterior | detener | estado
+wallux intervalo Fondoslinux 10 [--orden secuencial]   # --original vuelve al de Wallpaper Engine
+wallux atajo Meta+F9                             # atajo del selector; --quitar, --original
 wallux propia crear Noches && wallux propia anadir Noches 2799397646 1616446193
 wallux desinstalar 2799397646                  # Workshop: oculta y abre Steam; propio: --si
 wallux mostrar 2799397646                      # si al final no te desuscribiste

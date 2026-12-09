@@ -1,4 +1,4 @@
-# CLAUDE.md — wallpaper-temas-kde
+# CLAUDE.md — Wallux
 
 Gestor ligero de Wallpaper Engine para KDE Plasma 6 (Linux) en Rust: ver, filtrar y poner fondos,
 rotar playlists de Wallpaper Engine o propias. Programa **Wallux** (`wallux`, `wallux-ventana`; antes `wegestor`).

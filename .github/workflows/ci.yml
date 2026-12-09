@@ -1,4 +1,4 @@
-# CI de wallpaper-temas-kde (Normas/estandares/17-ci-y-github.md).
+# CI de Wallux (Normas/estandares/17-ci-y-github.md).
 # pruebas = el gate de CLAUDE.md (Rust); si es push a develop y pasa, main avanza.
 name: CI
 

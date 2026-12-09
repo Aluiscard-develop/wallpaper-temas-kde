@@ -1,12 +1,12 @@
 #!/bin/sh
-# Pre-commit de wallpaper-temas-kde: comprobaciones comunes de Normas + formato de lo preparado.
+# Pre-commit de Wallux: comprobaciones comunes de Normas + formato de lo preparado.
 # Norma: ../Normas/githooks/README.md · Saltarlo una vez, con motivo: git commit --no-verify
 N="$(git rev-parse --show-toplevel)/../Normas/githooks/comun.sh"
 if [ -f "$N" ]; then
   . "$N"
   normas_comun || exit 1
 else
-  echo "⚠ pre-commit: no encuentro ../Normas; corro solo lo de wallpaper-temas-kde" >&2
+  echo "⚠ pre-commit: no encuentro ../Normas; corro solo lo de Wallux" >&2
 fi
 rs=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.rs$' || true)
 if [ -n "$rs" ]; then

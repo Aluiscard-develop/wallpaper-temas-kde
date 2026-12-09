@@ -43,6 +43,12 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### R15 — Intervalo de cualquier playlist y atajo del selector a elegir
+- Intervalo y orden también para las playlists de Wallpaper Engine, guardados en Wallux (`[[we]]`
+  de `playlists.toml`); el cambio se aplica a la playlist que esté sonando.
+- El atajo del selector se cambia desde la ventana («Pantallas») o con `wallux atajo`; KDE
+  (kglobalaccel) lo guarda y el instalador ya no lo pisa.
+
 ### R14 — Ajustes por pantalla (como en Wallpaper Engine)
 - Encaje, FPS, sonido y extender por monitor, con resolución y orientación a la vista; reversible.
 
