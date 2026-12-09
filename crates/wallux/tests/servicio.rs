@@ -56,7 +56,10 @@ impl Shell for PlasmaFalso {
                 .iter_mut()
                 .find(|e| e["id"].as_i64() == id.parse().ok())
                 .unwrap();
-            if e["plugin"] != PLUGIN {
+            if let Some(q) = valores.get("_plugin") {
+                e["plugin"] = q.clone();
+            }
+            if !kde::es_nuestro(e["plugin"].as_str().unwrap_or("")) {
                 continue;
             }
             let mut copiar = |clave: &str, a: &str, texto: bool| {
@@ -545,4 +548,44 @@ fn ajustar_pantalla_y_restaurar() {
     s.atender(Peticion::Restaurar, 0).unwrap();
     assert_eq!(e.plasma.clave_num(500, "fps"), 15);
     assert_eq!(e.plasma.clave_num(500, "modo"), 0);
+}
+
+#[test]
+fn cambiar_de_motor_conserva_el_fondo_y_restaurar_vuelve_al_plugin() {
+    let e = Entorno::nuevo();
+    let mut s = e.servicio();
+    s.atender(
+        Peticion::Motor {
+            pantalla: None,
+            motor: kde::Motor::Wallux,
+        },
+        0,
+    )
+    .unwrap();
+    assert_eq!(e.plasma.clave(500, "plugin"), kde::PLUGIN_WALLUX);
+    assert_eq!(
+        e.plasma.clave(500, "fuente"),
+        "file:/home/u/orig/1/scene.json+scene"
+    );
+    // La pantalla sin nuestro plugin no se toca.
+    assert_eq!(e.plasma.clave(501, "plugin"), "org.kde.image");
+
+    // Con el motor de Wallux se sigue poniendo fondos igual.
+    s.atender(
+        Peticion::Poner {
+            fondo: "222".into(),
+            pantalla: None,
+        },
+        0,
+    )
+    .unwrap();
+    assert!(e.plasma.clave(500, "fuente").ends_with("+video"));
+    assert_eq!(e.plasma.clave(500, "plugin"), kde::PLUGIN_WALLUX);
+
+    s.atender(Peticion::Restaurar, 0).unwrap();
+    assert_eq!(e.plasma.clave(500, "plugin"), PLUGIN);
+    assert_eq!(
+        e.plasma.clave(500, "fuente"),
+        "file:/home/u/orig/1/scene.json+scene"
+    );
 }

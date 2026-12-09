@@ -32,12 +32,19 @@ if [ -x "$BIN/wallux" ]; then
   esac
 fi
 
-# 2. Rotador, atajo, binarios, lanzadores e icono.
-if [ -f "$UNIDADES/wallux.service" ]; then
-  systemctl --user disable --now wallux.service >/dev/null 2>&1 || true
-  rm -f "$UNIDADES/wallux.service"
-  systemctl --user daemon-reload >/dev/null 2>&1 || true
+# 2. Rotador, renderizador, fondo de Plasma, atajo, binarios, lanzadores e icono.
+for s in wallux wallux-render; do
+  if [ -f "$UNIDADES/$s.service" ]; then
+    systemctl --user disable --now "$s.service" >/dev/null 2>&1 || true
+    rm -f "$UNIDADES/$s.service"
+  fi
+done
+systemctl --user daemon-reload >/dev/null 2>&1 || true
+# Fondo «Wallux» de Plasma (después de restaurar, que devuelve cada pantalla a su plugin).
+if command -v kpackagetool6 >/dev/null 2>&1; then
+  kpackagetool6 --type Plasma/Wallpaper --remove com.github.aluiscard.wallux >/dev/null 2>&1 || true
 fi
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/com.github.aluiscard.wallux"
 if command -v busctl >/dev/null 2>&1; then
   busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss \
     wallux-selector.desktop _launch >/dev/null 2>&1 || true
@@ -46,8 +53,9 @@ fi
 if command -v cargo >/dev/null 2>&1; then
   cargo uninstall --quiet --root "$HOME/.local" wallux >/dev/null 2>&1 || true
   cargo uninstall --quiet --root "$HOME/.local" wallux-ventana >/dev/null 2>&1 || true
+  cargo uninstall --quiet --root "$HOME/.local" wallux-render >/dev/null 2>&1 || true
 fi
-rm -f "$BIN/wallux" "$BIN/wallux-ventana" "$APPS/wallux-ventana.desktop" \
+rm -f "$BIN/wallux" "$BIN/wallux-ventana" "$BIN/wallux-render" "$APPS/wallux-ventana.desktop" \
   "$APPS/wallux-selector.desktop" "$ICONOS/wallux.svg"
 
 # 3. Datos.

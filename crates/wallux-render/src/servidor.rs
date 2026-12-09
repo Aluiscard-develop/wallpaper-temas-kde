@@ -1,0 +1,266 @@
+//! `wallux-render servir`: proceso residente que pinta las escenas de las pantallas con el motor
+//! Wallux y se las manda al plugin puente por `PipeWire`.
+//!
+//! No tiene socket propio: la configuración de Plasma es la fuente de verdad. Cada segundo mira
+//! la fecha de `plasma-org.kde.plasma.desktop-appletsrc` (un `stat`); si cambió, relee los
+//! escritorios por D-Bus y crea, cambia o quita las salidas. Vídeo y web los pinta el propio
+//! plugin, así que aquí solo entran las escenas.
+//!
+//! Dos hilos: este lleva `PipeWire` y Plasma; el de pintado ([`crate::hilo`]) tiene la GPU y pinta a
+//! los FPS de cada pantalla solo lo que se mueve y alguien mira.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime};
+
+use kde::{PLUGIN_WALLUX, Plasma, Shell, archivo_de};
+use nucleo::estado::{Encaje, Escritorio};
+use pipewire as pw;
+
+pub use crate::hilo::Pedido;
+use crate::hilo::{Cuadro, Orden};
+use crate::salida::Salida;
+
+/// Escritorios con el plugin de Wallux y una escena puesta.
+pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
+    escritorios
+        .iter()
+        .filter(|e| e.plugin == PLUGIN_WALLUX)
+        .filter_map(|e| {
+            let (ruta, tipo) = archivo_de(&e.fuente.replace("$HOME", &home()))?;
+            if !tipo.eq_ignore_ascii_case("scene") {
+                return None;
+            }
+            let tam = e
+                .tamano
+                .and_then(|(w, h)| Some([u32::try_from(w).ok()?, u32::try_from(h).ok()?]))
+                .filter(|[w, h]| *w > 0 && *h > 0)
+                .unwrap_or([1920, 1080]);
+            Some((
+                e.id,
+                Pedido {
+                    pantalla: e.pantalla,
+                    carpeta: ruta.parent()?.to_path_buf(),
+                    archivo: ruta.file_name()?.to_string_lossy().into_owned(),
+                    tam,
+                    encaje: e.ajustes.map_or(Encaje::Recortar, |a| a.encaje),
+                    fps: e.ajustes.map_or(30, |a| a.fps.clamp(1, 240)),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn home() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
+struct Pantalla {
+    pedido: Pedido,
+    salida: Salida,
+    nodo_anotado: Option<u32>,
+    mirando: bool,
+}
+
+pub struct Servidor<S: Shell> {
+    plasma: Plasma<S>,
+    core: pw::core::CoreRc,
+    appletsrc: PathBuf,
+    visto: Option<SystemTime>,
+    pantallas: BTreeMap<i64, Pantalla>,
+    hilo: mpsc::Sender<Orden>,
+}
+
+impl<S: Shell> Servidor<S> {
+    /// Cada segundo: mira si Plasma cambió, anota nodos nuevos y avisa al hilo de quién mira.
+    fn tick(&mut self) {
+        let fecha = std::fs::metadata(&self.appletsrc)
+            .and_then(|m| m.modified())
+            .ok();
+        if fecha.is_none() || fecha != self.visto {
+            self.visto = fecha;
+            if let Err(e) = self.reconciliar() {
+                eprintln!("wallux-render: {e}");
+            }
+        }
+        for (id, p) in &mut self.pantallas {
+            let nodo = p.salida.nodo();
+            if nodo.is_some() && nodo != p.nodo_anotado {
+                match self.plasma.anotar_nodo(*id, nodo.unwrap_or(0)) {
+                    Ok(()) => p.nodo_anotado = nodo,
+                    Err(e) => eprintln!("wallux-render: {e}"),
+                }
+            }
+            let mirando = p.salida.recibiendo();
+            if mirando != p.mirando {
+                p.mirando = mirando;
+                let _ = self.hilo.send(Orden::Mirando {
+                    id: *id,
+                    si: mirando,
+                });
+            }
+            p.salida.refrescar();
+        }
+    }
+
+    fn reconciliar(&mut self) -> Result<(), String> {
+        let escritorios = self.plasma.escritorios().map_err(|e| e.to_string())?;
+        let mut pedidos = pedidos(&escritorios);
+        let hilo = &self.hilo;
+        self.pantallas.retain(|id, p| {
+            let sigue = pedidos.get(id).is_some_and(|nuevo| *nuevo == p.pedido);
+            if !sigue {
+                let _ = hilo.send(Orden::Quitar { id: *id });
+            }
+            sigue
+        });
+        pedidos.retain(|id, _| !self.pantallas.contains_key(id));
+        for (id, pedido) in pedidos {
+            let salida = match Salida::nueva(
+                &self.core,
+                &format!("wallux-pantalla-{}", pedido.pantalla),
+                pedido.tam,
+            ) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("wallux-render: PipeWire: {e}");
+                    continue;
+                }
+            };
+            let _ = self.hilo.send(Orden::Poner {
+                id,
+                pedido: pedido.clone(),
+            });
+            self.pantallas.insert(
+                id,
+                Pantalla {
+                    pedido,
+                    salida,
+                    nodo_anotado: None,
+                    mirando: true,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn recibir(&self, cuadro: Cuadro) {
+        if let Some(p) = self.pantallas.get(&cuadro.id) {
+            p.salida.enviar(cuadro.rgba);
+        }
+    }
+
+    /// Al salir, el plugin vuelve a negro en vez de quedarse esperando un nodo que ya no existe.
+    fn cerrar(&mut self) {
+        for (id, p) in &self.pantallas {
+            if p.nodo_anotado.is_some() {
+                let _ = self.plasma.anotar_nodo(*id, 0);
+            }
+        }
+        self.pantallas.clear();
+    }
+}
+
+pub fn servir<S: Shell + 'static>(
+    plasma: Plasma<S>,
+    assets: &Path,
+    appletsrc: &Path,
+) -> Result<(), String> {
+    pw::init();
+    let error = |e: pw::Error| format!("PipeWire: {e}");
+    let bucle = pw::main_loop::MainLoopRc::new(None).map_err(error)?;
+    let contexto = pw::context::ContextRc::new(&bucle, None).map_err(error)?;
+    let core = contexto.connect_rc(None).map_err(error)?;
+
+    let (a_hilo, ordenes) = mpsc::channel();
+    let (cuadros_tx, cuadros_rx) = pw::channel::channel::<Cuadro>();
+    let assets = assets.to_path_buf();
+    let hilo = std::thread::Builder::new()
+        .name("pintado".into())
+        .spawn(move || {
+            crate::hilo::ejecutar(&ordenes, &|c| cuadros_tx.send(c).is_ok(), &assets);
+        })
+        .map_err(|e| format!("no se pudo crear el hilo de pintado: {e}"))?;
+
+    let servidor = Rc::new(RefCell::new(Servidor {
+        plasma,
+        core,
+        appletsrc: appletsrc.to_path_buf(),
+        visto: None,
+        pantallas: BTreeMap::new(),
+        hilo: a_hilo,
+    }));
+    let para_cuadros = Rc::clone(&servidor);
+    let _recepcion = cuadros_rx.attach(bucle.loop_(), move |c| para_cuadros.borrow().recibir(c));
+    let para_tick = Rc::clone(&servidor);
+    let temporizador = bucle
+        .loop_()
+        .add_timer(move |_| para_tick.borrow_mut().tick());
+    let _ = temporizador.update_timer(Some(Duration::from_millis(1)), Some(Duration::from_secs(1)));
+    let para_salir = bucle.clone();
+    let _termino = bucle
+        .loop_()
+        .add_signal_local(pw::loop_::Signal::TERM, move || para_salir.quit());
+    let para_salir = bucle.clone();
+    let _interrupcion = bucle
+        .loop_()
+        .add_signal_local(pw::loop_::Signal::INT, move || para_salir.quit());
+    eprintln!("wallux-render: esperando pantallas con el fondo «Wallux»");
+    bucle.run();
+    let mut s = servidor.borrow_mut();
+    s.cerrar();
+    // Cerrar el canal termina el hilo de pintado.
+    let (cerrado, _) = mpsc::channel();
+    s.hilo = cerrado;
+    drop(s);
+    let _ = hilo.join();
+    Ok(())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use nucleo::estado::AjustesPantalla;
+
+    fn escritorio(id: i64, plugin: &str, fuente: &str) -> Escritorio {
+        Escritorio {
+            id,
+            pantalla: i32::try_from(id - 500).unwrap(),
+            plugin: plugin.into(),
+            fuente: fuente.into(),
+            workshop_id: String::new(),
+            aleatorio: false,
+            ajustes: Some(AjustesPantalla {
+                encaje: Encaje::Estirar,
+                ..AjustesPantalla::default()
+            }),
+            tamano: Some((1080, 1920)),
+        }
+    }
+
+    #[test]
+    fn solo_las_escenas_con_el_plugin_de_wallux() {
+        let lista = [
+            escritorio(500, PLUGIN_WALLUX, "file:///w/1/scene.json+scene"),
+            escritorio(501, PLUGIN_WALLUX, "file:///w/2/v.mp4+video"),
+            escritorio(502, kde::PLUGIN, "file:///w/3/scene.json+scene"),
+            escritorio(503, PLUGIN_WALLUX, ""),
+        ];
+        let p = pedidos(&lista);
+        assert_eq!(p.len(), 1);
+        assert_eq!(
+            p[&500],
+            Pedido {
+                pantalla: 0,
+                carpeta: PathBuf::from("/w/1"),
+                archivo: "scene.json".into(),
+                tam: [1080, 1920],
+                encaje: Encaje::Estirar,
+                fps: 15,
+            }
+        );
+    }
+}

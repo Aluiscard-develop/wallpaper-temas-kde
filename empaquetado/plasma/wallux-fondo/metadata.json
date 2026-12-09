@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [{ "Name": "Wallux" }],
+        "Category": "",
+        "Description": "Fondos de Wallpaper Engine pintados por Wallux: escenas con su renderizador Vulkan, vídeo y web",
+        "Icon": "wallux",
+        "Id": "com.github.aluiscard.wallux",
+        "License": "MIT",
+        "Name": "Wallux",
+        "Website": "https://github.com/Aluiscard-develop/wallpaper-temas-kde"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell"
+}

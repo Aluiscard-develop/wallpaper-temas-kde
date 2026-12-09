@@ -43,6 +43,9 @@ Cada hito sale verde con el gate y con su verificación en el escritorio real.
 ### R7 — Playlists propias
 - Crear, renombrar, borrar; añadir y quitar fondos desde la rejilla; intervalo y orden.
 
+### V1–V9 — Renderizador propio con Vulkan (pedido 2026-12-09)
+- Motor por pantalla: plugin de WE o Wallux. Hitos en [`07-renderizador.md`](07-renderizador.md).
+
 ### R17 — Temas de color sacados del fondo y animaciones del selector
 - Paleta (acento = tono dominante entre los colores vivos; fondos con ese tono apagado) y esquema
   de color de KDE oscuro o claro, en `nucleo::tema`; `kde::colores` lo instala en

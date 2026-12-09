@@ -25,6 +25,39 @@ pub struct Escritorio {
     pub tamano: Option<(i32, i32)>,
 }
 
+/// Quién pinta el fondo de una pantalla: el plugin de Wallpaper Engine para KDE o el
+/// renderizador propio de Wallux (ADR 0003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motor {
+    Plugin,
+    Wallux,
+}
+
+impl Motor {
+    pub const TODOS: [Motor; 2] = [Motor::Plugin, Motor::Wallux];
+
+    pub fn clave(self) -> &'static str {
+        match self {
+            Motor::Plugin => "plugin",
+            Motor::Wallux => "wallux",
+        }
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Motor::Plugin => "plugin de Wallpaper Engine",
+            Motor::Wallux => "renderizador de Wallux",
+        }
+    }
+
+    pub fn desde_clave(texto: &str) -> Option<Self> {
+        Motor::TODOS
+            .into_iter()
+            .find(|m| m.clave().eq_ignore_ascii_case(texto))
+    }
+}
+
 /// Cómo encaja el fondo en la pantalla (`DisplayMode` del plugin: 0, 1, 2).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

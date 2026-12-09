@@ -1,0 +1,340 @@
+//! `scene.json` → [`Escena`]: tamaño, color de fondo y capas de imagen en orden de pintado.
+//!
+//! Coordenadas de escena como en Wallpaper Engine: origen abajo a la izquierda, `y` hacia arriba,
+//! `origin` es el centro del objeto y `angles` va en radianes.
+//!
+//! Hito V1: capas de imagen estáticas. Lo que aún no se pinta (efectos, partículas, texto, sonido,
+//! luces, modelos 3D, marionetas) se anota en [`Escena::omitido`] para medir cuánto falta.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use crate::archivos::Fuente;
+use crate::tex::{self, Textura};
+use crate::valores::{booleano, numero, vector_n};
+use crate::{Error, Resultado};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mezcla {
+    /// Mezcla por alfa (`translucent`, `normal`).
+    Alfa,
+    /// Suma (`additive`).
+    Aditiva,
+}
+
+impl Mezcla {
+    fn desde(texto: &str) -> Self {
+        if texto.eq_ignore_ascii_case("additive") {
+            Self::Aditiva
+        } else {
+            Self::Alfa
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Capa {
+    pub nombre: String,
+    pub textura: Arc<Textura>,
+    /// Centro en coordenadas de escena.
+    pub centro: [f32; 2],
+    /// Tamaño antes de escalar.
+    pub tam: [f32; 2],
+    pub escala: [f32; 2],
+    /// Giro en el plano, en radianes.
+    pub angulo: f32,
+    pub color: [f32; 3],
+    pub alfa: f32,
+    pub mezcla: Mezcla,
+}
+
+#[derive(Debug, Clone)]
+pub struct Escena {
+    pub ancho: f32,
+    pub alto: f32,
+    pub fondo: [f32; 3],
+    pub capas: Vec<Capa>,
+    /// Qué se ha dejado sin pintar y cuántas veces (p. ej. `"partículas" → 3`).
+    pub omitido: BTreeMap<String, usize>,
+}
+
+/// Carga la escena `archivo` (normalmente `scene.json`) de una fuente.
+pub fn cargar(fuente: &Fuente, archivo: &str) -> Resultado<Escena> {
+    Cargador {
+        fuente,
+        texturas: HashMap::new(),
+        omitido: BTreeMap::new(),
+    }
+    .cargar(archivo)
+}
+
+struct Cargador<'a> {
+    fuente: &'a Fuente,
+    texturas: HashMap<String, Arc<Textura>>,
+    omitido: BTreeMap<String, usize>,
+}
+
+impl Cargador<'_> {
+    fn omitir(&mut self, que: &str) {
+        *self.omitido.entry(que.to_owned()).or_default() += 1;
+    }
+
+    fn cargar(mut self, archivo: &str) -> Resultado<Escena> {
+        let json = self.fuente.leer_json(archivo)?;
+        let general = json.get("general").unwrap_or(&Value::Null);
+        let proyeccion = general.get("orthogonalprojection");
+        let (mut ancho, mut alto) = (
+            numero(proyeccion.and_then(|p| p.get("width")), 0.0),
+            numero(proyeccion.and_then(|p| p.get("height")), 0.0),
+        );
+        if proyeccion.is_none() || general.get("perspectiveoverride").is_some() {
+            self.omitir("cámara en perspectiva");
+        }
+        let fondo = vector_n(general.get("clearcolor"), [0.0, 0.0, 0.0]);
+        let objetos = json
+            .get("objects")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+
+        let mut capas = Vec::new();
+        for objeto in objetos {
+            if !booleano(objeto.get("visible"), true) {
+                continue;
+            }
+            let Some(imagen) = objeto.get("image").and_then(Value::as_str) else {
+                let tipo = ["particle", "text", "sound", "light", "model"]
+                    .into_iter()
+                    .find(|k| objeto.get(*k).is_some())
+                    .map_or("objeto desconocido", |k| match k {
+                        "particle" => "partículas",
+                        "text" => "texto",
+                        "sound" => "sonido",
+                        "light" => "luces",
+                        _ => "modelos 3D",
+                    });
+                self.omitir(tipo);
+                continue;
+            };
+            match self.capa(objeto, imagen, [ancho, alto]) {
+                Ok(Some(capa)) => capas.push(capa),
+                Ok(None) => {}
+                Err(Error::Falta(que)) => self.omitir(&format!("falta {que}")),
+                Err(e) => return Err(e),
+            }
+        }
+
+        if ancho <= 0.0 || alto <= 0.0 {
+            // Proyección automática: el tamaño de la primera capa, o 1920×1080.
+            [ancho, alto] = capas.first().map_or([1920.0, 1080.0], |c| {
+                [c.tam[0] * c.escala[0], c.tam[1] * c.escala[1]]
+            });
+        }
+        Ok(Escena {
+            ancho,
+            alto,
+            fondo,
+            capas,
+            omitido: self.omitido,
+        })
+    }
+
+    fn capa(&mut self, objeto: &Value, imagen: &str, escena: [f32; 2]) -> Resultado<Option<Capa>> {
+        let modelo = self.fuente.leer_json(imagen)?;
+        if modelo.get("puppet").is_some() {
+            self.omitir("marionetas (animación por huesos)");
+        }
+        if objeto
+            .get("effects")
+            .and_then(Value::as_array)
+            .is_some_and(|e| !e.is_empty())
+        {
+            self.omitir("efectos");
+        }
+        if objeto.get("animationlayers").is_some() {
+            self.omitir("capas de animación");
+        }
+        let material_ruta = modelo
+            .get("material")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::formato(format!("{imagen} sin material")))?;
+        let material = self.fuente.leer_json(material_ruta)?;
+        let pase = material
+            .get("passes")
+            .and_then(Value::as_array)
+            .and_then(|p| p.first())
+            .ok_or_else(|| Error::formato(format!("{material_ruta} sin pases")))?;
+        let Some(nombre_tex) = pase
+            .get("textures")
+            .and_then(Value::as_array)
+            .and_then(|t| t.first())
+            .and_then(Value::as_str)
+        else {
+            self.omitir("capas sin textura (solo shader)");
+            return Ok(None);
+        };
+        if nombre_tex.starts_with("_rt_") {
+            self.omitir("texturas de render (efectos)");
+            return Ok(None);
+        }
+        let textura = self.textura(nombre_tex)?;
+        let mezcla = Mezcla::desde(pase.get("blending").and_then(Value::as_str).unwrap_or(""));
+
+        #[allow(clippy::cast_precision_loss)] // tamaños de textura
+        let tam_textura = [textura.ancho_imagen as f32, textura.alto_imagen as f32];
+        let pantalla_completa =
+            booleano(modelo.get("fullscreen"), false) || booleano(modelo.get("autosize"), false);
+        let (centro, tam) = if pantalla_completa {
+            ([escena[0] / 2.0, escena[1] / 2.0], escena)
+        } else {
+            let tam_modelo = [
+                numero(modelo.get("width"), tam_textura[0]),
+                numero(modelo.get("height"), tam_textura[1]),
+            ];
+            let origen = vector_n(
+                objeto.get("origin"),
+                [escena[0] / 2.0, escena[1] / 2.0, 0.0],
+            );
+            (
+                [origen[0], origen[1]],
+                vector_n(objeto.get("size"), tam_modelo),
+            )
+        };
+        let escala = vector_n(objeto.get("scale"), [1.0, 1.0, 1.0]);
+        let angulos = vector_n(objeto.get("angles"), [0.0, 0.0, 0.0]);
+        let brillo = numero(objeto.get("brightness"), 1.0);
+        let color = vector_n(objeto.get("color"), [1.0, 1.0, 1.0]).map(|c| c * brillo);
+        Ok(Some(Capa {
+            nombre: objeto
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            textura,
+            centro,
+            tam,
+            escala: [escala[0], escala[1]],
+            angulo: angulos[2],
+            color,
+            alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
+            mezcla,
+        }))
+    }
+
+    fn textura(&mut self, nombre: &str) -> Resultado<Arc<Textura>> {
+        if let Some(t) = self.texturas.get(nombre) {
+            return Ok(Arc::clone(t));
+        }
+        let datos = self.fuente.leer(&format!("materials/{nombre}.tex"))?;
+        let textura = Arc::new(tex::leer(&datos)?);
+        self.texturas
+            .insert(nombre.to_owned(), Arc::clone(&textura));
+        Ok(textura)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::float_cmp)] // se comparan valores leídos tal cual, sin cuentas
+mod pruebas {
+    use super::*;
+    use crate::pkg::{Paquete, construir};
+    use serde_json::json;
+    use std::path::Path;
+
+    fn fuente(escena: &Value) -> Fuente {
+        let texto = escena.to_string();
+        let modelo = json!({"material": "materials/fondo.json"}).to_string();
+        let modelo_pc = json!({"material": "materials/fondo.json", "fullscreen": true}).to_string();
+        let material = json!({"passes": [{"blending": "translucent", "shader": "genericimage2",
+                                          "textures": ["fondo"]}]})
+        .to_string();
+        let aditivo =
+            json!({"passes": [{"blending": "additive", "textures": ["fondo"]}]}).to_string();
+        let modelo_aditivo = json!({"material": "materials/brillo.json"}).to_string();
+        let rt = json!({"passes": [{"textures": ["_rt_FullFrameBuffer"]}]}).to_string();
+        let modelo_rt = json!({"material": "materials/rt.json"}).to_string();
+        let pix = vec![200u8; 8 * 4 * 4];
+        let textura = tex::construir(3, 0, (8, 4), (6, 4), -1, false, &pix);
+        let datos = construir(&[
+            ("scene.json", texto.as_bytes()),
+            ("models/fondo.json", modelo.as_bytes()),
+            ("models/pc.json", modelo_pc.as_bytes()),
+            ("models/brillo.json", modelo_aditivo.as_bytes()),
+            ("models/rt.json", modelo_rt.as_bytes()),
+            ("materials/fondo.json", material.as_bytes()),
+            ("materials/brillo.json", aditivo.as_bytes()),
+            ("materials/rt.json", rt.as_bytes()),
+            ("materials/fondo.tex", &textura),
+        ]);
+        Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"))
+    }
+
+    #[test]
+    fn carga_capas_de_imagen_y_anota_lo_omitido() {
+        let f = fuente(&json!({
+            "general": {"clearcolor": "0.1 0.2 0.3",
+                        "orthogonalprojection": {"width": 1920, "height": 1080}},
+            "objects": [
+                {"name": "cielo", "image": "models/pc.json"},
+                {"name": "chica", "image": "models/fondo.json", "origin": "100 200 0",
+                 "scale": "2 3 1", "angles": "0 0 1.5", "alpha": 0.5, "color": "1 0.5 0",
+                 "effects": [{"file": "effects/shake/effect.json"}]},
+                {"name": "luz", "image": "models/brillo.json", "size": "10 20",
+                 "visible": {"user": "x", "value": true}},
+                {"name": "oculta", "image": "models/fondo.json", "visible": false},
+                {"name": "rt", "image": "models/rt.json"},
+                {"name": "nieve", "particle": "particles/nieve.json"},
+                {"name": "musica", "sound": ["sounds/a.mp3"]},
+                {"name": "falta", "image": "models/nada.json"},
+            ]
+        }));
+        let e = cargar(&f, "scene.json").unwrap();
+        assert_eq!((e.ancho, e.alto), (1920.0, 1080.0));
+        assert_eq!(e.fondo, [0.1, 0.2, 0.3]);
+        let nombres: Vec<_> = e.capas.iter().map(|c| c.nombre.as_str()).collect();
+        assert_eq!(nombres, ["cielo", "chica", "luz"]);
+
+        let cielo = &e.capas[0];
+        assert_eq!(
+            (cielo.centro, cielo.tam),
+            ([960.0, 540.0], [1920.0, 1080.0])
+        );
+        let chica = &e.capas[1];
+        assert_eq!((chica.centro, chica.tam), ([100.0, 200.0], [6.0, 4.0]));
+        assert_eq!(
+            (chica.escala, chica.angulo, chica.alfa),
+            ([2.0, 3.0], 1.5, 0.5)
+        );
+        assert_eq!(chica.color, [1.0, 0.5, 0.0]);
+        assert_eq!(chica.mezcla, Mezcla::Alfa);
+        assert!(
+            Arc::ptr_eq(&cielo.textura, &chica.textura),
+            "la textura se comparte"
+        );
+        let luz = &e.capas[2];
+        assert_eq!((luz.tam, luz.mezcla), ([10.0, 20.0], Mezcla::Aditiva));
+
+        let omitido: Vec<_> = e.omitido.keys().map(String::as_str).collect();
+        assert_eq!(
+            omitido,
+            [
+                "efectos",
+                "falta models/nada.json",
+                "partículas",
+                "sonido",
+                "texturas de render (efectos)"
+            ]
+        );
+    }
+
+    #[test]
+    fn proyeccion_automatica_toma_la_primera_capa() {
+        let f = fuente(&json!({
+            "general": {"orthogonalprojection": {"auto": true}},
+            "objects": [{"image": "models/fondo.json", "scale": "100 100 1"}]
+        }));
+        let e = cargar(&f, "scene.json").unwrap();
+        assert_eq!((e.ancho, e.alto), (600.0, 400.0));
+    }
+}

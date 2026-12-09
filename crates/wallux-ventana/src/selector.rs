@@ -529,7 +529,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
     let puesto = plasma.escritorios().ok().and_then(|lista| {
         lista
             .iter()
-            .filter(|e| e.plugin == kde::PLUGIN && pantalla.is_none_or(|p| e.pantalla == p))
+            .filter(|e| kde::es_nuestro(&e.plugin) && pantalla.is_none_or(|p| e.pantalla == p))
             .find_map(kde::id_de)
     });
     let preferencias = Preferencias::leer(&rutas.selector()).unwrap_or_default();

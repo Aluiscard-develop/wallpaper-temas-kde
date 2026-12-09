@@ -1,0 +1,12 @@
+[Unit]
+Description=Renderizador de Wallux: pinta las escenas de Wallpaper Engine con Vulkan
+PartOf=graphical-session.target
+After=plasma-plasmashell.service pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/wallux-render servir
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

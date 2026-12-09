@@ -1,0 +1,16 @@
+[package]
+name = "escena"
+description = "Lectura de fondos de escena de Wallpaper Engine: scene.pkg, texturas .tex y scene.json"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tga"] }
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-decode"] }
+texpresso = "2.0.2"
+
+[lints]
+workspace = true

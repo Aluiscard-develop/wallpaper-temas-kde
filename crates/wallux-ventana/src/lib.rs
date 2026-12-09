@@ -355,7 +355,10 @@ impl App {
         self.rotador = false;
         if !matches!(
             peticion,
-            Peticion::Poner { .. } | Peticion::Restaurar | Peticion::Ajustar { .. }
+            Peticion::Poner { .. }
+                | Peticion::Restaurar
+                | Peticion::Ajustar { .. }
+                | Peticion::Motor { .. }
         ) {
             return Err(Error::usuario(
                 "el rotador no está en marcha: pulsa «Iniciar rotador»",
@@ -499,7 +502,7 @@ impl App {
         let escritorios: Vec<_> = plasma(&self.rutas, &self.shell)
             .escritorios()?
             .into_iter()
-            .filter(|e| e.plugin == kde::PLUGIN)
+            .filter(|e| kde::es_nuestro(&e.plugin))
             .collect();
         let mut items = Vec::new();
         for e in &escritorios {
@@ -989,7 +992,7 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         .map(|lista| {
             lista
                 .iter()
-                .filter(|e| e.plugin == kde::PLUGIN)
+                .filter(|e| kde::es_nuestro(&e.plugin))
                 .map(|e| e.pantalla)
                 .collect()
         })

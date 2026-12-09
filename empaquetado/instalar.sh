@@ -21,8 +21,8 @@ for d in "${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers" /usr/share/pla
   [ -d "$d/$PLUGIN" ] && plugin_instalado=si
 done
 if [ "$plugin_instalado" = no ]; then
-  echo "Aviso: no encuentro wallpaper-engine-kde-plugin ($PLUGIN). Wallux se instala igual, pero" >&2
-  echo "para ver los fondos en el escritorio hace falta el plugin:" >&2
+  echo "Aviso: no encuentro wallpaper-engine-kde-plugin ($PLUGIN). Wallux se instala igual;" >&2
+  echo "sin el plugin, usa su renderizador propio (wallux motor wallux) o instala el plugin:" >&2
   echo "https://github.com/RainyPixel/wallpaper-engine-kde-plugin" >&2
 fi
 
@@ -43,6 +43,14 @@ rm -f "$BIN/wegestor" "$BIN/wegestor-ventana" "$APPS/wegestor.desktop" "$APPS/wa
 echo "Compilando Wallux (la primera vez tarda unos minutos)…"
 cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux"
 cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux-ventana"
+# Renderizador propio (Vulkan + PipeWire). Necesita las cabeceras de PipeWire y clang para compilar;
+# si falta algo, el resto de Wallux sigue funcionando con el plugin de Wallpaper Engine.
+if cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux-render"; then
+  RENDER=si
+else
+  RENDER=no
+  echo "Aviso: no se pudo compilar wallux-render (¿faltan pipewire, clang o vulkan-icd-loader?)." >&2
+fi
 
 mkdir -p "$APPS" "$ICONOS" "$UNIDADES"
 cp "$RAIZ/media/icono.svg" "$ICONOS/wallux.svg"
@@ -50,10 +58,25 @@ for d in wallux-ventana wallux-selector; do
   sed -e "s|@BIN@|$BIN|g" -e "s|@ICONO@|wallux|g" "$RAIZ/empaquetado/$d.desktop" > "$APPS/$d.desktop"
 done
 cp "$RAIZ/systemd/wallux.service" "$UNIDADES/"
+if [ "$RENDER" = si ]; then
+  cp "$RAIZ/systemd/wallux-render.service" "$UNIDADES/"
+fi
 systemctl --user daemon-reload || true
-# Si el rotador ya estaba en marcha, que use el binario nuevo.
-if systemctl --user is-active --quiet wallux 2>/dev/null; then
-  systemctl --user restart wallux || true
+# Si el rotador o el renderizador ya estaban en marcha, que usen el binario nuevo.
+for s in wallux wallux-render; do
+  if systemctl --user is-active --quiet "$s" 2>/dev/null; then
+    systemctl --user restart "$s" || true
+  fi
+done
+
+# Fondo «Wallux» para Plasma: el puente del renderizador propio (también reproduce vídeo y web).
+FONDO="$RAIZ/empaquetado/plasma/wallux-fondo"
+if command -v kpackagetool6 >/dev/null 2>&1; then
+  kpackagetool6 --type Plasma/Wallpaper --upgrade "$FONDO" >/dev/null 2>&1 ||
+    kpackagetool6 --type Plasma/Wallpaper --install "$FONDO" >/dev/null
+else
+  DESTINO="${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/com.github.aluiscard.wallux"
+  rm -rf "$DESTINO" && mkdir -p "$DESTINO" && cp -r "$FONDO/." "$DESTINO/"
 fi
 
 # Atajo global: KDE lanza el .desktop. Se pone Ctrl+Alt+Mayús+W solo si no tiene ninguno, así
@@ -67,3 +90,6 @@ case ":$PATH:" in
   *) echo "Nota: $BIN no está en tu PATH; añádelo para usar «wallux» desde la terminal." ;;
 esac
 echo "Para quitarlo: $RAIZ/empaquetado/desinstalar.sh"
+if [ "$RENDER" = si ]; then
+  echo "Para usar el renderizador propio en vez del plugin: wallux motor wallux (y «wallux motor plugin» para volver)"
+fi
