@@ -40,10 +40,10 @@ lista de `omitido` vacía.
 |---|---|---|
 | V1 | Leer escenas y pintar las capas de imagen estáticas con Vulkan; `captura` a PNG | hecho (pruebas con escena sintética en lavapipe); falta probar con fondos reales |
 | V2 | Plugin puente, `wallux motor`, `wallux-render servir` por PipeWire, vídeo y web en el puente | hecho (PipeWire probado de punta a punta con GStreamer); falta probar en Plasma |
-| V3 | Tiempo real: bucle a los FPS de la pantalla, cuadros solo si hay animación, pausa sin consumidor, sprites animados (`TEXS`) | pendiente |
-| V4 | **Efectos**: shaders de WE (`assets/shaders`, GLSL con su preprocesador y «combos») compilados a SPIR-V en la PC; pases, texturas de render (`_rt_*`), uniformes de tiempo, ratón y propiedades | pendiente (el grueso de la fidelidad) |
+| V3 | Tiempo real: bucle a los FPS de la pantalla, cuadros solo si hay animación, pausa sin consumidor, sprites animados (`TEXS`) | hecho (GIF animado probado por PipeWire); falta probar en Plasma |
+| V4 | **Efectos**: shaders de WE (`assets/shaders`, GLSL con su preprocesador y «combos») compilados a SPIR-V en la PC; pases, texturas de render (`_rt_*`), uniformes de tiempo, ratón y propiedades | en parte: pases, intermedias, combos, `g_Time`/`g_Daytime` y constantes de la escena; pases `command` de copia; faltan `_rt_FullFrameBuffer` de la escena entera, ratón y propiedades de usuario |
 | V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | pendiente |
-| V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | pendiente |
+| V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | en parte: emisores caja/esfera, inicializadores comunes, 7 operadores, sprites con mezcla alfa/aditiva; faltan cuerdas, hijos, control points y atractores |
 | V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | pendiente |
 | V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | pendiente |
 | V9 | SceneScript (JavaScript de WE) | pendiente |
@@ -80,3 +80,6 @@ y (V5) dmabuf sin copias y texturas comprimidas en VRAM.
 - Cuadros por memoria compartida: una copia GPU→CPU por cuadro (sin importancia mientras la escena
   es estática; V5 lo quita).
 - `angles` se lee en radianes y `normal`/`translucent` mezclan por alfa: comprobar con fondos reales.
+- Efectos: un shader que naga no acepta (p. ej. conversiones implícitas de int a float) deja la capa
+  sin ese efecto y lo anota en el registro; `wallux-render informe` cuenta cuántos fallan.
+- Partículas: se simulan en la CPU (pocas miles por escena; suficiente para lo común de WE).

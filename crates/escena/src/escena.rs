@@ -12,6 +12,8 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::archivos::Fuente;
+use crate::efecto::{self, Efecto};
+use crate::particulas::Definicion;
 use crate::tex::{self, Textura};
 use crate::valores::{booleano, numero, vector_n};
 use crate::{Error, Resultado};
@@ -48,6 +50,20 @@ pub struct Capa {
     pub color: [f32; 3],
     pub alfa: f32,
     pub mezcla: Mezcla,
+    /// Efectos en orden; la imagen pasa por todos antes de pintarse.
+    pub efectos: Vec<Efecto>,
+}
+
+/// Un objeto de partículas de la escena.
+#[derive(Debug, Clone)]
+pub struct ObjetoParticulas {
+    pub nombre: String,
+    /// Se pinta tras las primeras `despues_de` capas de imagen.
+    pub despues_de: usize,
+    pub origen: [f32; 2],
+    pub escala: [f32; 2],
+    pub angulo: f32,
+    pub definicion: Definicion,
 }
 
 #[derive(Debug, Clone)]
@@ -56,8 +72,12 @@ pub struct Escena {
     pub alto: f32,
     pub fondo: [f32; 3],
     pub capas: Vec<Capa>,
+    /// Sistemas de partículas, cada uno con su sitio entre las capas.
+    pub particulas: Vec<ObjetoParticulas>,
     /// Qué se ha dejado sin pintar y cuántas veces (p. ej. `"partículas" → 3`).
     pub omitido: BTreeMap<String, usize>,
+    /// Detalle de los fallos (efectos que no cargan…), para el diario.
+    pub avisos: Vec<String>,
 }
 
 /// Carga la escena `archivo` (normalmente `scene.json`) de una fuente.
@@ -66,6 +86,7 @@ pub fn cargar(fuente: &Fuente, archivo: &str) -> Resultado<Escena> {
         fuente,
         texturas: HashMap::new(),
         omitido: BTreeMap::new(),
+        avisos: Vec::new(),
     }
     .cargar(archivo)
 }
@@ -74,6 +95,7 @@ struct Cargador<'a> {
     fuente: &'a Fuente,
     texturas: HashMap<String, Arc<Textura>>,
     omitido: BTreeMap<String, usize>,
+    avisos: Vec<String>,
 }
 
 impl Cargador<'_> {
@@ -99,16 +121,27 @@ impl Cargador<'_> {
             .map_or(&[][..], Vec::as_slice);
 
         let mut capas = Vec::new();
+        let mut particulas = Vec::new();
         for objeto in objetos {
             if !booleano(objeto.get("visible"), true) {
                 continue;
             }
+            if let Some(archivo) = objeto.get("particle").and_then(Value::as_str) {
+                match self.particulas(objeto, archivo, capas.len()) {
+                    Ok(p) => particulas.push(p),
+                    Err(Error::Falta(que)) => self.omitir(&format!("falta {que}")),
+                    Err(e) => {
+                        self.omitir("partículas");
+                        self.avisos.push(format!("partículas {archivo}: {e}"));
+                    }
+                }
+                continue;
+            }
             let Some(imagen) = objeto.get("image").and_then(Value::as_str) else {
-                let tipo = ["particle", "text", "sound", "light", "model"]
+                let tipo = ["text", "sound", "light", "model"]
                     .into_iter()
                     .find(|k| objeto.get(*k).is_some())
                     .map_or("objeto desconocido", |k| match k {
-                        "particle" => "partículas",
                         "text" => "texto",
                         "sound" => "sonido",
                         "light" => "luces",
@@ -136,7 +169,9 @@ impl Cargador<'_> {
             alto,
             fondo,
             capas,
+            particulas,
             omitido: self.omitido,
+            avisos: self.avisos,
         })
     }
 
@@ -145,13 +180,7 @@ impl Cargador<'_> {
         if modelo.get("puppet").is_some() {
             self.omitir("marionetas (animación por huesos)");
         }
-        if objeto
-            .get("effects")
-            .and_then(Value::as_array)
-            .is_some_and(|e| !e.is_empty())
-        {
-            self.omitir("efectos");
-        }
+        let efectos = self.efectos(objeto);
         if objeto.get("animationlayers").is_some() {
             self.omitir("capas de animación");
         }
@@ -219,7 +248,101 @@ impl Cargador<'_> {
             color,
             alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
             mezcla,
+            efectos,
         }))
+    }
+
+    /// Efectos del objeto; los que no cargan se anotan como omitidos.
+    fn efectos(&mut self, objeto: &Value) -> Vec<Efecto> {
+        let mut efectos = Vec::new();
+        for efecto in objeto
+            .get("effects")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            // «effects/waterwaves/effect.json» → «waterwaves».
+            let archivo = efecto.get("file").and_then(Value::as_str).unwrap_or("");
+            let nombre = archivo
+                .trim_end_matches("/effect.json")
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("?")
+                .to_owned();
+            let fuente = self.fuente;
+            let texturas = &mut self.texturas;
+            let mut cargar_textura = |n: &str| -> Resultado<Arc<Textura>> {
+                if let Some(t) = texturas.get(n) {
+                    return Ok(Arc::clone(t));
+                }
+                let t = Arc::new(efecto::leer_textura(fuente, n)?);
+                texturas.insert(n.to_owned(), Arc::clone(&t));
+                Ok(t)
+            };
+            match (efecto::Cargador {
+                fuente,
+                texturas: &mut cargar_textura,
+            })
+            .cargar(efecto)
+            {
+                Ok(Some(e)) => efectos.push(e),
+                Ok(None) => {}
+                Err(e) => {
+                    self.omitir(&format!("efecto {nombre}"));
+                    self.avisos.push(format!("efecto {nombre}: {e}"));
+                }
+            }
+        }
+        efectos
+    }
+
+    fn particulas(
+        &mut self,
+        objeto: &Value,
+        archivo: &str,
+        despues_de: usize,
+    ) -> Resultado<ObjetoParticulas> {
+        let json = self.fuente.leer_json(archivo)?;
+        let ruta_material = json
+            .get("material")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::formato(format!("{archivo} sin material")))?;
+        let material = self.fuente.leer_json(ruta_material)?;
+        let pase = material
+            .get("passes")
+            .and_then(Value::as_array)
+            .and_then(|p| p.first())
+            .ok_or_else(|| Error::formato(format!("{ruta_material} sin pases")))?;
+        let nombre_tex = pase
+            .get("textures")
+            .and_then(Value::as_array)
+            .and_then(|t| t.first())
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::formato(format!("{ruta_material} sin textura")))?;
+        let textura = self.textura(nombre_tex)?;
+        let mezcla = Mezcla::desde(pase.get("blending").and_then(Value::as_str).unwrap_or(""));
+        let definicion =
+            Definicion::leer(&json, textura, mezcla).con_ajustes(objeto.get("instanceoverride"));
+        for (que, n) in &definicion.omitido {
+            *self
+                .omitido
+                .entry(format!("partículas: {que}"))
+                .or_default() += n;
+        }
+        let origen = vector_n(objeto.get("origin"), [0.0; 3]);
+        let escala = vector_n(objeto.get("scale"), [1.0; 3]);
+        Ok(ObjetoParticulas {
+            nombre: objeto
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            despues_de,
+            origen: [origen[0], origen[1]],
+            escala: [escala[0], escala[1]],
+            angulo: vector_n(objeto.get("angles"), [0.0; 3])[2],
+            definicion,
+        })
     }
 
     fn textura(&mut self, nombre: &str) -> Resultado<Arc<Textura>> {
@@ -319,9 +442,9 @@ mod pruebas {
         assert_eq!(
             omitido,
             [
-                "efectos",
+                "efecto shake",
                 "falta models/nada.json",
-                "partículas",
+                "falta particles/nieve.json",
                 "sonido",
                 "texturas de render (efectos)"
             ]
