@@ -82,6 +82,16 @@ impl Rutas {
         self.config.join("selector.toml")
     }
 
+    /// Esquema de color que había antes del primer tema de Wallux.
+    pub fn respaldo_tema(&self) -> PathBuf {
+        self.estado.join("tema.toml")
+    }
+
+    /// `kdeglobals`, donde Plasma anota el esquema de color en uso.
+    pub fn kdeglobals(&self) -> PathBuf {
+        self.config_usuario.join("kdeglobals")
+    }
+
     pub fn archivo_estado(&self) -> PathBuf {
         self.estado.join("estado.json")
     }

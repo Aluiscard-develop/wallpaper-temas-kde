@@ -95,6 +95,8 @@ export component Selector inherits Window {
     callback cambiar-modo(int);
     callback voltear();
     callback buscar(string);
+    // Colores del fondo elegido como esquema de Plasma; true: oscuro.
+    callback tema(bool);
 
     property <length> ancho-grande: min(root.width * 0.46, root.height * 1.1, 860px);
     property <length> alto-grande: self.ancho-grande * 9 / 16;
@@ -323,7 +325,7 @@ export component Selector inherits Window {
         texto: root.mensaje != "" ? root.mensaje
             : root.buscando ? "Escribe título o etiqueta; -palabra excluye   ·   Enter: listo   ·   Esc: borrar"
             : "← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n"
-              + "/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo";
+              + "/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo   ·   T colores (Mayús+T: claros)";
     }
 
     // El foco del teclado vive en la caja de búsqueda para que el campo, al estar dentro, le
@@ -407,6 +409,8 @@ export component Selector inherits Window {
             if e.text == "r" || e.text == "R" { root.azar(); return accept; }
             if e.text == "f" { root.favorito(); return accept; }
             if e.text == "F" { root.solo-favoritos(); return accept; }
+            if e.text == "t" { root.tema(true); return accept; }
+            if e.text == "T" { root.tema(false); return accept; }
             if e.text == "m" { root.cambiar-modo(1); return accept; }
             if e.text == "M" { root.cambiar-modo(-1); return accept; }
             reject

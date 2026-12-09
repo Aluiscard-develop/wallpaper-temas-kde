@@ -13,6 +13,7 @@
 | R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
 | R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
 | R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R17 — Temas de color y animaciones del selector | hecho (falta probar en la PC) | Núcleo: paleta y esquema `.colors` (pruebas de tono, luz y secciones); kde: respaldo una vez, alternar WalluxA/B y quitar con doble; ventana: paleta de una imagen real y tecla T en el recorrido. `plasma-apply-colorscheme` real sin probar. El rotador no cambia: `colores` solo se usa desde la CLI y la ventana |
 | R16 — Selector: buscar, filtrar, favoritos y rejilla | hecho (falta probar en la PC) | Núcleo: vista (filtro, orden, favoritos, recientes, azar distinto del actual) y `selector.toml` con pruebas; interfaz: recorrido con teclado de favoritos, solo favoritos, Tab, búsqueda con `/` y Esc, orden, reverso, azar y rejilla. No se ha visto en pantalla: el aspecto de la rejilla está sin revisar |
 | R15 — Intervalo y atajo a elegir | hecho (falta probar en la PC) | `wallux intervalo <playlist> [MIN] [--orden …] [--original]` y los controles de tiempo en la vista de cualquier playlist; en las de WE va a `[[we]]` de `playlists.toml` y `config.json` queda intacto (prueba de interfaz). Con el rotador en marcha, `Recargar` recalcula el próximo cambio desde el último (prueba de servicio). Atajo: `wallux atajo [teclas|--quitar|--original]` y campo en «Pantallas»; si KDE lo rechaza por estar ocupado se vuelve al anterior; el instalador usa `wallux atajo --instalar` (solo pone Ctrl+Alt+Mayús+W si no hay ninguno). Pruebas con doble de kglobalaccel; la llamada real por D-Bus no se ha probado en la PC |
 | R14 — Ajustes por pantalla | hecho | Sección «Pantallas» (ventana, `--pantallas`) y `wallux pantallas` / `wallux ajustar`: resolución y orientación de cada monitor, encaje (ajustar/rellenar/estirar con vista previa), FPS 5–60, sonido y volumen, extender por todas. Entra en el respaldo y «restaurar» lo devuelve (también con respaldos antiguos). Pruebas: núcleo, kde, servicio e interfaz; en la PC: `wallux pantallas` lee 1920×1080 y 1080×1920 y la sección se ve (captura) |
@@ -23,7 +24,7 @@
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
---workspace` → 57 pruebas en verde (núcleo 33, kde 12, servicio y socket 9, miniaturas 2, interfaz 1
+--workspace` → 67 pruebas en verde (núcleo 39, kde 15, servicio y socket 9, ventana 3, interfaz 1
 con dos recorridos).
 
 ### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)

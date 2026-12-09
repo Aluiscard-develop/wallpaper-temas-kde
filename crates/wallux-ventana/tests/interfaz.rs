@@ -159,6 +159,23 @@ impl kde::atajo::GlobalAccel for AtajosFalsos {
     }
 }
 
+/// Esquema de color de Plasma de mentira: recuerda el último aplicado.
+#[derive(Default)]
+struct ColoresFalsos(std::cell::RefCell<Option<String>>);
+
+impl kde::colores::Colores for ColoresFalsos {
+    fn actual(&self) -> nucleo::Resultado<Option<String>> {
+        Ok(self.0.borrow().clone())
+    }
+    fn instalar(&self, _nombre: &str, _contenido: &str) -> nucleo::Resultado<()> {
+        Ok(())
+    }
+    fn aplicar(&self, nombre: &str) -> nucleo::Resultado<()> {
+        self.0.replace(Some(nombre.to_owned()));
+        Ok(())
+    }
+}
+
 /// Slint solo admite iniciar la plataforma una vez por proceso: un único test recorre todo.
 #[test]
 fn interfaz() {
@@ -428,6 +445,14 @@ fn vista_del_selector(ui: &wallux_ventana::Selector, rutas: &Rutas) {
         "Esc da la vuelta a la tarjeta sin cerrar"
     );
 
+    teclear(ui, "t");
+    assert!(
+        ui.get_mensaje().contains("no tiene vista previa"),
+        "{}",
+        ui.get_mensaje()
+    );
+    ui.set_mensaje("".into());
+
     teclear(ui, "r");
     assert_ne!(ui.get_actual(), 1, "al azar, otro distinto");
     tecla(ui, Key::Home);
@@ -458,6 +483,7 @@ fn selector_con_teclado() {
         shell: e.shell(),
         pantalla: Some(1),
         miniaturas: false,
+        colores: Rc::new(ColoresFalsos::default()),
     })
     .unwrap();
     ui.window()

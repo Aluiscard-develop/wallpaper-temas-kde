@@ -43,6 +43,8 @@ pub struct OpcionesSelector {
     /// `None`: la pantalla donde está el foco (si no se puede saber, todas).
     pub pantalla: Option<i32>,
     pub miniaturas: bool,
+    /// Esquema de color de Plasma, para la tecla T (las pruebas pasan un doble).
+    pub colores: Rc<dyn kde::colores::Colores>,
 }
 
 /// Una lista que se puede recorrer con ↑ ↓: la biblioteca y cada playlist.
@@ -67,6 +69,7 @@ struct Pedido {
 struct Estado {
     rutas: Rutas,
     shell: Fabrica,
+    colores: Rc<dyn kde::colores::Colores>,
     biblioteca: Biblioteca,
     listas: Vec<Lista>,
     lista: usize,
@@ -406,6 +409,26 @@ impl Estado {
         self.recalcular(ui);
     }
 
+    /// Pone los colores del fondo elegido como esquema de Plasma.
+    fn tema(&mut self, ui: &Selector, oscuro: bool) {
+        let Some(fondo) = self
+            .ids()
+            .get(self.actual)
+            .and_then(|id| self.biblioteca.por_id(id))
+        else {
+            return;
+        };
+        let mensaje = match crate::tema::poner(&self.rutas, self.colores.as_ref(), fondo, oscuro) {
+            Ok(_) => format!(
+                "Colores de «{}» puestos ({}). «wallux tema --quitar» devuelve los de antes.",
+                fondo.titulo,
+                if oscuro { "oscuro" } else { "claro" }
+            ),
+            Err(error) => error.to_string(),
+        };
+        ui.set_mensaje(mensaje.into());
+    }
+
     /// Anota el fondo recién puesto para el orden «usados hace poco».
     fn anotar_puesto(&mut self) {
         if let Some(id) = self.ids().get(self.actual).cloned() {
@@ -476,6 +499,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
         shell,
         pantalla,
         miniaturas: con_miniaturas,
+        colores,
     } = opciones;
     let ui = Selector::new()?;
     let plasma = plasma(&rutas, &shell);
@@ -529,6 +553,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
     let mut estado = Estado {
         rutas: rutas.clone(),
         shell,
+        colores,
         biblioteca,
         listas,
         lista: 0,
@@ -627,6 +652,7 @@ fn conectar_vista(ui: &Selector) {
     unir!(ui, on_cambiar_tipo, cambiar_tipo, i32);
     unir!(ui, on_cambiar_orden, cambiar_orden, i32);
     unir!(ui, on_cambiar_modo, cambiar_modo, i32);
+    unir!(ui, on_tema, tema, bool);
     let debil = ui.as_weak();
     ui.on_buscar(move |texto| {
         if let Some(ui) = debil.upgrade() {

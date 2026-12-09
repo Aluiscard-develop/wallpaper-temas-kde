@@ -13,6 +13,7 @@ wallux-ventana                      abre el gestor de fondos
 wallux-ventana --pantallas          abre el gestor en la sección «Pantallas»
 wallux-ventana --selector [--pantalla N]
                                       selector a pantalla completa para la pantalla activa
+wallux-ventana --tema <id> [--claro]  pone los colores de ese fondo como esquema de Plasma
 ";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -44,6 +45,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .select();
     }
     let rutas = Rutas::desde_entorno();
+    let colores = kde::colores::ColoresKde::desde_rutas(&rutas);
+    if let Some(i) = args.iter().position(|a| a == "--tema") {
+        let id = args.get(i + 1).ok_or("--tema espera el id de un fondo")?;
+        let biblioteca = nucleo::desinstalar::biblioteca_visible(&rutas);
+        let fondo = biblioteca
+            .por_id(id)
+            .ok_or_else(|| format!("no hay ningún fondo con id {id}"))?;
+        let oscuro = !args.iter().any(|a| a == "--claro");
+        let esquema = wallux_ventana::tema::poner(&rutas, &colores, fondo, oscuro)?;
+        println!("Colores de «{}» puestos (esquema {esquema}).", fondo.titulo);
+        return Ok(());
+    }
     let shell: wallux_ventana::Fabrica = Rc::new(|| Box::new(PlasmaDbus));
 
     if selector {
@@ -52,6 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shell,
             pantalla,
             miniaturas: true,
+            colores: Rc::new(colores),
         })?;
         ui.window().set_fullscreen(true);
         ui.run()?;

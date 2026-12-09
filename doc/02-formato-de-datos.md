@@ -60,6 +60,17 @@ favoritos = ["2799397646"]
 recientes = ["2799397646"]  # puestos desde el selector, el último primero (máximo 100)
 ```
 
+## Tema de color
+
+`~/.local/state/wallux/tema.toml`: el esquema de color de Plasma que había antes del primer tema
+de Wallux. Existe solo mientras hay un tema de Wallux puesto; `wallux tema --quitar` o
+`wallux restaurar` aplican ese esquema y lo borran. Los esquemas de Wallux son
+`~/.local/share/color-schemes/WalluxA.colors` y `WalluxB.colors` (se alternan).
+
+```toml
+esquema = "BreezeDark"
+```
+
 ## Estado del rotador
 
 `~/.local/state/wallux/estado.json`. Interno: playlist en curso, posición, historial y la copia de

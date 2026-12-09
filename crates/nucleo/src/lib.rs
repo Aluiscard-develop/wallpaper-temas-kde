@@ -12,6 +12,7 @@ pub mod protocolo;
 pub mod reproductor;
 pub mod rutas;
 pub mod selector;
+pub mod tema;
 pub mod we;
 
 pub use error::{Error, Resultado};

@@ -13,6 +13,7 @@ use nucleo::{Error, Resultado};
 use serde_json::{Value, json};
 
 pub mod atajo;
+pub mod colores;
 
 pub const PLUGIN: &str = "com.github.catsout.wallpaperEngineKde";
 
