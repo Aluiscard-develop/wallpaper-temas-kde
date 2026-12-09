@@ -46,8 +46,8 @@ cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de W
 ## Instalación
 
 ```bash
-git clone https://github.com/Aluiscard-develop/wallpaper-temas-kde
-cd wallpaper-temas-kde
+git clone https://github.com/Aluiscard-develop/Wallux
+cd Wallux
 empaquetado/instalar.sh                          # binarios en ~/.local/bin, lanzadores y atajo
 systemctl --user enable --now wallux           # opcional: para que las playlists avancen solas
 ```
