@@ -319,8 +319,10 @@ fn a_rgba(formato: Formato, crudo: &[u8], ancho: u32, alto: u32) -> Resultado<Ve
             // Luminancia y alfa.
             let datos = crudo.get(..pixeles * 2).ok_or_else(|| corto(pixeles * 2))?;
             Ok(datos
-                .chunks_exact(2)
-                .flat_map(|p| [p[0], p[0], p[0], p[1]])
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|&[l, a]| [l, l, l, a])
                 .collect())
         }
         Formato::R8 => {

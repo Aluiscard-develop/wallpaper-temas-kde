@@ -169,8 +169,11 @@ mod pruebas {
             bibliotecas_con_app(VDF, APP_WE),
             vec![PathBuf::from("/mnt/Juegos \"SSD\"/SteamLibrary")]
         );
-        assert!(bibliotecas_con_app(VDF, "999").is_empty());
-        assert!(bibliotecas_con_app("basura {{ \"", APP_WE).is_empty());
+        assert_eq!(bibliotecas_con_app(VDF, "999"), Vec::<PathBuf>::new());
+        assert_eq!(
+            bibliotecas_con_app("basura {{ \"", APP_WE),
+            Vec::<PathBuf>::new()
+        );
     }
 
     #[test]

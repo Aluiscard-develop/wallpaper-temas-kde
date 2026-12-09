@@ -4,6 +4,7 @@ description = "Control de wallpaper-engine-kde-plugin con el scripting de Plasma
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
