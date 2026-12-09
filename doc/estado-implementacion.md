@@ -13,6 +13,7 @@
 | R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
 | R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
 | R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R12 — Fondos sin `type` | hecho | Se deduce por la extensión del archivo (prueba); en la PC aparecen Audiophile y Techno (112 fondos). Que el plugin los dibuje no está comprobado: Audiophile es un visualizador y sin audio sale casi negro |
 | R11 — Ocultar los incluidos | hecho | Prueba de integración; en la PC: `desinstalar arsenal` lo oculta (111 → 110 fondos, archivos intactos) y `mostrar arsenal` lo devuelve |
 | R10 — Desinstalar fondos | hecho | Pruebas (Workshop oculto + Steam, propio a la papelera con confirmación, incluido solo oculto (R11), puesto rechazado, poda); botón de la ventana con doble clic. En la PC: ocultar y mostrar un incluido, `mostrar`, y un Workshop real (ver nota) |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
@@ -46,6 +47,13 @@ Al probar «no se desinstala lo que está puesto» se usó un id que ya no estab
 rotación al azar del plugin lo había cambiado), así que `desinstalar` ocultó «Doom Marine» y abrió
 su página de Steam. Se deshizo con `wegestor mostrar 2799397646`; los archivos no se tocaron. Ese
 caso queda cubierto por la prueba automática, no en vivo.
+
+### Fondos web en blanco (2026-12-08, sin resolver)
+
+Con el plugin `0.8.0.r760` un fondo web (Bocchi Terminal) se queda en blanco y sin errores en el
+diario. En `backend/QtWebView.qml` la URL solo se carga cuando `scriptsReady` pasa a `true`, y
+eso depende de leer `:/qtwebchannel/qwebchannel.js` con el `FileHelper` del plugin. Sospecha: esa
+lectura no devuelve el script y la página nunca se carga. Arreglarlo es tocar el plugin (principio 2).
 
 ### Pendiente de probar a mano
 
