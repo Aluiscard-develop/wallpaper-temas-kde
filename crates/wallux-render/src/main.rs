@@ -16,6 +16,8 @@ wallux-render — renderizador propio de Wallux (Vulkan)
   wallux-render servir                     residente: pinta las escenas de las pantallas con el
                                              fondo «Wallux» y las manda a Plasma por PipeWire
                                              (lo arranca wallux-render.service)
+  wallux-render informe                    todas tus escenas: cuántas se pintan enteras y qué
+                                             falta más a menudo (para priorizar)
   wallux-render info <id|carpeta>          capas de la escena y lo que aún no se pinta
   wallux-render captura <id|carpeta> <salida.png> [--ancho 1920] [--alto 1080]
                 [--encaje ajustar|recortar|estirar]
@@ -66,6 +68,10 @@ fn ejecutar() -> Result<(), String> {
         .as_slice()
     {
         ["servir"] => servir(),
+        ["informe"] => {
+            informe();
+            Ok(())
+        }
         ["info", fondo] => info(fondo),
         ["captura", fondo, salida] => captura(fondo, Path::new(salida), [ancho, alto], encaje),
         _ => {
@@ -130,6 +136,65 @@ fn cargar(fondo: &str) -> Result<(Fondo, escena::escena::Escena), String> {
         .map_err(|e| e.to_string())?;
     let escena = escena::escena::cargar(&fuente, &fondo.archivo).map_err(|e| e.to_string())?;
     Ok((fondo, escena))
+}
+
+fn informe() {
+    use std::collections::BTreeMap;
+    let rutas = Rutas::desde_entorno();
+    let assets = rutas.wallpaper_engine().join("assets");
+    let biblioteca = Biblioteca::leer(&rutas.carpetas_de_fondos());
+    let escenas: Vec<&Fondo> = biblioteca
+        .fondos()
+        .iter()
+        .filter(|f| f.tipo == Tipo::Scene)
+        .collect();
+    let mut completas = Vec::new();
+    let mut errores = Vec::new();
+    // Qué falta → en cuántas escenas.
+    let mut faltas: BTreeMap<String, usize> = BTreeMap::new();
+    for fondo in &escenas {
+        let cargada = escena::archivos::Fuente::abrir(&fondo.carpeta, Some(&assets))
+            .and_then(|f| escena::escena::cargar(&f, &fondo.archivo));
+        match cargada {
+            Ok(e) if e.omitido.is_empty() => completas.push(fondo.titulo.as_str()),
+            Ok(e) => {
+                for que in e.omitido.keys() {
+                    // Los archivos que faltan se agrupan: cada escena tiene los suyos.
+                    let clave = if que.starts_with("falta ") {
+                        "archivos que faltan".to_owned()
+                    } else {
+                        que.clone()
+                    };
+                    *faltas.entry(clave).or_default() += 1;
+                }
+            }
+            Err(e) => errores.push(format!("{} ({}): {e}", fondo.titulo, fondo.id)),
+        }
+    }
+    println!(
+        "{} escenas: {} se pintan enteras, {} a medias, {} no se pueden leer",
+        escenas.len(),
+        completas.len(),
+        escenas.len() - completas.len() - errores.len(),
+        errores.len()
+    );
+    if !completas.is_empty() {
+        println!("Enteras: {}", completas.join(", "));
+    }
+    let mut orden: Vec<(String, usize)> = faltas.into_iter().collect();
+    orden.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if !orden.is_empty() {
+        println!("Lo que falta (en cuántas escenas):");
+        for (que, n) in orden {
+            println!("  {n:>4}  {que}");
+        }
+    }
+    if !errores.is_empty() {
+        println!("No se pueden leer:");
+        for e in errores {
+            println!("  {e}");
+        }
+    }
 }
 
 fn info(fondo: &str) -> Result<(), String> {

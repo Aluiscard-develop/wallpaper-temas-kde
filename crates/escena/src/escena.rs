@@ -145,12 +145,23 @@ impl Cargador<'_> {
         if modelo.get("puppet").is_some() {
             self.omitir("marionetas (animación por huesos)");
         }
-        if objeto
+        for efecto in objeto
             .get("effects")
             .and_then(Value::as_array)
-            .is_some_and(|e| !e.is_empty())
+            .map_or(&[][..], Vec::as_slice)
         {
-            self.omitir("efectos");
+            if !booleano(efecto.get("visible"), true) {
+                continue;
+            }
+            // «effects/waterwaves/effect.json» → «waterwaves».
+            let archivo = efecto.get("file").and_then(Value::as_str).unwrap_or("");
+            let nombre = archivo
+                .trim_end_matches("/effect.json")
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("?");
+            self.omitir(&format!("efecto {nombre}"));
         }
         if objeto.get("animationlayers").is_some() {
             self.omitir("capas de animación");
@@ -319,7 +330,7 @@ mod pruebas {
         assert_eq!(
             omitido,
             [
-                "efectos",
+                "efecto shake",
                 "falta models/nada.json",
                 "partículas",
                 "sonido",
