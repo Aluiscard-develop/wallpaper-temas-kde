@@ -351,6 +351,8 @@ mod pruebas {
                 valor: "--:--".into(),
             }),
             profundidad: [0.0, 0.0],
+            marioneta: None,
+            animaciones: Vec::new(),
         }
     }
 

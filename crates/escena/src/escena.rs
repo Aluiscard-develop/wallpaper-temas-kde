@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
 use crate::guion::{self, Guion, Propiedad};
+use crate::marioneta::{CapaAnimacion, Marioneta};
 use crate::particulas::Definicion;
 use crate::tex::{self, Textura};
 use crate::texto;
@@ -62,6 +63,9 @@ pub struct Capa {
     pub texto: Option<TextoVivo>,
     /// Cuánto se mueve con el parallax (`parallaxDepth`); 0 = fija.
     pub profundidad: [f32; 2],
+    /// Malla con huesos (`puppet` del modelo) y sus capas de animación; `None` = cuadro simple.
+    pub marioneta: Option<Arc<Marioneta>>,
+    pub animaciones: Vec<CapaAnimacion>,
 }
 
 /// Lo necesario para volver a rasterizar una capa de texto.
@@ -299,18 +303,26 @@ impl Cargador<'_> {
             guiones: guion::de_objeto(objeto),
             texto: Some(vivo),
             profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
+            marioneta: None,
+            animaciones: Vec::new(),
         })
     }
 
     fn capa(&mut self, objeto: &Value, imagen: &str, escena: [f32; 2]) -> Resultado<Option<Capa>> {
         let modelo = self.fuente.leer_json(imagen)?;
-        if modelo.get("puppet").is_some() {
-            self.omitir("marionetas (animación por huesos)");
-        }
+        let marioneta = match modelo.get("puppet").and_then(Value::as_str) {
+            Some(ruta) => match self.fuente.leer(ruta).and_then(|d| Marioneta::leer(&d)) {
+                Ok(m) => Some(Arc::new(m)),
+                Err(e) => {
+                    self.omitir("marionetas que no se pudieron leer");
+                    self.avisos.push(format!("marioneta {ruta}: {e}"));
+                    None
+                }
+            },
+            None => None,
+        };
         let efectos = self.efectos(objeto);
-        if objeto.get("animationlayers").is_some() {
-            self.omitir("capas de animación");
-        }
+        let animaciones = capas_de_animacion(objeto);
         let material_ruta = modelo
             .get("material")
             .and_then(Value::as_str)
@@ -383,6 +395,8 @@ impl Cargador<'_> {
                 .collect(),
             texto: None,
             profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
+            marioneta,
+            animaciones,
         }))
     }
 
@@ -489,6 +503,24 @@ impl Cargador<'_> {
             .insert(nombre.to_owned(), Arc::clone(&textura));
         Ok(textura)
     }
+}
+
+/// `animationlayers` de un objeto.
+fn capas_de_animacion(objeto: &Value) -> Vec<CapaAnimacion> {
+    objeto
+        .get("animationlayers")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|c| CapaAnimacion {
+            #[allow(clippy::cast_possible_truncation)] // ids pequeños
+            animacion: numero(c.get("animation"), -1.0) as i32,
+            ritmo: numero(c.get("rate"), 1.0),
+            mezcla: numero(c.get("blend"), 1.0),
+            aditiva: booleano(c.get("additive"), false),
+            visible: booleano(c.get("visible"), true),
+        })
+        .collect()
 }
 
 #[cfg(test)]

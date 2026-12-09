@@ -389,3 +389,88 @@ fn el_parallax_mueve_las_capas_contra_el_raton() {
     // Sin moverse el ratón no hace falta otro cuadro.
     assert!(!escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.2));
 }
+
+#[test]
+fn pinta_marionetas_movidas_por_sus_huesos() {
+    use escena::glam::{Mat4, Vec2, Vec3};
+    use escena::marioneta::{Pose, Vertice, construir as construir_mdl};
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    // Cuadrado de 40×40 centrado en el origen del objeto, todo en el hueso 0.
+    let vertices = [
+        ([-20.0, 20.0], [0.0, 0.0]),
+        ([20.0, 20.0], [1.0, 0.0]),
+        ([-20.0, -20.0], [0.0, 1.0]),
+        ([20.0, -20.0], [1.0, 1.0]),
+    ]
+    .map(|([x, y], [u, v])| Vertice {
+        posicion: Vec3::new(x, y, 0.0),
+        uv: Vec2::new(u, v),
+        huesos: [0; 4],
+        pesos: [1.0, 0.0, 0.0, 0.0],
+    });
+    let movida = Pose {
+        posicion: Vec3::new(20.0, 0.0, 0.0),
+        ..Pose::default()
+    };
+    let mdl = construir_mdl(
+        "materials/rojo.json",
+        &vertices,
+        &[0, 2, 1, 1, 2, 3],
+        &[("raiz", -1, Mat4::IDENTITY)],
+        &[(1, "ir", 10.0, vec![vec![Pose::default(), movida]])],
+    );
+    let rojo: Vec<u8> = [255u8, 0, 0, 255].repeat(4);
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"clearcolor":"0 0 0","orthogonalprojection":{"width":100,"height":100}},
+                "objects":[{"image":"models/m.json","origin":"50 50 0",
+                  "animationlayers":[{"animation":1,"rate":1,"blend":1,"visible":true}]}]}"#,
+        ),
+        (
+            "models/m.json",
+            br#"{"material":"materials/rojo.json","puppet":"models/m.mdl"}"#,
+        ),
+        ("models/m.mdl", &mdl),
+        (
+            "materials/rojo.json",
+            br#"{"passes":[{"blending":"translucent","textures":["rojo"]}]}"#,
+        ),
+        (
+            "materials/rojo.tex",
+            &tex::construir(3, 0, (2, 2), (2, 2), -1, false, &rojo),
+        ),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    assert!(
+        escena.omitido.is_empty(),
+        "{:?} {:?}",
+        escena.omitido,
+        escena.avisos
+    );
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    assert!(escena.animada());
+    let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+    let rojo_en = |rgba: &[u8], x: usize| rgba[(50 * 100 + x) * 4];
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+    let quieta = lienzo.leer(&gpu).unwrap();
+    assert!(rojo_en(&quieta, 35) > 250 && rojo_en(&quieta, 85) < 5);
+    // Medio cuadro a 10 fps (la animación es un bucle de un intervalo): el hueso va por la
+    // mitad, 10 a la derecha.
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.05);
+    let movida = lienzo.leer(&gpu).unwrap();
+    assert!(
+        rojo_en(&movida, 35) < 5 && rojo_en(&movida, 75) > 250 && rojo_en(&movida, 85) < 5,
+        "{} {} {}",
+        rojo_en(&movida, 35),
+        rojo_en(&movida, 75),
+        rojo_en(&movida, 85)
+    );
+}

@@ -32,6 +32,38 @@ impl<'a> Lector<'a> {
         Ok(trozo)
     }
 
+    pub fn u8(&mut self) -> Resultado<u8> {
+        Ok(self.bytes(1)?[0])
+    }
+
+    /// Vuelve a una posición ya leída (para probar una lectura y deshacerla).
+    pub fn volver(&mut self, pos: usize) {
+        self.pos = pos.min(self.datos.len());
+    }
+
+    /// Lo que queda por leer.
+    pub fn quedan(&self) -> usize {
+        self.datos.len() - self.pos
+    }
+
+    /// Salta hasta `n` bytes (menos si se acaba).
+    pub fn saltar(&mut self, n: usize) {
+        self.pos = self.pos.saturating_add(n).min(self.datos.len());
+    }
+
+    /// Cadena terminada en cero de cualquier largo (hasta 1 MB), como las de los `.mdl`.
+    pub fn cadena_larga(&mut self) -> Resultado<String> {
+        let resto = &self.datos[self.pos..];
+        let fin = resto
+            .iter()
+            .take(1 << 20)
+            .position(|&b| b == 0)
+            .ok_or_else(|| Error::formato("cadena sin terminar"))?;
+        let texto = String::from_utf8_lossy(&resto[..fin]).into_owned();
+        self.pos += fin + 1;
+        Ok(texto)
+    }
+
     pub fn u32(&mut self) -> Resultado<u32> {
         let b = self.bytes(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))

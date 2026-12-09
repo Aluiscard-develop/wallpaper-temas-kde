@@ -30,7 +30,7 @@
 | V6 — Partículas (en parte) | hecho, sin probar en la PC | Emisores, inicializadores y operadores comunes en CPU, dibujo por instancias |
 | V8 — Texto, resplandor y audio (en parte) | hecho, sin probar en la PC | Capas de texto con `ab_glyph`; `bloom` en 4 pases a media resolución; espectro del audio del equipo (FFT propia) para efectos y guiones |
 | V9 — SceneScript (en parte) | hecho, sin probar en la PC | QuickJS (`rquickjs`) solo en `wallux-render`; relojes y propiedades animadas por guion; límite de tiempo y memoria |
-| V7 — Parallax y ratón (en parte) | hecho, sin probar en la PC | Script de KWin manda el cursor por D-Bus; parallax de cámara, `g_PointerPosition` y `input` de SceneScript. Marionetas y 3D pendientes |
+| V7 — Parallax y ratón (en parte) | hecho, sin probar en la PC | Script de KWin manda el cursor por D-Bus; parallax de cámara, `g_PointerPosition` y `input` de SceneScript. Marionetas con huesos y animaciones (sintéticas; falta una real). 3D pendiente |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
