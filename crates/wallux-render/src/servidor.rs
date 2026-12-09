@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::AtomicI32;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
@@ -22,9 +23,9 @@ use pipewire as pw;
 
 use crate::audio::{Audio, Captura};
 pub use crate::hilo::Pedido;
-use crate::hilo::{Cuadro, Orden};
+use crate::hilo::{Cuadro, Envio, Orden};
 use crate::raton::Raton;
-use crate::salida::Salida;
+use crate::salida::{Aviso, Salida};
 
 /// Escritorios con el plugin de Wallux y una escena puesta.
 pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
@@ -63,7 +64,8 @@ fn home() -> String {
 
 struct Pantalla {
     pedido: Pedido,
-    salida: Salida,
+    /// Se crea con el primer envío del hilo de pintado: así ya se sabe si hay dmabuf.
+    salida: Option<Salida>,
     nodo_anotado: Option<u32>,
     mirando: bool,
 }
@@ -93,14 +95,15 @@ impl<S: Shell> Servidor<S> {
             }
         }
         for (id, p) in &mut self.pantallas {
-            let nodo = p.salida.nodo();
+            let Some(salida) = &p.salida else { continue };
+            let nodo = salida.nodo();
             if nodo.is_some() && nodo != p.nodo_anotado {
                 match self.plasma.anotar_nodo(*id, nodo.unwrap_or(0)) {
                     Ok(()) => p.nodo_anotado = nodo,
                     Err(e) => eprintln!("wallux-render: {e}"),
                 }
             }
-            let mirando = p.salida.recibiendo();
+            let mirando = salida.recibiendo();
             if mirando != p.mirando {
                 p.mirando = mirando;
                 let _ = self.hilo.send(Orden::Mirando {
@@ -108,7 +111,7 @@ impl<S: Shell> Servidor<S> {
                     si: mirando,
                 });
             }
-            p.salida.refrescar();
+            salida.refrescar();
         }
         match (self.audio.quiere(), self.captura.is_some()) {
             (true, false) => match Captura::nueva(&self.core, Arc::clone(&self.audio)) {
@@ -133,17 +136,6 @@ impl<S: Shell> Servidor<S> {
         });
         pedidos.retain(|id, _| !self.pantallas.contains_key(id));
         for (id, pedido) in pedidos {
-            let salida = match Salida::nueva(
-                &self.core,
-                &format!("wallux-pantalla-{}", pedido.pantalla),
-                pedido.tam,
-            ) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("wallux-render: PipeWire: {e}");
-                    continue;
-                }
-            };
             let _ = self.hilo.send(Orden::Poner {
                 id,
                 pedido: pedido.clone(),
@@ -152,7 +144,7 @@ impl<S: Shell> Servidor<S> {
                 id,
                 Pantalla {
                     pedido,
-                    salida,
+                    salida: None,
                     nodo_anotado: None,
                     mirando: true,
                 },
@@ -161,9 +153,33 @@ impl<S: Shell> Servidor<S> {
         Ok(())
     }
 
-    fn recibir(&self, cuadro: Cuadro) {
-        if let Some(p) = self.pantallas.get(&cuadro.id) {
-            p.salida.enviar(cuadro.rgba);
+    fn recibir(&mut self, cuadro: Cuadro) {
+        let id = cuadro.id;
+        let Some(p) = self.pantallas.get_mut(&id) else {
+            return;
+        };
+        let abrir =
+            |planos, libre| nueva_salida(&self.core, &self.hilo, id, &p.pedido, planos, libre);
+        match cuadro.envio {
+            Envio::Anillo { planos, libre } => p.salida = abrir(planos, libre),
+            Envio::Rgba(rgba) => {
+                if p.salida.is_none() {
+                    p.salida = abrir(Vec::new(), Arc::default());
+                }
+                if let Some(s) = &p.salida {
+                    s.enviar(rgba);
+                }
+            }
+            Envio::Listo(k) => {
+                if let Some(s) = &p.salida {
+                    s.listo(k);
+                }
+            }
+            Envio::Pide => {
+                if let Some(s) = &p.salida {
+                    s.refrescar();
+                }
+            }
         }
     }
 
@@ -177,6 +193,34 @@ impl<S: Shell> Servidor<S> {
         self.pantallas.clear();
         self.captura = None;
     }
+}
+
+/// Abre el nodo de `PipeWire` de una pantalla. Lo que negocia se lo cuenta al hilo de pintado.
+fn nueva_salida(
+    core: &pw::core::CoreRc,
+    hilo: &mpsc::Sender<Orden>,
+    id: i64,
+    pedido: &Pedido,
+    planos: Vec<crate::salida::Plano>,
+    libre: Arc<AtomicI32>,
+) -> Option<Salida> {
+    let hilo = hilo.clone();
+    let avisar = Box::new(move |aviso| {
+        let _ = hilo.send(match aviso {
+            Aviso::Modo(dmabuf) => Orden::Modo { id, dmabuf },
+            Aviso::Libre => Orden::Libre { id },
+        });
+    });
+    Salida::nueva(
+        core,
+        &format!("wallux-pantalla-{}", pedido.pantalla),
+        pedido.tam,
+        planos,
+        libre,
+        avisar,
+    )
+    .map_err(|e| eprintln!("wallux-render: PipeWire: {e}"))
+    .ok()
 }
 
 pub fn servir<S: Shell + 'static>(
@@ -229,7 +273,8 @@ pub fn servir<S: Shell + 'static>(
         captura: None,
     }));
     let para_cuadros = Rc::clone(&servidor);
-    let _recepcion = cuadros_rx.attach(bucle.loop_(), move |c| para_cuadros.borrow().recibir(c));
+    let _recepcion =
+        cuadros_rx.attach(bucle.loop_(), move |c| para_cuadros.borrow_mut().recibir(c));
     let para_tick = Rc::clone(&servidor);
     let temporizador = bucle
         .loop_()

@@ -5231,11 +5231,13 @@ dependencies = [
 name = "wallux-render"
 version = "0.2.0"
 dependencies = [
+ "ash",
  "bytemuck",
  "escena",
  "image",
  "kde",
  "lexopt",
+ "libc",
  "nucleo",
  "pipewire",
  "pollster",

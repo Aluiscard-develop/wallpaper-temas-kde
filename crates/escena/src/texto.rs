@@ -135,6 +135,7 @@ pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
         alto_imagen: alto_px,
         rgba,
         otras_imagenes: Vec::new(),
+        bloques: None,
         fotogramas: Vec::new(),
     })
 }

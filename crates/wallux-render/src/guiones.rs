@@ -327,6 +327,7 @@ mod pruebas {
                 alto_imagen: 1,
                 rgba: vec![0; 4],
                 otras_imagenes: Vec::new(),
+                bloques: None,
                 fotogramas: Vec::new(),
             }),
             centro: [10.0, 20.0],

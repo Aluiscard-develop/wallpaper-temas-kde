@@ -104,6 +104,7 @@ mod pruebas {
             alto_imagen: 4,
             rgba: vec![0; 64],
             otras_imagenes: Vec::new(),
+            bloques: None,
             fotogramas: Vec::new(),
         });
         let mut capa = Capa {

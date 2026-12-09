@@ -604,6 +604,7 @@ mod pruebas {
             alto_imagen: 1,
             rgba: vec![255; 4],
             otras_imagenes: Vec::new(),
+            bloques: None,
             fotogramas: Vec::new(),
         })
     }

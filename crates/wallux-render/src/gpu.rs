@@ -53,6 +53,8 @@ pub struct Gpu {
     malla_alfa: wgpu::RenderPipeline,
     malla_aditiva: wgpu::RenderPipeline,
     mipmaps: Mipmaps,
+    /// La GPU admite texturas BC (DXT): las `.tex` comprimidas se suben tal cual.
+    pub bc: bool,
 }
 
 #[repr(C)]
@@ -77,10 +79,18 @@ impl Gpu {
             }))
             .map_err(|e| Error(format!("no hay GPU con Vulkan: {e}")))?;
         let nombre = adaptador.get_info().name;
+        let bc = adaptador
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
         let (dispositivo, cola) =
             pollster::block_on(adaptador.request_device(&wgpu::DeviceDescriptor {
                 label: Some("wallux"),
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
+                required_features: if bc {
+                    wgpu::Features::TEXTURE_COMPRESSION_BC
+                } else {
+                    wgpu::Features::empty()
+                },
                 ..Default::default()
             }))
             .map_err(|e| Error(format!("no se pudo abrir la GPU: {e}")))?;
@@ -116,18 +126,27 @@ impl Gpu {
             malla_alfa,
             malla_aditiva,
             mipmaps,
+            bc,
         })
     }
 
-    /// Sube todas las imágenes de una textura (una sola salvo en GIF largos).
+    /// Sube todas las imágenes de una textura (una sola salvo en GIF largos). Si la textura viene
+    /// en bloques DXT y la GPU los admite, se sube comprimida con sus propios mipmaps: ocupa 4 a
+    /// 8 veces menos memoria de vídeo y no hay que generar niveles.
     pub fn subir_imagenes(&self, t: &Textura) -> Vec<wgpu::TextureView> {
+        if self.bc
+            && let Some(b) = &t.bloques
+            && let Some(vista) = textura_bc(&self.dispositivo, &self.cola, [t.ancho, t.alto], b)
+        {
+            return vec![vista];
+        }
         std::iter::once(&t.rgba)
             .chain(&t.otras_imagenes)
             .map(|rgba| self.subir_rgba(t.ancho, t.alto, rgba))
             .collect()
     }
 
-    fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
+    pub(crate) fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
         textura_rgba(
             &self.dispositivo,
             &self.cola,
@@ -188,6 +207,74 @@ fn textura_rgba(
         m.generar(dispositivo, cola, &textura);
     }
     textura.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Sube una textura comprimida por bloques con los mipmaps del archivo. `None` si la cadena de
+/// mipmaps no cuadra con el tamaño (se usa entonces la versión RGBA).
+fn textura_bc(
+    dispositivo: &wgpu::Device,
+    cola: &wgpu::Queue,
+    tam: [u32; 2],
+    b: &escena::tex::Bloques,
+) -> Option<wgpu::TextureView> {
+    use escena::tex::Formato;
+    let formato = match b.formato {
+        Formato::Dxt1 => wgpu::TextureFormat::Bc1RgbaUnorm,
+        Formato::Dxt3 => wgpu::TextureFormat::Bc2RgbaUnorm,
+        Formato::Dxt5 => wgpu::TextureFormat::Bc3RgbaUnorm,
+        _ => return None,
+    };
+    let por_bloque = u32::try_from(b.formato.bytes_por_bloque()?).ok()?;
+    // El nivel 0 tiene que ser múltiplo de 4 (tamaño de bloque) y medir lo que dice la textura.
+    if !tam[0].is_multiple_of(4) || !tam[1].is_multiple_of(4) || b.mips.first()?.0 != tam {
+        return None;
+    }
+    // Solo los niveles que siguen la cadena exacta (cada uno la mitad del anterior).
+    let niveles = b
+        .mips
+        .iter()
+        .enumerate()
+        .take_while(|(i, (t, _))| *t == [(tam[0] >> i).max(1), (tam[1] >> i).max(1)])
+        .count();
+    let textura = dispositivo.create_texture(&wgpu::TextureDescriptor {
+        label: Some("capa bc"),
+        size: wgpu::Extent3d {
+            width: tam[0],
+            height: tam[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: u32::try_from(niveles).ok()?,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: formato,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    for (nivel, ([w, h], datos)) in b.mips.iter().take(niveles).enumerate() {
+        let (bx, by) = (w.div_ceil(4), h.div_ceil(4));
+        cola.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &textura,
+                mip_level: u32::try_from(nivel).ok()?,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            datos,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bx * por_bloque),
+                rows_per_image: Some(by),
+            },
+            // Tamaño físico: los niveles menores de 4×4 ocupan un bloque entero.
+            wgpu::Extent3d {
+                width: bx * 4,
+                height: by * 4,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    Some(textura.create_view(&wgpu::TextureViewDescriptor::default()))
 }
 
 /// Tuberías de capas y de partículas, con mezcla por alfa y aditiva.
@@ -431,7 +518,15 @@ fn capa_gpu(
     let efectos = if capa.efectos.is_empty() {
         None
     } else {
-        match EfectosGpu::nuevos(gpu, &capa.textura, &vista[0], &capa.efectos, vistas) {
+        // Los pases «copy» copian la imagen de la capa a texturas RGBA: si se subió comprimida,
+        // los efectos trabajan sobre una copia RGBA.
+        let base = if vista[0].texture().format() == FORMATO {
+            vista[0].clone()
+        } else {
+            let t = &capa.textura;
+            gpu.subir_rgba(t.ancho, t.alto, &t.rgba)
+        };
+        match EfectosGpu::nuevos(gpu, &capa.textura, &base, &capa.efectos, vistas) {
             Ok(e) => {
                 vista = vec![e.salida().clone()];
                 Some(e)

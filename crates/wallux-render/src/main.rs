@@ -195,6 +195,16 @@ fn informe() {
             println!("  {e}");
         }
     }
+    let si = |b: bool| if b { "sí" } else { "no" };
+    match Gpu::nueva() {
+        Ok(g) => println!(
+            "GPU {}: texturas BC comprimidas {}, cuadros por dmabuf {}",
+            g.nombre,
+            si(g.bc),
+            si(wallux_render::dmabuf::disponible(&g))
+        ),
+        Err(e) => println!("GPU: {e}"),
+    }
 }
 
 fn info(fondo: &str) -> Result<(), String> {

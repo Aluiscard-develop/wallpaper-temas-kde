@@ -21,6 +21,8 @@ kde.workspace = true
 pipewire = { version = "0.10.1", features = ["v0_3_77"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "wgsl", "glsl", "std"] }
 pollster = "1.0.3"
+ash = { version = "0.38", default-features = false }
+libc = "0.2"
 bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 lexopt = "0.3.2"
