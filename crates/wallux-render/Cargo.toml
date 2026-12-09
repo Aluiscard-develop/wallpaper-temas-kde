@@ -1,0 +1,26 @@
+[package]
+name = "wallux-render"
+description = "Renderizador propio de Wallux con Vulkan: pinta fondos de escena de Wallpaper Engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "wallux-render"
+path = "src/main.rs"
+
+[dependencies]
+escena = { path = "../escena" }
+nucleo.workspace = true
+wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
+pollster = "1.0.3"
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+lexopt = "0.3.2"
+
+[lints]
+workspace = true
