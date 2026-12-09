@@ -24,6 +24,9 @@ Biblioteca:
   wallux pantallas                         resolución, fondo y ajustes de cada pantalla
   wallux ajustar [--pantalla N] [--encaje ajustar|recortar|estirar] [--fps 5-60]
                  [--silencio si|no] [--volumen 0-100] [--extender si|no]
+  wallux motor [plugin|wallux] [--pantalla N]
+                                           quién pinta: el plugin de Wallpaper Engine o el
+                                             renderizador propio de Wallux (escenas con Vulkan)
   wallux desinstalar <id> [--si]           Workshop: lo oculta y abre Steam para desuscribirte;
                                              proyecto propio: a la papelera (pide --si)
   wallux mostrar <id>                      vuelve a mostrar un fondo oculto
@@ -173,6 +176,7 @@ fn ejecutar() -> Resultado<()> {
         }
         "pantallas" => sin_argumentos(&mut args, || pantallas(&rutas)),
         "ajustar" => ajustar(&rutas, &mut args),
+        "motor" => motor(&rutas, &mut args),
         "desinstalar" => desinstalar(&rutas, &mut args),
         "mostrar" => {
             let id = texto(&mut args)?;
@@ -407,9 +411,9 @@ fn pantallas(rutas: &Rutas) -> Resultado<()> {
             let forma = if al > an { "vertical" } else { "horizontal" };
             format!("{an}×{al} {forma}")
         });
-        if e.plugin != kde::PLUGIN {
+        if !kde::es_nuestro(&e.plugin) {
             println!(
-                "Pantalla {}  {tamano}  (no usa el plugin de Wallpaper Engine)",
+                "Pantalla {}  {tamano}  (no usa el plugin de Wallpaper Engine ni el de Wallux)",
                 e.pantalla
             );
             continue;
@@ -486,6 +490,60 @@ fn ajustar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
         },
     )?;
     pantallas(rutas)
+}
+
+fn motor(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    let mut motor = None;
+    let mut en = None;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("pantalla") => {
+                en = Some(pantalla(args.value().map_err(error_args)?)?);
+            }
+            Value(v) if motor.is_none() => {
+                let v = v.string().map_err(error_args)?;
+                motor =
+                    Some(kde::Motor::desde_clave(&v).ok_or_else(|| {
+                        Error::usuario(format!("motor «{v}»: usa plugin o wallux"))
+                    })?);
+            }
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    if let Some(motor) = motor {
+        pedir_o_local(
+            rutas,
+            Peticion::Motor {
+                pantalla: en,
+                motor,
+            },
+        )?;
+        if motor == kde::Motor::Wallux {
+            arrancar_render();
+        }
+    }
+    for e in plasma_en(rutas).escritorios()? {
+        let quien = kde::motor_de(&e.plugin).map_or("otro fondo de KDE", kde::Motor::nombre);
+        println!("Pantalla {}: {quien}", e.pantalla);
+    }
+    Ok(())
+}
+
+/// Las escenas del motor Wallux las pinta el servicio `wallux-render`; se arranca si está
+/// instalado. Vídeo y web no lo necesitan.
+fn arrancar_render() {
+    let hecho = std::process::Command::new("systemctl")
+        .args(["--user", "enable", "--now", "wallux-render.service"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !hecho {
+        eprintln!(
+            "wallux: aviso: no se pudo arrancar wallux-render.service; las escenas saldrán en \
+             negro hasta que corra «wallux-render servir»"
+        );
+    }
 }
 
 fn numero(texto: &str) -> Resultado<u32> {

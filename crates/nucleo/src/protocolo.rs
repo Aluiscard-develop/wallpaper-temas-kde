@@ -21,6 +21,12 @@ pub enum Peticion {
         pantalla: Option<i32>,
         cambio: crate::estado::CambioPantalla,
     },
+    /// Cambia quién pinta el fondo: el plugin de Wallpaper Engine o el renderizador de Wallux.
+    Motor {
+        #[serde(default)]
+        pantalla: Option<i32>,
+        motor: crate::estado::Motor,
+    },
     Reproducir {
         playlist: String,
         #[serde(default)]

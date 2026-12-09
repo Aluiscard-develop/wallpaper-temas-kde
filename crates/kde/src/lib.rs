@@ -14,6 +14,32 @@ use serde_json::{Value, json};
 
 pub const PLUGIN: &str = "com.github.catsout.wallpaperEngineKde";
 
+/// Plugin puente de Wallux (`empaquetado/plasma/wallux-fondo`): muestra lo que pinta
+/// `wallux-render` (escenas) o reproduce el vídeo o la web él mismo. Usa las mismas claves de
+/// configuración que el plugin de Wallpaper Engine, así el resto de `kde` sirve para los dos.
+pub const PLUGIN_WALLUX: &str = "com.github.aluiscard.wallux";
+
+/// Plugins que Wallux sabe manejar.
+pub const PLUGINS: [&str; 2] = [PLUGIN, PLUGIN_WALLUX];
+
+pub fn es_nuestro(plugin: &str) -> bool {
+    PLUGINS.contains(&plugin)
+}
+
+pub use nucleo::estado::Motor;
+
+/// Plugin de Plasma de cada motor.
+pub fn plugin_de(motor: Motor) -> &'static str {
+    match motor {
+        Motor::Plugin => PLUGIN,
+        Motor::Wallux => PLUGIN_WALLUX,
+    }
+}
+
+pub fn motor_de(plugin: &str) -> Option<Motor> {
+    Motor::TODOS.into_iter().find(|m| plugin_de(*m) == plugin)
+}
+
 /// Quien ejecuta los scripts. En producción, [`PlasmaDbus`]; en las pruebas, un doble.
 pub trait Shell {
     fn evaluar(&self, script: &str) -> Resultado<String>;
@@ -115,13 +141,21 @@ pub fn id_de(escritorio: &Escritorio) -> Option<String> {
     Some(ruta.parent()?.file_name()?.to_string_lossy().into_owned())
 }
 
-fn grupo() -> Value {
-    json!(["Wallpaper", PLUGIN, "General"])
+/// Archivo y tipo de un `WallpaperSource` (`file:///…/scene.json+scene`).
+pub fn archivo_de(fuente: &str) -> Option<(PathBuf, String)> {
+    let (sin_tipo, tipo) = fuente.rsplit_once('+')?;
+    let ruta = sin_tipo
+        .strip_prefix("file://")
+        .or_else(|| sin_tipo.strip_prefix("file:"))?;
+    Some((PathBuf::from(decodificar(ruta)), tipo.to_owned()))
 }
+
+/// Cada escritorio se lee y se escribe en el grupo de su propio plugin.
+const GRUPO_JS: &str = "[\"Wallpaper\",d.wallpaperPlugin,\"General\"]";
 
 pub fn script_leer() -> String {
     format!(
-        "var G={};var r=[];desktops().forEach(function(d){{d.currentConfigGroup=G;r.push({{\
+        "var r=[];desktops().forEach(function(d){{d.currentConfigGroup={GRUPO_JS};r.push({{\
          id:d.id,pantalla:d.screen,plugin:d.wallpaperPlugin,\
          fuente:String(d.readConfig(\"WallpaperSource\",\"\")),\
          workshop:String(d.readConfig(\"WallpaperWorkShopId\",\"\")),\
@@ -130,24 +164,28 @@ pub fn script_leer() -> String {
          silencio:String(d.readConfig(\"MuteAudio\",true)),volumen:Number(d.readConfig(\"Volume\",100)),\
          extender:String(d.readConfig(\"SpanScreens\",false)),\
          tam:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).width,screenGeometry(d.screen).height]:null}})}});\
-         print(JSON.stringify(r));",
-        grupo()
+         print(JSON.stringify(r));"
     )
 }
 
-/// Escribe claves del plugin solo en los escritorios indicados que usan el plugin.
+/// Clave especial de [`script_escribir`]: cambia el plugin del escritorio antes de escribir.
+pub const CAMBIAR_PLUGIN: &str = "_plugin";
+
+/// Escribe claves solo en los escritorios indicados que usan uno de nuestros plugins (o que pasan
+/// a usarlo con [`CAMBIAR_PLUGIN`]), en el grupo de configuración de su plugin.
 pub fn script_escribir(cambios: &BTreeMap<i64, Value>) -> String {
     let datos: serde_json::Map<String, Value> = cambios
         .iter()
         .map(|(id, v)| (id.to_string(), v.clone()))
         .collect();
     format!(
-        "var G={};var C={};var n=0;desktops().forEach(function(d){{var c=C[String(d.id)];\
-         if(!c||d.wallpaperPlugin!=={})return;d.currentConfigGroup=G;\
-         for(var k in c){{d.writeConfig(k,c[k]);}}n++;}});print(n);",
-        grupo(),
+        "var P={};var C={};var n=0;desktops().forEach(function(d){{var c=C[String(d.id)];\
+         if(!c)return;var q=c[\"{CAMBIAR_PLUGIN}\"];\
+         if(q&&P.indexOf(q)>=0&&d.wallpaperPlugin!==q)d.wallpaperPlugin=q;\
+         if(P.indexOf(d.wallpaperPlugin)<0)return;d.currentConfigGroup={GRUPO_JS};\
+         for(var k in c){{if(k!==\"{CAMBIAR_PLUGIN}\")d.writeConfig(k,c[k]);}}n++;}});print(n);",
+        json!(PLUGINS),
         Value::Object(datos),
-        json!(PLUGIN)
     )
 }
 
@@ -302,15 +340,16 @@ impl<S: Shell> Plasma<S> {
         let con_plugin: Vec<Escritorio> = self
             .escritorios()?
             .into_iter()
-            .filter(|e| e.plugin == PLUGIN)
+            .filter(|e| es_nuestro(&e.plugin))
             .collect();
         if con_plugin.is_empty() {
             return Err(Error::usuario(
-                "ningún escritorio usa el fondo «Wallpaper Engine for Kde». Actívalo en \
-                 Configurar escritorio y fondo → Tipo de fondo.",
+                "ningún escritorio usa el fondo «Wallpaper Engine for Kde» ni el de Wallux. \
+                 Actívalo en Configurar escritorio y fondo → Tipo de fondo, o usa \
+                 «wallux motor wallux».",
             ));
         }
-        if modo_global_activo(&self.global_json) {
+        if con_plugin.iter().any(|e| e.plugin == PLUGIN) && modo_global_activo(&self.global_json) {
             return Err(Error::usuario(
                 "el «modo global» del plugin está activo y pisaría los cambios. Desactívalo \
                  en los ajustes del plugin.",
@@ -350,7 +389,7 @@ impl<S: Shell> Plasma<S> {
         Ok(self
             .escritorios()?
             .iter()
-            .filter(|e| e.plugin == PLUGIN)
+            .filter(|e| es_nuestro(&e.plugin))
             .filter_map(id_de)
             .collect())
     }
@@ -380,11 +419,45 @@ impl<S: Shell> Plasma<S> {
         self.shell.evaluar(&script_escribir(&cambios)).map(|_| ())
     }
 
+    /// Pasa los destinos al motor pedido conservando su fondo y sus ajustes (cada plugin guarda
+    /// los suyos en su propio grupo, así que se copian).
+    pub fn cambiar_motor(&self, motor: Motor, destinos: &[Escritorio]) -> Resultado<usize> {
+        let home = self.home.to_string_lossy();
+        let cambios: BTreeMap<i64, Value> = destinos
+            .iter()
+            .filter(|e| e.plugin != plugin_de(motor))
+            .map(|e| {
+                let mut valores = json!({
+                    CAMBIAR_PLUGIN: plugin_de(motor),
+                    "WallpaperSource": e.fuente.replace("$HOME", &home),
+                    "WallpaperWorkShopId": e.workshop_id,
+                    "RandomizeWallpaper": false,
+                });
+                if let (Some(a), Some(mapa)) = (&e.ajustes, valores.as_object_mut())
+                    && let Some(claves) = claves_de_ajustes(a).as_object()
+                {
+                    mapa.extend(claves.clone());
+                }
+                (e.id, valores)
+            })
+            .collect();
+        if !cambios.is_empty() {
+            self.shell.evaluar(&script_escribir(&cambios))?;
+        }
+        Ok(cambios.len())
+    }
+
+    /// Anota en el escritorio el nodo de `PipeWire` por el que `wallux-render` le manda la imagen.
+    pub fn anotar_nodo(&self, escritorio: i64, nodo: u32) -> Resultado<()> {
+        let cambios = BTreeMap::from([(escritorio, json!({ "NodeId": nodo }))]);
+        self.shell.evaluar(&script_escribir(&cambios)).map(|_| ())
+    }
+
     pub fn restaurar(&self, escritorios: &[Escritorio]) -> Resultado<()> {
         let home = self.home.to_string_lossy();
         let cambios: BTreeMap<i64, Value> = escritorios
             .iter()
-            .filter(|e| e.plugin == PLUGIN)
+            .filter(|e| es_nuestro(&e.plugin))
             .map(|e| {
                 // KDE guarda «file:$HOME/…» con expansión; al reescribirla se perdería la marca
                 // [$e], así que se expande aquí.
@@ -392,6 +465,7 @@ impl<S: Shell> Plasma<S> {
                     "WallpaperSource": e.fuente.replace("$HOME", &home),
                     "WallpaperWorkShopId": e.workshop_id,
                     "RandomizeWallpaper": e.aleatorio,
+                    CAMBIAR_PLUGIN: e.plugin,
                 });
                 if let (Some(a), Some(mapa)) = (&e.ajustes, valores.as_object_mut())
                     && let Some(claves) = claves_de_ajustes(a).as_object()
@@ -572,5 +646,60 @@ mod pruebas {
         std::fs::write(&archivo, r#"{"enabled": false}"#).unwrap();
         assert!(!modo_global_activo(&archivo));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn motor_cambia_el_plugin_y_copia_fondo_y_ajustes() {
+        let plasma = Plasma::nuevo(
+            ShellFalso::default(),
+            PathBuf::from("/no-existe"),
+            PathBuf::from("/home/u"),
+        );
+        let mut e = interpretar_escritorios(SALIDA).unwrap().remove(0);
+        e.ajustes = Some(AjustesPantalla::default());
+        assert_eq!(
+            plasma
+                .cambiar_motor(Motor::Plugin, std::slice::from_ref(&e))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            plasma
+                .cambiar_motor(Motor::Wallux, std::slice::from_ref(&e))
+                .unwrap(),
+            1
+        );
+        let scripts = plasma.shell.scripts.borrow();
+        assert_eq!(scripts.len(), 1);
+        assert!(
+            scripts[0].contains(r#""_plugin":"com.github.aluiscard.wallux""#),
+            "{}",
+            scripts[0]
+        );
+        assert!(scripts[0].contains("file:/home/u/x/1/scene.json+scene"));
+        assert!(scripts[0].contains(r#""DisplayMode":0"#));
+        drop(scripts);
+
+        plasma.restaurar(std::slice::from_ref(&e)).unwrap();
+        let ultimo = plasma.shell.scripts.borrow().last().unwrap().clone();
+        assert!(
+            ultimo.contains(&format!(r#""_plugin":"{PLUGIN}""#)),
+            "{ultimo}"
+        );
+        assert_eq!(motor_de(PLUGIN_WALLUX), Some(Motor::Wallux));
+        assert_eq!(Motor::desde_clave("WALLUX"), Some(Motor::Wallux));
+        assert!(es_nuestro(PLUGIN) && es_nuestro(PLUGIN_WALLUX) && !es_nuestro("org.kde.image"));
+    }
+
+    #[test]
+    fn archivo_de_la_fuente() {
+        assert_eq!(
+            archivo_de("file:///home/u/431960/2/mi%20escena.json+scene"),
+            Some((
+                PathBuf::from("/home/u/431960/2/mi escena.json"),
+                "scene".to_owned()
+            ))
+        );
+        assert_eq!(archivo_de("sin-tipo"), None);
     }
 }

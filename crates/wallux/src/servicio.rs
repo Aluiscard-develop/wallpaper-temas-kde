@@ -106,6 +106,7 @@ impl<S: Shell> Servicio<S> {
             Peticion::Estado => {}
             Peticion::Poner { fondo, pantalla } => self.poner(&fondo, pantalla, ahora)?,
             Peticion::Ajustar { pantalla, cambio } => self.ajustar(pantalla, &cambio)?,
+            Peticion::Motor { pantalla, motor } => self.motor(pantalla, motor)?,
             Peticion::Reproducir {
                 playlist,
                 origen,
@@ -162,7 +163,7 @@ impl<S: Shell> Servicio<S> {
         let escritorios = self.plasma.escritorios()?;
         let actual = escritorios
             .iter()
-            .filter(|e| e.plugin == kde::PLUGIN && pantalla.is_none_or(|p| e.pantalla == p))
+            .filter(|e| kde::es_nuestro(&e.plugin) && pantalla.is_none_or(|p| e.pantalla == p))
             .find_map(kde::id_de);
         if actual.is_none() || actual == self.ultimo {
             return Ok(());
@@ -206,7 +207,7 @@ impl<S: Shell> Servicio<S> {
         let escritorios = self.plasma.escritorios()?;
         self.ultimo = escritorios
             .iter()
-            .filter(|e| e.plugin == kde::PLUGIN)
+            .filter(|e| kde::es_nuestro(&e.plugin))
             .find_map(kde::id_de);
         Ok(())
     }
@@ -235,6 +236,14 @@ impl<S: Shell> Servicio<S> {
             self.estado.respaldo = Some(escritorios);
             self.guardar()?;
         }
+        Ok(())
+    }
+
+    /// Pasa las pantallas al motor pedido con el mismo fondo; `restaurar` devuelve el plugin.
+    fn motor(&mut self, pantalla: Option<i32>, motor: kde::Motor) -> Resultado<()> {
+        let destinos = self.plasma.destinos(pantalla)?;
+        self.respaldar()?;
+        self.plasma.cambiar_motor(motor, &destinos)?;
         Ok(())
     }
 
@@ -380,7 +389,7 @@ impl<S: Shell> Servicio<S> {
         self.estado.respaldo = None;
         self.ultimo = respaldo
             .iter()
-            .filter(|e| e.plugin == kde::PLUGIN)
+            .filter(|e| kde::es_nuestro(&e.plugin))
             .find_map(kde::id_de);
         self.guardar()
     }
