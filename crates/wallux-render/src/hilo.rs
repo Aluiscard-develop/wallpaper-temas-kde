@@ -152,8 +152,12 @@ pub fn ejecutar(
 
 fn pintar(gpu: &Gpu, a: &mut Activa) -> Option<Vec<u8>> {
     let t = a.inicio.elapsed().as_secs_f32();
-    a.escena
-        .pintar(gpu, &a.lienzo.vista, a.pedido.tam, a.pedido.encaje, t);
+    if !a
+        .escena
+        .pintar(gpu, &a.lienzo.vista, a.pedido.tam, a.pedido.encaje, t)
+    {
+        return None;
+    }
     match a.lienzo.leer(gpu) {
         Ok(rgba) => Some(rgba),
         Err(e) => {

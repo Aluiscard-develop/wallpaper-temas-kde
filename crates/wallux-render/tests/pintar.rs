@@ -53,7 +53,9 @@ fn pinta_capas_con_mezcla_por_alfa() {
     };
     let mut escena = EscenaGpu::subir(&gpu, escena_de_prueba());
     let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
-    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+    assert!(escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0));
+    // Escena quieta: el segundo cuadro no hace falta.
+    assert!(!escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 1.0));
     let rgba = lienzo.leer(&gpu).unwrap();
     let pixel = |x: usize, y: usize| {
         let i = (y * 100 + x) * 4;

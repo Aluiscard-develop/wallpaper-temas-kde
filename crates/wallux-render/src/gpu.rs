@@ -16,6 +16,7 @@ use crate::efectos::EfectosGpu;
 use crate::geometria::{Vista, esquinas};
 use crate::guiones::Guiones;
 use crate::particulas::ParticulasGpu;
+use escena::guion::Propiedad;
 
 /// Formato del lienzo: RGBA de 8 bits sin sRGB, porque WE mezcla en espacio gamma.
 pub const FORMATO: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -392,6 +393,8 @@ pub struct EscenaGpu {
     audio: Option<Arc<Audio>>,
     /// Segundo del último cuadro, para el `frametime` de los guiones.
     ultimo: f32,
+    /// Tamaño del último cuadro pintado; `None` = aún ninguno.
+    pintada: Option<[u32; 2]>,
 }
 
 impl EscenaGpu {
@@ -432,15 +435,23 @@ impl EscenaGpu {
             guiones,
             audio: None,
             ultimo: 0.0,
+            pintada: None,
         }
     }
 
     /// ¿Cambia con el tiempo? Si no, basta con pintarla una vez.
     pub fn animada(&self) -> bool {
+        self.continua() || self.guiones.is_some()
+    }
+
+    /// Cambia en cada cuadro (sin contar los guiones, que pueden quedarse quietos).
+    fn continua(&self) -> bool {
         self.escena.capas.iter().any(|c| c.textura.animada())
-            || self.capas.iter().any(|c| c.efectos.is_some())
+            || self
+                .capas
+                .iter()
+                .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::animados))
             || !self.particulas.is_empty()
-            || self.guiones.is_some()
     }
 
     /// Toma el audio del equipo para las escenas que reaccionan al sonido.
@@ -457,8 +468,11 @@ impl EscenaGpu {
     }
 
     /// Corre los guiones de SceneScript y aplica lo que cambien a las capas.
-    fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32, audio: &Espectro) {
-        let Some(g) = &mut self.guiones else { return };
+    /// Devuelve `true` si algo cambió.
+    fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32, audio: &Espectro) -> bool {
+        let Some(g) = &mut self.guiones else {
+            return false;
+        };
         let dt = (segundos - self.ultimo).max(0.0);
         self.ultimo = segundos;
         let cambios = g.cuadro(segundos, dt, hora_del_dia(), tam, audio);
@@ -466,9 +480,13 @@ impl EscenaGpu {
             eprintln!("wallux-render: {aviso}");
         }
         let mut rehacer = Vec::new();
+        let mut cambio_algo = false;
         for (i, propiedad, cambio) in cambios {
             if crate::guiones::aplicar(&mut self.escena.capas[i], propiedad, cambio) {
-                rehacer.push(i);
+                cambio_algo = true;
+                if propiedad == Propiedad::Texto {
+                    rehacer.push(i);
+                }
             }
         }
         rehacer.dedup();
@@ -486,9 +504,11 @@ impl EscenaGpu {
                 Err(e) => eprintln!("wallux-render: texto de «{}»: {e}", capa.nombre),
             }
         }
+        cambio_algo
     }
 
     /// Pinta la escena en `destino` (de tamaño `tam`) en el segundo `t`. No espera a la GPU.
+    /// Devuelve `false` si no hizo falta pintar porque nada cambió desde el último cuadro.
     pub fn pintar(
         &mut self,
         gpu: &Gpu,
@@ -496,9 +516,14 @@ impl EscenaGpu {
         tam: [u32; 2],
         encaje: Encaje,
         segundos: f32,
-    ) {
+    ) -> bool {
         let audio = self.audio.as_ref().map(|a| a.leer()).unwrap_or_default();
-        self.guiones(gpu, tam, segundos, &audio);
+        let cambio = self.guiones(gpu, tam, segundos, &audio);
+        // Un reloj solo cambia una vez por minuto: si nada se movió, ni se pinta ni se envía.
+        if !cambio && !self.continua() && self.pintada == Some(tam) {
+            return false;
+        }
+        self.pintada = Some(tam);
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
         let mut imagenes = Vec::with_capacity(self.capas.len());
@@ -581,6 +606,7 @@ impl EscenaGpu {
             b.pintar(&mut codificador, destino);
         }
         gpu.cola.submit([codificador.finish()]);
+        true
     }
 }
 

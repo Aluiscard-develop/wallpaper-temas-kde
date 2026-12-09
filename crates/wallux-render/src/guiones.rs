@@ -265,26 +265,27 @@ fn convertir(v: &Value<'_>) -> Result<Option<Cambio>, String> {
     Ok(None)
 }
 
-/// Aplica un cambio a la capa. Devuelve `true` si hay que volver a rasterizar su texto.
+/// Aplica un cambio a la capa. Devuelve `true` si algo cambió (en el texto, hay que volver a
+/// rasterizarlo).
 pub fn aplicar(capa: &mut Capa, propiedad: Propiedad, cambio: Cambio) -> bool {
-    match (propiedad, cambio) {
-        (Propiedad::Texto, Cambio::Texto(t)) => {
-            if let Some(vivo) = capa.texto.as_mut()
-                && vivo.valor != t
-            {
-                vivo.valor = t;
-                return true;
-            }
-        }
-        (Propiedad::Origen, Cambio::Vector([x, y, _])) => capa.centro = [x, y],
-        (Propiedad::Escala, Cambio::Vector([x, y, _])) => capa.escala = [x, y],
-        (Propiedad::Angulos, Cambio::Vector([_, _, z])) => capa.angulo = z.to_radians(),
-        (Propiedad::Color, Cambio::Vector(c)) => capa.color = c,
-        (Propiedad::Alfa, Cambio::Numero(a)) => capa.alfa = a.clamp(0.0, 1.0),
-        (Propiedad::Visible, Cambio::Booleano(v)) => capa.visible = v,
-        _ => {}
+    fn poner<T: PartialEq>(campo: &mut T, valor: T) -> bool {
+        let distinto = *campo != valor;
+        *campo = valor;
+        distinto
     }
-    false
+    match (propiedad, cambio) {
+        (Propiedad::Texto, Cambio::Texto(t)) => capa
+            .texto
+            .as_mut()
+            .is_some_and(|vivo| poner(&mut vivo.valor, t)),
+        (Propiedad::Origen, Cambio::Vector([x, y, _])) => poner(&mut capa.centro, [x, y]),
+        (Propiedad::Escala, Cambio::Vector([x, y, _])) => poner(&mut capa.escala, [x, y]),
+        (Propiedad::Angulos, Cambio::Vector([_, _, z])) => poner(&mut capa.angulo, z.to_radians()),
+        (Propiedad::Color, Cambio::Vector(c)) => poner(&mut capa.color, c),
+        (Propiedad::Alfa, Cambio::Numero(a)) => poner(&mut capa.alfa, a.clamp(0.0, 1.0)),
+        (Propiedad::Visible, Cambio::Booleano(v)) => poner(&mut capa.visible, v),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

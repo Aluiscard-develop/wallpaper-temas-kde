@@ -500,6 +500,13 @@ impl EfectosGpu {
         })
     }
 
+    /// Si cambian con el tiempo (algún pase lee la hora, el tiempo o el audio).
+    pub fn animados(&self) -> bool {
+        self.pases
+            .iter()
+            .any(|p| matches!(p, PasoGpu::Shader(p) if !p.dinamicos.is_empty()))
+    }
+
     /// Si algún pase lee el espectro de audio.
     pub fn usa_audio(&self) -> bool {
         self.pases.iter().any(|p| {
