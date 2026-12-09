@@ -269,7 +269,7 @@ mod pruebas {
 
     #[test]
     fn ida_y_vuelta_por_disco() {
-        let dir = std::env::temp_dir().join(format!("wegestor-propias-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-propias-{}", std::process::id()));
         let ruta = dir.join("playlists.toml");
         assert_eq!(Propias::leer(&ruta).unwrap(), Propias::default());
         let mut p = Propias::default();

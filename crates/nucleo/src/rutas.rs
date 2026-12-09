@@ -34,15 +34,18 @@ impl Rutas {
         let estado = var("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state"));
         let cache = var("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
         let runtime = var("XDG_RUNTIME_DIR").unwrap_or_else(std::env::temp_dir);
-        let config = config_usuario.join("wegestor");
-        let steam = var("WEGESTOR_STEAM")
+        for base in [&config_usuario, &estado, &cache] {
+            migrar_nombre_antiguo(base);
+        }
+        let config = config_usuario.join("wallux");
+        let steam = var("WALLUX_STEAM")
             .or_else(|| steam_de_config(&config.join("config.toml"), &home))
             .unwrap_or_else(|| home.join(".local/share/Steam"));
         Self {
             steam,
             config,
-            estado: estado.join("wegestor"),
-            cache: cache.join("wegestor"),
+            estado: estado.join("wallux"),
+            cache: cache.join("wallux"),
             runtime,
             config_usuario,
         }
@@ -83,7 +86,7 @@ impl Rutas {
     }
 
     pub fn socket(&self) -> PathBuf {
-        self.runtime.join("wegestor.sock")
+        self.runtime.join("wallux.sock")
     }
 
     pub fn global_del_plugin(&self) -> PathBuf {
@@ -121,7 +124,7 @@ mod pruebas {
 
     #[test]
     fn steam_desde_config_toml() {
-        let dir = std::env::temp_dir().join(format!("wegestor-rutas-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-rutas-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let archivo = dir.join("config.toml");
         std::fs::write(&archivo, "steam = \"~/OtroSteam\"\n").unwrap();
@@ -130,5 +133,37 @@ mod pruebas {
             Some(PathBuf::from("/h/OtroSteam"))
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// La app se llamaba `wegestor`: si su carpeta existe y la de `wallux` no, se renombra (playlists
+/// propias, ocultos, respaldo del escritorio y miniaturas siguen igual).
+fn migrar_nombre_antiguo(base: &Path) {
+    let (antigua, nueva) = (base.join("wegestor"), base.join("wallux"));
+    if antigua.is_dir() && !nueva.exists() {
+        let _ = std::fs::rename(antigua, nueva);
+    }
+}
+
+#[cfg(test)]
+mod pruebas_migracion {
+    use super::*;
+
+    #[test]
+    fn la_carpeta_antigua_pasa_a_wallux_sin_pisar_la_nueva() {
+        let base = std::env::temp_dir().join(format!("wallux-migra-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("wegestor")).unwrap();
+        std::fs::write(base.join("wegestor/playlists.toml"), "x").unwrap();
+        migrar_nombre_antiguo(&base);
+        assert!(base.join("wallux/playlists.toml").exists());
+        assert!(!base.join("wegestor").exists());
+
+        std::fs::create_dir_all(base.join("wegestor")).unwrap();
+        migrar_nombre_antiguo(&base);
+        assert!(
+            base.join("wegestor").exists(),
+            "si ya hay carpeta nueva no se toca nada"
+        );
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Selector de fondos
-GenericName=Selector de fondos de Wallpaper Engine
+Name=Wallux: selector
+GenericName=Selector de fondos
 Comment=Elegir con el teclado el fondo de la pantalla activa
-Exec=@BIN@/wegestor-ventana --selector
+Exec=@BIN@/wallux-ventana --selector
 Icon=@ICONO@
 Terminal=false
 Categories=Utility;DesktopSettings;

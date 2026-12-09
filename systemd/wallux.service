@@ -1,10 +1,10 @@
 [Unit]
-Description=Rotador de fondos de Wallpaper Engine (wegestor)
+Description=Rotador de fondos de Wallpaper Engine (wallux)
 PartOf=graphical-session.target
 After=plasma-plasmashell.service
 
 [Service]
-ExecStart=%h/.local/bin/wegestor rotador
+ExecStart=%h/.local/bin/wallux rotador
 Restart=on-failure
 RestartSec=5
 

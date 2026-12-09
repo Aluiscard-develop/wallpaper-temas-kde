@@ -1,6 +1,6 @@
-# Gestor de Wallpaper Engine para Linux — Visión y principios
+# Wallux — Visión y principios
 
-> Nombre provisional del programa: `wegestor` (P-01). Sustituye a la versión Python «temas»
+> El programa se llama **Wallux** (`wallux`; antes `wegestor`, P-01). Sustituye a la versión Python «temas»
 > (hitos 0–7, ver [ADR 0002](adr/0002-reescribir-en-rust-como-gestor.md)).
 
 ## Problema
@@ -34,13 +34,14 @@ mínimo en segundo plano:
 ## Principios
 
 1. **Los archivos de Wallpaper Engine son de solo lectura.** Nunca se escribe en `config.json` ni en
-   `project.json`. Las playlists propias viven en la config de `wegestor`. Única excepción,
+   `project.json`. Las playlists propias viven en la config de `wallux`. Única excepción,
    pedida por el usuario: **desinstalar** un fondo. Los del Workshop los borra Steam al
-   desuscribirse (wegestor solo abre su página y los oculta); un proyecto propio va a la
-   **papelera** tras confirmarlo. Los que trae Wallpaper Engine no se tocan.
-2. **El fondo lo pinta el plugin.** `wegestor` solo cambia su configuración por la API de scripting
+   desuscribirse (wallux solo abre su página y los oculta); un proyecto propio va a la
+   **papelera** tras confirmarlo. Los que trae Wallpaper Engine solo se ocultan; sus
+   archivos no se tocan.
+2. **El fondo lo pinta el plugin.** `wallux` solo cambia su configuración por la API de scripting
    de Plasma; nada de parches al plugin.
-3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wegestor restaurar` la
+3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wallux restaurar` la
    devuelve tal cual (fondo, rotación al azar). `detener` solo para la playlist.
 4. **Consumo mínimo.** Sin red, sin telemetría. Objetivos medibles, cumplidos en R8 (ver
    `estado-implementacion.md`): rotador < 5 MB de RSS y ~0 % de CPU en reposo; ventana < 100 MB con

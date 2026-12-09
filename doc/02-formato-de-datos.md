@@ -2,7 +2,7 @@
 
 ## Playlists propias
 
-`~/.config/wegestor/playlists.toml`. Las crea y edita la ventana; también se pueden escribir a mano.
+`~/.config/wallux/playlists.toml`. Las crea y edita la ventana; también se pueden escribir a mano.
 
 ```toml
 [[playlist]]
@@ -21,18 +21,18 @@ Reglas:
 
 ## Configuración
 
-`~/.config/wegestor/config.toml`, todo opcional:
+`~/.config/wallux/config.toml`, todo opcional:
 
 ```toml
-steam = "~/.local/share/Steam"   # o WEGESTOR_STEAM
+steam = "~/.local/share/Steam"   # o WALLUX_STEAM
 pantallas = "todas"              # todas | 0 | 1 …  (dónde pone el fondo por defecto)
 ```
 
 ## Fondos ocultos
 
-`~/.config/wegestor/ocultos.toml`: fondos del Workshop que desinstalaste y que Steam aún no ha
-borrado. No salen en la biblioteca, el selector ni las playlists. Cuando la carpeta desaparece, el
-id se borra solo de la lista. `wegestor mostrar <id>` lo devuelve.
+`~/.config/wallux/ocultos.toml`: fondos del Workshop que desinstalaste y que Steam aún no ha
+borrado, y fondos incluidos con Wallpaper Engine que ocultaste. No salen en la biblioteca, el selector ni las playlists. Cuando la carpeta desaparece, el
+id se borra solo de la lista. `wallux mostrar <id>` lo devuelve.
 
 ```toml
 ocultos = ["2799397646"]
@@ -40,12 +40,12 @@ ocultos = ["2799397646"]
 
 ## Estado del rotador
 
-`~/.local/state/wegestor/estado.json`. Interno: playlist en curso, posición, historial y la copia de
+`~/.local/state/wallux/estado.json`. Interno: playlist en curso, posición, historial y la copia de
 la configuración del plugin para restaurar. No se edita a mano.
 
 ## Protocolo del socket
 
-`$XDG_RUNTIME_DIR/wegestor.sock`, un objeto JSON por línea.
+`$XDG_RUNTIME_DIR/wallux.sock`, un objeto JSON por línea.
 
 - Petición: `{"id": 1, "accion": "reproducir", "playlist": "Noches", "origen": "propia"}`
 - Respuesta: `{"id": 1, "ok": true, "datos": {...}}` o `{"id": 1, "ok": false, "error": "..."}`

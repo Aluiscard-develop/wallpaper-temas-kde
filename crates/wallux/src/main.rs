@@ -1,4 +1,4 @@
-//! `wegestor`: CLI y rotador.
+//! `wallux`: CLI y rotador.
 
 use std::process::ExitCode;
 
@@ -11,46 +11,46 @@ use nucleo::reproductor::Xorshift;
 use nucleo::rutas::Rutas;
 use nucleo::we::{Ajustes, Orden, Tipo};
 use nucleo::{Error, Resultado};
-use wegestor::{Servicio, cliente, rotador, segundos_monotonos, semilla};
+use wallux::{Servicio, cliente, rotador, segundos_monotonos, semilla};
 
 const AYUDA: &str = "\
-wegestor — gestor ligero de Wallpaper Engine para KDE Plasma 6
+wallux — gestor ligero de Wallpaper Engine para KDE Plasma 6
 
 Biblioteca:
-  wegestor fondos [--buscar TEXTO] [--tipo scene|video|web] [--etiqueta E]...
-  wegestor playlists [-d]
-  wegestor poner <id> [--pantalla N]        pone un fondo (todas las pantallas por defecto)
-  wegestor restaurar                         vuelve al fondo y ajustes de antes de usar wegestor
-  wegestor desinstalar <id> [--si]           Workshop: lo oculta y abre Steam para desuscribirte;
+  wallux fondos [--buscar TEXTO] [--tipo scene|video|web] [--etiqueta E]...
+  wallux playlists [-d]
+  wallux poner <id> [--pantalla N]        pone un fondo (todas las pantallas por defecto)
+  wallux restaurar                         vuelve al fondo y ajustes de antes de usar wallux
+  wallux desinstalar <id> [--si]           Workshop: lo oculta y abre Steam para desuscribirte;
                                              proyecto propio: a la papelera (pide --si)
-  wegestor mostrar <id>                      vuelve a mostrar un fondo oculto
+  wallux mostrar <id>                      vuelve a mostrar un fondo oculto
 
 Playlists (necesitan el rotador en marcha):
-  wegestor reproducir <playlist> [--we|--propia] [--pantalla N]
-  wegestor siguiente | anterior | detener | estado
-  wegestor ir <id>                           salta a un fondo de la playlist en curso
+  wallux reproducir <playlist> [--we|--propia] [--pantalla N]
+  wallux siguiente | anterior | detener | estado
+  wallux ir <id>                           salta a un fondo de la playlist en curso
 
 Playlists propias:
-  wegestor propia crear <nombre>
-  wegestor propia borrar <nombre>
-  wegestor propia renombrar <nombre> <nuevo>
-  wegestor propia anadir <nombre> <id>...
-  wegestor propia quitar <nombre> <id>
-  wegestor propia ajustar <nombre> [--intervalo MIN] [--orden aleatorio|secuencial]
+  wallux propia crear <nombre>
+  wallux propia borrar <nombre>
+  wallux propia renombrar <nombre> <nuevo>
+  wallux propia anadir <nombre> <id>...
+  wallux propia quitar <nombre> <id>
+  wallux propia ajustar <nombre> [--intervalo MIN] [--orden aleatorio|secuencial]
 
-  wegestor rotador                           proceso residente (lo arranca systemd)
-  wegestor --version
+  wallux rotador                           proceso residente (lo arranca systemd)
+  wallux --version
 ";
 
 fn main() -> ExitCode {
     match ejecutar() {
         Ok(()) => ExitCode::SUCCESS,
         Err(Error::Usuario(texto)) => {
-            eprintln!("wegestor: {texto}");
+            eprintln!("wallux: {texto}");
             ExitCode::from(2)
         }
         Err(Error::Sistema(texto)) => {
-            eprintln!("wegestor: error: {texto}");
+            eprintln!("wallux: error: {texto}");
             ExitCode::from(3)
         }
     }
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
 
 #[allow(clippy::needless_pass_by_value)] // map_err entrega el error por valor
 fn error_args(e: lexopt::Error) -> Error {
-    Error::usuario(format!("{e} (mira: wegestor --ayuda)"))
+    Error::usuario(format!("{e} (mira: wallux --ayuda)"))
 }
 
 fn plasma_en(rutas: &Rutas) -> Plasma<PlasmaDbus> {
@@ -88,7 +88,7 @@ fn pedir_o_local(rutas: &Rutas, peticion: Peticion) -> Resultado<EstadoRotador> 
 fn pedir_rotador(rutas: &Rutas, peticion: Peticion) -> Resultado<EstadoRotador> {
     cliente::pedir(&rutas.socket(), peticion)?.ok_or_else(|| {
         Error::usuario(
-            "el rotador no está en marcha: systemctl --user start wegestor (o: wegestor rotador)",
+            "el rotador no está en marcha: systemctl --user start wallux (o: wallux rotador)",
         )
     })
 }
@@ -149,7 +149,7 @@ fn ejecutar() -> Resultado<()> {
     };
     let orden = match primero {
         Long("version") | Short('V') => {
-            println!("wegestor {}", env!("CARGO_PKG_VERSION"));
+            println!("wallux {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         Long("ayuda" | "help") | Short('h') => {
@@ -171,7 +171,7 @@ fn ejecutar() -> Resultado<()> {
         "desinstalar" => desinstalar(&rutas, &mut args),
         "mostrar" => {
             let id = texto(&mut args)?;
-            wegestor::desinstalar::mostrar(&rutas, &id)?;
+            wallux::desinstalar::mostrar(&rutas, &id)?;
             let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
             println!("El fondo {id} vuelve a verse.");
             Ok(())
@@ -209,14 +209,11 @@ fn ejecutar() -> Resultado<()> {
         "propia" => propia(&rutas, &mut args),
         "rotador" => sin_argumentos(&mut args, || {
             let escucha = rotador::abrir_socket(&rutas.socket())?;
-            eprintln!(
-                "wegestor rotador escuchando en {}",
-                rutas.socket().display()
-            );
+            eprintln!("wallux rotador escuchando en {}", rutas.socket().display());
             rotador::ejecutar(servicio(&rutas), escucha)
         }),
         otra => Err(Error::usuario(format!(
-            "orden desconocida «{otra}» (mira: wegestor --ayuda)"
+            "orden desconocida «{otra}» (mira: wallux --ayuda)"
         ))),
     }
 }
@@ -282,7 +279,7 @@ fn playlists(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     }
     if s.playlists().is_empty() {
         println!(
-            "No hay playlists. Créalas en Wallpaper Engine o con: wegestor propia crear <nombre>"
+            "No hay playlists. Créalas en Wallpaper Engine o con: wallux propia crear <nombre>"
         );
     }
     for p in s.playlists() {
@@ -368,7 +365,7 @@ fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
         }
         _ => {
             return Err(Error::usuario(
-                "uso: wegestor propia crear|borrar|renombrar|anadir|quitar|ajustar … (mira: wegestor --ayuda)",
+                "uso: wallux propia crear|borrar|renombrar|anadir|quitar|ajustar … (mira: wallux --ayuda)",
             ));
         }
     }
@@ -410,12 +407,12 @@ fn desinstalar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     }
     let id = id.ok_or_else(|| Error::usuario("falta el id del fondo"))?;
     let puestos = plasma_en(rutas).fondos_puestos()?;
-    let hecho = wegestor::desinstalar::desinstalar(
+    let hecho = wallux::desinstalar::desinstalar(
         rutas,
         &id,
         &puestos,
         si,
-        &wegestor::desinstalar::SistemaReal,
+        &wallux::desinstalar::SistemaReal,
     )
     .map_err(|e| match e {
         Error::Usuario(t) if t.contains("papelera") => {

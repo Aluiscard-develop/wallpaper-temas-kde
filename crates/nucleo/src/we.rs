@@ -131,9 +131,27 @@ pub fn ruta_de_wallpaper_engine(item: &str) -> Option<PathBuf> {
 
 /// Construye un fondo desde el contenido de `project.json`; `None` si no se puede poner
 /// (tipo `application`, sin archivo…).
+/// Tipo deducido de la extensión del archivo principal, para los `project.json` sin `type`.
+fn tipo_por_archivo(archivo: &str) -> Option<Tipo> {
+    let extension = Path::new(archivo)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "json" => Some(Tipo::Scene),
+        "html" | "htm" => Some(Tipo::Web),
+        "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" => Some(Tipo::Video),
+        _ => None,
+    }
+}
+
 pub fn interpretar_proyecto(carpeta: &Path, datos: &Value) -> Option<Fondo> {
-    let tipo = Tipo::desde_clave(datos.get("type")?.as_str()?)?;
     let archivo = datos.get("file")?.as_str().filter(|a| !a.is_empty())?;
+    let tipo = match datos.get("type").and_then(Value::as_str) {
+        Some(clave) => Tipo::desde_clave(clave)?,
+        // Algunos de los que trae Wallpaper Engine (Audiophile, Techno) no dicen su tipo.
+        None => tipo_por_archivo(archivo)?,
+    };
     let id = carpeta.file_name()?.to_string_lossy().into_owned();
     let titulo = datos
         .get("title")
@@ -251,7 +269,7 @@ pub fn leer_playlists(config_we: &Path) -> Resultado<Vec<PlaylistWe>> {
     if !config_we.is_file() {
         return Err(Error::usuario(format!(
             "no encuentro {}. ¿Está instalado Wallpaper Engine en Steam? \
-             Puedes indicar otra carpeta de Steam con WEGESTOR_STEAM o en config.toml.",
+             Puedes indicar otra carpeta de Steam con WALLUX_STEAM o en config.toml.",
             config_we.display()
         )));
     }
@@ -350,6 +368,25 @@ impl Biblioteca {
             cuenta.into_iter().map(|(e, n)| (e.to_owned(), n)).collect();
         lista.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         lista
+    }
+}
+
+#[cfg(test)]
+mod pruebas_tipo {
+    use super::*;
+
+    #[test]
+    fn sin_type_se_deduce_por_el_archivo() {
+        let tipo = |archivo: &str| {
+            interpretar_proyecto(Path::new("/w/a"), &serde_json::json!({"file": archivo}))
+                .map(|f| f.tipo)
+        };
+        assert_eq!(tipo("audiophile.json"), Some(Tipo::Scene));
+        assert_eq!(tipo("index.HTML"), Some(Tipo::Web));
+        assert_eq!(tipo("clip.webm"), Some(Tipo::Video));
+        assert_eq!(tipo("programa.exe"), None);
+        let raro = serde_json::json!({"file": "a.json", "type": "application"});
+        assert!(interpretar_proyecto(Path::new("/w/a"), &raro).is_none());
     }
 }
 

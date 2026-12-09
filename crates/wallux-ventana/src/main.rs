@@ -1,4 +1,4 @@
-//! `wegestor-ventana`: abre la ventana del gestor, o con `--selector` el selector a pantalla
+//! `wallux-ventana`: abre la ventana del gestor, o con `--selector` el selector a pantalla
 //! completa pensado para un atajo de teclado.
 
 use std::rc::Rc;
@@ -6,11 +6,11 @@ use std::rc::Rc;
 use kde::PlasmaDbus;
 use nucleo::rutas::Rutas;
 use slint::ComponentHandle;
-use wegestor_ventana::{Opciones, OpcionesSelector, montar, montar_selector};
+use wallux_ventana::{Opciones, OpcionesSelector, montar, montar_selector};
 
 const AYUDA: &str = "\
-wegestor-ventana                      abre el gestor de fondos
-wegestor-ventana --selector [--pantalla N]
+wallux-ventana                      abre el gestor de fondos
+wallux-ventana --selector [--pantalla N]
                                       selector a pantalla completa para la pantalla activa
 ";
 
@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .select();
     }
     let rutas = Rutas::desde_entorno();
-    let shell: wegestor_ventana::Fabrica = Rc::new(|| Box::new(PlasmaDbus));
+    let shell: wallux_ventana::Fabrica = Rc::new(|| Box::new(PlasmaDbus));
 
     if selector {
         let ui = montar_selector(OpcionesSelector {
@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rutas,
         shell,
         miniaturas: true,
-        sistema: Rc::new(wegestor::desinstalar::SistemaReal),
+        sistema: Rc::new(wallux::desinstalar::SistemaReal),
     })?;
     ventana.run()?;
     Ok(())

@@ -55,19 +55,19 @@ Se cambia con el scripting de Plasma (ADR 0001), por D-Bus:
   se restaura al detener.
 - `readConfig` puede devolver `$HOME` literal: se expande al restaurar.
 - Con el **modo global** del plugin (`~/.config/wekde/global.json`, `enabled: true`) las escrituras
-  por escritorio no mandan: `wegestor` avisa y no toca nada.
+  por escritorio no mandan: `wallux` avisa y no toca nada.
 - El script lleva los datos como JSON embebido, nunca texto del usuario interpolado.
 
 ## 3. Diseño
 
 ```
-              ┌──────────────── wegestor-ventana (Slint) ───────────────┐
+              ┌──────────────── wallux-ventana (Slint) ───────────────┐
               │ rejilla de fondos · búsqueda/filtros · playlists        │  se abre y se cierra
               └───────────────┬──────────────────────────────────────────┘
                               │ JSON por línea, socket Unix
- wegestor (CLI) ─────────────►│ $XDG_RUNTIME_DIR/wegestor.sock
+ wallux (CLI) ─────────────►│ $XDG_RUNTIME_DIR/wallux.sock
                               ▼
-                     wegestor rotador (residente, sin GUI)
+                     wallux rotador (residente, sin GUI)
                               │ zbus: evaluateScript
                               ▼
                  plasmashell → wallpaper-engine-kde-plugin
@@ -79,8 +79,8 @@ Se cambia con el scripting de Plasma (ADR 0001), por D-Bus:
 |---|---|---|
 | `nucleo` | Leer `config.json`/`project.json`, biblioteca, filtros, orden de reproducción, playlists propias, protocolo del socket. **Puro**: sin procesos, sin D-Bus | `serde`, `serde_json`, `toml` |
 | `kde` | `Plasma`: escritorios, poner fondo, copia y restauración; detrás de un trait para probar con dobles | `nucleo`, `zbus` |
-| `wegestor` | Binario: CLI y rotador (`wegestor rotador`) | `nucleo`, `kde` |
-| `wegestor-ventana` | Binario Slint: la ventana | `nucleo`, `slint`, `image` |
+| `wallux` | Binario: CLI y rotador (`wallux rotador`) | `nucleo`, `kde` |
+| `wallux-ventana` | Binario Slint: la ventana | `nucleo`, `slint`, `image` |
 
 Dos binarios para que el rotador no cargue nada de la interfaz.
 
@@ -89,9 +89,9 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
 - Un hilo, sin runtime async propio: espera al siguiente cambio o a un mensaje del socket
   (lo que llegue antes).
 - Estado (`playlist`, posición, historial, copia del plugin) en
-  `~/.local/state/wegestor/estado.json`: tras reiniciar, retoma la playlist.
+  `~/.local/state/wallux/estado.json`: tras reiniciar, retoma la playlist.
 - Cada pocos segundos lee `WallpaperWorkShopId`: si cambió a mano, lo anota y sigue desde ahí.
-- Servicio de usuario de systemd (`wegestor.service`) atado a `graphical-session.target`.
+- Servicio de usuario de systemd (`wallux.service`) atado a `graphical-session.target`.
 - zbus 6 no tiene API bloqueante: `zbus::block_on` con una conexión por llamada. Medido: el rotador
   ocupa 4,3 MB con 2 hilos.
 
@@ -99,7 +99,7 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
 
 - Slint con renderizador por software: 50 MB frente a 256 MB + VRAM con femtovg (medido).
 - Miniaturas: primer fotograma de la vista previa reducido a 192 px y guardado en
-  `~/.cache/wegestor/miniaturas/<id>-<mtime>.png`; se decodifican con el crate `image` y
+  `~/.cache/wallux/miniaturas/<id>-<mtime>.png`; se decodifican con el crate `image` y
   se pasan a Slint como píxeles. Se generan en un hilo aparte.
 - `ListView` de Slint solo crea las filas visibles; la rejilla se monta como filas de N tarjetas.
 - Habla con el rotador por el socket; si no está, poner un fondo suelto funciona igual (llama a
@@ -107,30 +107,31 @@ Dos binarios para que el rotador no cargue nada de la interfaz.
 
 ### Desinstalar
 
-`wegestor::desinstalar` mira de qué carpeta viene el fondo (`nucleo::desinstalar::procedencia`):
+`wallux::desinstalar` mira de qué carpeta viene el fondo (`nucleo::desinstalar::procedencia`):
 - **Workshop**: se añade a `ocultos.toml` y se abre `steam://url/CommunityFilePage/<id>` con
   `xdg-open`. Borrar la carpeta no sirve: Steam la vuelve a descargar mientras sigas suscrito.
 - **Proyecto propio** (`projects/myprojects`): `gio trash` (o `kioclient move … trash:/`), solo con
   confirmación (`--si` en la CLI, segundo clic en la ventana).
-- **Incluido** (`projects/defaultprojects`): no se permite.
+- **Incluido** (`projects/defaultprojects`): solo se añade a `ocultos.toml`; sus archivos no se
+  tocan. Como su carpeta nunca desaparece, sigue oculto hasta `wallux mostrar <id>`.
 
 No se desinstala un fondo que esté puesto en alguna pantalla. Abrir Steam y la papelera van tras
 el trait `Sistema`, así las pruebas no tocan nada real.
 
 ### Selector (atajo de teclado)
 
-`wegestor-ventana --selector` abre a pantalla completa un carrusel de tarjetas inclinadas: el fondo
+`wallux-ventana --selector` abre a pantalla completa un carrusel de tarjetas inclinadas: el fondo
 elegido en grande y los vecinos a los lados. El renderizador por software de Slint no admite
 transformaciones, así que el paralelogramo se recorta en la propia imagen (alfa) al generar la
 miniatura, en `miniaturas/inclinadas/`; solo se cargan las ~19 tarjetas cercanas al centro. Para saber la **pantalla activa** se cruzan tres fuentes por posición:
 `org.kde.KWin.activeOutputName` (D-Bus) da la salida con el foco, `kscreen-doctor -j` su posición,
 y `screenGeometry(i)` en el scripting de Plasma la de cada pantalla. Si falla, actúa en todas.
-El atajo es un servicio de kglobalaccel (`[services][wegestor-selector.desktop] _launch`), que
+El atajo es un servicio de kglobalaccel (`[services][wallux-selector.desktop] _launch`), que
 lanza el `.desktop` al pulsarlo.
 
 ### Playlists propias
 
-`~/.config/wegestor/playlists.toml`, formato en [`02-formato-de-datos.md`](02-formato-de-datos.md).
+`~/.config/wallux/playlists.toml`, formato en [`02-formato-de-datos.md`](02-formato-de-datos.md).
 En la ventana se muestran junto a las de Wallpaper Engine, marcadas como de solo lectura estas.
 
 ## Fuentes

@@ -463,7 +463,7 @@ mod pruebas {
 
     #[test]
     fn modo_global() {
-        let dir = std::env::temp_dir().join(format!("wegestor-kde-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-kde-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let archivo = dir.join("global.json");
         std::fs::write(&archivo, r#"{"enabled": true}"#).unwrap();

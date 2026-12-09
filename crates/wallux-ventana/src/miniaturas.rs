@@ -111,7 +111,7 @@ mod pruebas {
 
     #[test]
     fn genera_y_reutiliza_la_cache() {
-        let dir = std::env::temp_dir().join(format!("wegestor-mini-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-mini-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let previa = dir.join("p.png");
         RgbaImage::from_pixel(400, 200, image::Rgba([200, 10, 10, 255]))

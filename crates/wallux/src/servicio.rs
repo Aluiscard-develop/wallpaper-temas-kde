@@ -222,7 +222,7 @@ impl<S: Shell> Servicio<S> {
     fn requiere_en_curso(&self) -> Resultado<&EnCurso> {
         self.en_curso.as_ref().ok_or_else(|| {
             Error::usuario(
-                "no se está reproduciendo ninguna playlist (usa: wegestor reproducir <playlist>)",
+                "no se está reproduciendo ninguna playlist (usa: wallux reproducir <playlist>)",
             )
         })
     }
@@ -313,7 +313,7 @@ impl<S: Shell> Servicio<S> {
         let azar = &mut *self.azar;
         let en_curso = self.en_curso.as_mut().ok_or_else(|| {
             Error::usuario(
-                "no se está reproduciendo ninguna playlist (usa: wegestor reproducir <playlist>)",
+                "no se está reproduciendo ninguna playlist (usa: wallux reproducir <playlist>)",
             )
         })?;
         let id = paso(&mut en_curso.reproductor, azar);

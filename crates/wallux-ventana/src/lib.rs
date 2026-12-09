@@ -24,8 +24,8 @@ use nucleo::{Error, Resultado};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
-use wegestor::desinstalar::{self, Sistema};
-use wegestor::{Servicio, cliente, segundos_monotonos, semilla};
+use wallux::desinstalar::{self, Sistema};
+use wallux::{Servicio, cliente, segundos_monotonos, semilla};
 
 #[allow(unsafe_code, clippy::all, clippy::pedantic)] // código generado por Slint
 mod interfaz {
@@ -399,7 +399,7 @@ fn cargar_miniaturas(ui: &Ventana, pendientes: Vec<(String, PathBuf)>, cache: Pa
 
 fn iniciar_rotador() -> Resultado<String> {
     let systemd = std::process::Command::new("systemctl")
-        .args(["--user", "start", "wegestor.service"])
+        .args(["--user", "start", "wallux.service"])
         .stderr(std::process::Stdio::null())
         .status();
     if systemd.is_ok_and(|s| s.success()) {
@@ -407,10 +407,10 @@ fn iniciar_rotador() -> Resultado<String> {
     }
     let junto = std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|p| p.join("wegestor")));
+        .and_then(|e| e.parent().map(|p| p.join("wallux")));
     let programa = junto
         .filter(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("wegestor"));
+        .unwrap_or_else(|| PathBuf::from("wallux"));
     std::process::Command::new(programa)
         .arg("rotador")
         .stdin(std::process::Stdio::null())
@@ -759,7 +759,7 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         mostrar(
             &ui,
             Err(Error::usuario(format!(
-                "No encuentro fondos de Wallpaper Engine en {}. Indica tu carpeta de Steam en ~/.config/wegestor/config.toml (steam = \"…\").",
+                "No encuentro fondos de Wallpaper Engine en {}. Indica tu carpeta de Steam en ~/.config/wallux/config.toml (steam = \"…\").",
                 rutas.steam.display()
             ))),
         );

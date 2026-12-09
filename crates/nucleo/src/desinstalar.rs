@@ -1,6 +1,6 @@
 //! Desinstalar fondos. Los del Workshop los borra Steam al desuscribirse (si solo se borrara la
 //! carpeta, Steam la volvería a descargar), así que mientras tanto se ocultan; los proyectos
-//! propios se mandan a la papelera. Los que trae Wallpaper Engine no se tocan.
+//! propios se mandan a la papelera. Los que trae Wallpaper Engine solo se ocultan.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -32,7 +32,8 @@ pub fn procedencia(rutas: &Rutas, fondo: &Fondo) -> Procedencia {
     }
 }
 
-/// Fondos del Workshop a la espera de que Steam los borre.
+/// Fondos ocultos: del Workshop a la espera de que Steam los borre, o incluidos con Wallpaper
+/// Engine que no quieres ver.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ocultos {
     #[serde(default)]
@@ -130,7 +131,7 @@ mod pruebas {
 
     #[test]
     fn ocultos_se_guardan_y_se_podan() {
-        let dir = std::env::temp_dir().join(format!("wegestor-ocultos-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wallux-ocultos-{}", std::process::id()));
         let ruta = dir.join("ocultos.toml");
         assert_eq!(Ocultos::leer(&ruta).unwrap(), Ocultos::default());
         let mut o = Ocultos::default();
