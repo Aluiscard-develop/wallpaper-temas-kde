@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use escena::escena::Capa;
 use escena::guion::{Guion, Propiedad};
+
+use crate::audio::Espectro;
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
 use rquickjs::{Array, Context, Ctx, Function, Module, Object, Runtime, Value};
 
@@ -43,6 +45,8 @@ pub struct Guiones {
     cortado: Arc<AtomicBool>,
     /// Fallos al cargar o ejecutar, para el diario.
     pub avisos: Vec<String>,
+    /// Algún guion pidió el audio (`engine.registerAudioBuffers`).
+    usa_audio: bool,
 }
 
 fn mensaje(ctx: &Ctx<'_>, e: &rquickjs::Error) -> String {
@@ -114,6 +118,7 @@ impl Guiones {
             fin,
             cortado,
             avisos: Vec::new(),
+            usa_audio: false,
         };
         guiones.cargar(capas);
         Some(guiones)
@@ -151,8 +156,17 @@ impl Guiones {
                     }
                 }
             }
+            self.usa_audio = ctx
+                .globals()
+                .get::<_, Object>("__wallux")
+                .and_then(|w| w.get::<_, bool>("usaAudio"))
+                .unwrap_or(false);
         });
         self.fin.store(0, Ordering::Relaxed);
+    }
+
+    pub fn usa_audio(&self) -> bool {
+        self.usa_audio
     }
 
     /// Avanza un cuadro y devuelve los cambios: `(capa, propiedad, valor)`.
@@ -162,6 +176,7 @@ impl Guiones {
         dt: f32,
         dia: f32,
         tam: [u32; 2],
+        audio: &Espectro,
     ) -> Vec<(usize, Propiedad, Cambio)> {
         self.limitar();
         self.cortado.store(false, Ordering::Relaxed);
@@ -171,7 +186,12 @@ impl Guiones {
             let resultado: rquickjs::Result<Array> = (|| {
                 let wallux: Object = ctx.globals().get("__wallux")?;
                 let cuadro: Function = wallux.get("cuadro")?;
-                cuadro.call((segundos, dt, dia, tam[0], tam[1]))
+                let (izquierda, derecha) = if self.usa_audio {
+                    (audio.izquierda.to_vec(), audio.derecha.to_vec())
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                cuadro.call((segundos, dt, dia, tam[0], tam[1], izquierda, derecha))
             })();
             let lista = match resultado {
                 Ok(l) => l,
@@ -357,7 +377,7 @@ mod pruebas {
         )];
         let mut g = Guiones::nuevos(&capas).unwrap();
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);
-        let cambios = g.cuadro(7.0, 0.016, 0.5, [1920, 1080]);
+        let cambios = g.cuadro(7.0, 0.016, 0.5, [1920, 1080], &Espectro::default());
         assert!(cambios.contains(&(0, Propiedad::Texto, Cambio::Texto("T5".into()))));
         assert!(cambios.contains(&(0, Propiedad::Origen, Cambio::Vector([11.0, 20.0, 0.0]))));
         assert!(cambios.contains(&(0, Propiedad::Angulos, Cambio::Vector([0.0, 0.0, 90.0]))));
@@ -368,7 +388,7 @@ mod pruebas {
         );
         // El origen sigue avanzando desde su último valor; el guion roto ya no corre.
         g.avisos.clear();
-        let cambios = g.cuadro(7.1, 0.1, 0.5, [1920, 1080]);
+        let cambios = g.cuadro(7.1, 0.1, 0.5, [1920, 1080], &Espectro::default());
         assert!(cambios.contains(&(0, Propiedad::Origen, Cambio::Vector([12.0, 20.0, 0.0]))));
         assert!(g.avisos.is_empty());
 
@@ -392,6 +412,25 @@ mod pruebas {
     }
 
     #[test]
+    fn los_guiones_reciben_el_audio() {
+        let capas = vec![capa(
+            "barras",
+            vec![guion(
+                Propiedad::Alfa,
+                "const audio = engine.registerAudioBuffers(16);
+                 export function update(v) { return audio.average[0]; }",
+                json!(null),
+            )],
+        )];
+        let mut g = Guiones::nuevos(&capas).unwrap();
+        assert!(g.usa_audio());
+        let mut e = Espectro::default();
+        e.izquierda[..4].copy_from_slice(&[1.0; 4]);
+        let cambios = g.cuadro(0.0, 0.0, 0.0, [1, 1], &e);
+        assert_eq!(cambios, [(0, Propiedad::Alfa, Cambio::Numero(0.5))]);
+    }
+
+    #[test]
     fn corta_un_guion_que_no_termina() {
         let capas = vec![capa(
             "bucle",
@@ -403,7 +442,7 @@ mod pruebas {
         )];
         let mut g = Guiones::nuevos(&capas).unwrap();
         let antes = Instant::now();
-        let cambios = g.cuadro(0.0, 0.0, 0.0, [1, 1]);
+        let cambios = g.cuadro(0.0, 0.0, 0.0, [1, 1], &Espectro::default());
         assert!(antes.elapsed() < Duration::from_secs(2));
         assert!(cambios.is_empty());
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);

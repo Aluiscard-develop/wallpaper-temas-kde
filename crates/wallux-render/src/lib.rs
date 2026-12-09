@@ -1,6 +1,7 @@
 //! Renderizador propio de Wallux (ADR 0003): pinta fondos de escena de Wallpaper Engine con
 //! Vulkan, sin pasar por el plugin de KDE.
 
+pub mod audio;
 pub mod bloom;
 pub mod efectos;
 pub mod geometria;

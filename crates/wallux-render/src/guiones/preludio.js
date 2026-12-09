@@ -76,6 +76,16 @@ globalThis.createScriptProperties = function () {
 };
 
 const temporizadores = [];
+const bufAudio = [];
+// Llena un búfer de `n` bandas con el promedio de las 64 de Wallux.
+function llenar(destino, origen) {
+  const n = destino.length, grupo = Math.max(1, Math.floor(origen.length / n));
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j < grupo; j++) s += origen[i * grupo + j] || 0;
+    destino[i] = s / grupo;
+  }
+}
 globalThis.engine = {
   runtime: 0,
   frametime: 0,
@@ -89,7 +99,11 @@ globalThis.engine = {
   isScreensaver: () => false,
   isRunningInEditor: () => false,
   registerAudioBuffers(n) {
-    return { left: new Float32Array(n), right: new Float32Array(n), average: new Float32Array(n) };
+    n = Math.max(1, Math.min(64, n | 0));
+    const b = { left: new Float32Array(n), right: new Float32Array(n), average: new Float32Array(n) };
+    bufAudio.push(b);
+    globalThis.__wallux.usaAudio = true;
+    return b;
   },
   setTimeout(f, ms) { temporizadores.push({ f, cuando: engine.runtime + (ms || 0) / 1000, cada: 0 }); },
   setInterval(f, ms) {
@@ -137,6 +151,7 @@ function aGuion(tipo, v) {
 }
 
 globalThis.__wallux = {
+  usaAudio: false,
   registrar(ns, tipo, nombreCapa, inicial, ajustes) {
     if (ns.scriptProperties && ajustes && typeof ajustes === 'object') {
       for (const k of Object.keys(ajustes)) {
@@ -158,7 +173,14 @@ globalThis.__wallux = {
   },
   // Avanza un cuadro: temporizadores y `update` de cada guion. Devuelve los valores nuevos
   // (texto, número, booleano o [x, y, z]); `null` si el guion falló o no tiene `update`.
-  cuadro(segundos, dt, dia, ancho, alto) {
+  cuadro(segundos, dt, dia, ancho, alto, izquierda, derecha) {
+    if (izquierda.length) {
+      for (const b of bufAudio) {
+        llenar(b.left, izquierda);
+        llenar(b.right, derecha);
+        for (let i = 0; i < b.average.length; i++) b.average[i] = (b.left[i] + b.right[i]) / 2;
+      }
+    }
     engine.runtime = segundos;
     engine.frametime = dt;
     engine.timeOfDay = dia;

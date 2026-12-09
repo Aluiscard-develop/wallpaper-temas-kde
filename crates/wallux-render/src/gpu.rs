@@ -11,6 +11,7 @@ use escena::tex::Textura;
 use nucleo::estado::Encaje;
 use wgpu::util::DeviceExt as _;
 
+use crate::audio::{Audio, Espectro};
 use crate::efectos::EfectosGpu;
 use crate::geometria::{Vista, esquinas};
 use crate::guiones::Guiones;
@@ -387,6 +388,8 @@ pub struct EscenaGpu {
     /// Se crea al pintar, cuando se sabe el tamaño de la salida.
     bloom: Option<crate::bloom::BloomGpu>,
     guiones: Option<Guiones>,
+    /// Espectro de audio compartido con la captura; `None` = silencio.
+    audio: Option<Arc<Audio>>,
     /// Segundo del último cuadro, para el `frametime` de los guiones.
     ultimo: f32,
 }
@@ -427,6 +430,7 @@ impl EscenaGpu {
             particulas,
             bloom: None,
             guiones,
+            audio: None,
             ultimo: 0.0,
         }
     }
@@ -439,12 +443,25 @@ impl EscenaGpu {
             || self.guiones.is_some()
     }
 
+    /// Toma el audio del equipo para las escenas que reaccionan al sonido.
+    pub fn con_audio(&mut self, audio: Arc<Audio>) {
+        self.audio = Some(audio);
+    }
+
+    /// Si la escena reacciona al sonido (y hay que capturarlo).
+    pub fn usa_audio(&self) -> bool {
+        self.capas
+            .iter()
+            .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::usa_audio))
+            || self.guiones.as_ref().is_some_and(Guiones::usa_audio)
+    }
+
     /// Corre los guiones de SceneScript y aplica lo que cambien a las capas.
-    fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32) {
+    fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32, audio: &Espectro) {
         let Some(g) = &mut self.guiones else { return };
         let dt = (segundos - self.ultimo).max(0.0);
         self.ultimo = segundos;
-        let cambios = g.cuadro(segundos, dt, hora_del_dia(), tam);
+        let cambios = g.cuadro(segundos, dt, hora_del_dia(), tam, audio);
         for aviso in g.avisos.drain(..) {
             eprintln!("wallux-render: {aviso}");
         }
@@ -480,7 +497,8 @@ impl EscenaGpu {
         encaje: Encaje,
         segundos: f32,
     ) {
-        self.guiones(gpu, tam, segundos);
+        let audio = self.audio.as_ref().map(|a| a.leer()).unwrap_or_default();
+        self.guiones(gpu, tam, segundos, &audio);
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
         let mut imagenes = Vec::with_capacity(self.capas.len());
@@ -504,7 +522,7 @@ impl EscenaGpu {
         let dia = hora_del_dia();
         for g in &self.capas {
             if let Some(efectos) = &g.efectos {
-                efectos.pintar(gpu, &mut codificador, segundos, dia);
+                efectos.pintar(gpu, &mut codificador, segundos, dia, &audio);
             }
         }
         if let Some(ajustes) = e.bloom

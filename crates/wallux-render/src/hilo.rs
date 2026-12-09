@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use nucleo::estado::Encaje;
 
+use crate::audio::Audio;
 use crate::gpu::{EscenaGpu, Gpu, Lienzo};
 
 /// Lo que una pantalla pide: qué escena, a qué tamaño, con qué encaje y a cuántos FPS.
@@ -66,10 +68,13 @@ pub fn ejecutar(
     ordenes: &mpsc::Receiver<Orden>,
     enviar: &dyn Fn(Cuadro) -> bool,
     assets: &std::path::Path,
+    audio: &Arc<Audio>,
 ) {
     let mut gpu: Option<Gpu> = None;
     let mut activas: BTreeMap<i64, Activa> = BTreeMap::new();
     loop {
+        let quiere = activas.values().any(|a| a.mirando && a.escena.usa_audio());
+        audio.quiere.store(quiere, Ordering::Relaxed);
         let siguiente = activas.values().filter_map(Activa::pendiente).min();
         let orden = match siguiente {
             None => match ordenes.recv() {
@@ -88,7 +93,8 @@ pub fn ejecutar(
             Some(Orden::Poner { id, pedido }) => {
                 activas.remove(&id);
                 match preparar(&mut gpu, &pedido, assets) {
-                    Ok((escena, lienzo)) => {
+                    Ok((mut escena, lienzo)) => {
+                        escena.con_audio(Arc::clone(audio));
                         let ahora = Instant::now();
                         let mut activa = Activa {
                             pedido,
