@@ -32,6 +32,10 @@ Playlists (necesitan el rotador en marcha):
   wallux reproducir <playlist> [--we|--propia] [--pantalla N]
   wallux siguiente | anterior | detener | estado
   wallux ir <id>                           salta a un fondo de la playlist en curso
+  wallux intervalo <playlist> [MIN] [--orden aleatorio|secuencial] [--we|--propia]
+                                           cuánto dura cada fondo (1–1440 min); en las de
+                                             Wallpaper Engine se guarda en Wallux, no en WE
+  wallux intervalo <playlist> --original   la de Wallpaper Engine vuelve a su intervalo
 
 Playlists propias:
   wallux propia crear <nombre>
@@ -40,6 +44,11 @@ Playlists propias:
   wallux propia anadir <nombre> <id>...
   wallux propia quitar <nombre> <id>
   wallux propia ajustar <nombre> [--intervalo MIN] [--orden aleatorio|secuencial]
+
+Selector:
+  wallux atajo                             muestra el atajo que abre el selector
+  wallux atajo <teclas>                    lo cambia, p. ej. «Meta+F9» o «Ctrl+Alt+Mayús+W»
+  wallux atajo --quitar | --original       sin atajo | vuelve a Ctrl+Alt+Mayús+W
 
   wallux rotador                           proceso residente (lo arranca systemd)
   wallux --version
@@ -211,6 +220,8 @@ fn ejecutar() -> Resultado<()> {
             }
             Ok(())
         }),
+        "intervalo" => intervalo(&rutas, &mut args),
+        "atajo" => atajo(&mut args),
         "propia" => propia(&rutas, &mut args),
         "rotador" => sin_argumentos(&mut args, || {
             let escucha = rotador::abrir_socket(&rutas.socket())?;
@@ -295,12 +306,17 @@ fn playlists(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
             format!("  ⚠ {} no instalados", faltan.len())
         };
         println!(
-            "{}  ({}; {} fondos, cada {} min, {}){aviso}",
+            "{}  ({}; {} fondos, cada {} min, {}{}){aviso}",
             p.nombre,
             p.origen.nombre(),
             hay.len(),
             p.ajustes.intervalo_min,
-            p.ajustes.orden.nombre()
+            p.ajustes.orden.nombre(),
+            if p.ajustada {
+                ", ajustada en Wallux"
+            } else {
+                ""
+            }
         );
         if detalle {
             for f in hay {
@@ -314,6 +330,141 @@ fn playlists(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     Ok(())
 }
 
+fn atajo(args: &mut lexopt::Parser) -> Resultado<()> {
+    use kde::atajo::{self, KGlobalAccelDbus};
+    let mut teclas = None;
+    let mut quitar = false;
+    let mut original = false;
+    let mut instalar = false;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("quitar") => quitar = true,
+            Long("original") => original = true,
+            // Lo usa empaquetado/instalar.sh: pone el de por defecto solo si no hay ninguno.
+            Long("instalar") => instalar = true,
+            Value(v) if teclas.is_none() => teclas = Some(v.string().map_err(error_args)?),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    let kde = KGlobalAccelDbus;
+    let opciones = usize::from(quitar) + usize::from(original) + usize::from(instalar);
+    if opciones + usize::from(teclas.is_some()) > 1 {
+        return Err(Error::usuario(
+            "usa solo una: <teclas>, --quitar, --original o --instalar",
+        ));
+    }
+    let nuevo = if instalar {
+        match atajo::instalar(&kde)? {
+            Some(t) => println!("Atajo del selector: {}", atajo::describir(t)),
+            None => println!(
+                "{} ya lo usa otra acción: elige otro con «wallux atajo <teclas>»",
+                atajo::POR_DEFECTO
+            ),
+        }
+        return Ok(());
+    } else if quitar {
+        None
+    } else if original {
+        Some(atajo::interpretar(atajo::POR_DEFECTO)?)
+    } else if let Some(t) = teclas {
+        Some(atajo::interpretar(&t)?)
+    } else {
+        match atajo::actual(&kde)? {
+            Some(t) => println!("Atajo del selector: {}", atajo::describir(t)),
+            None => println!("El selector no tiene atajo (ponlo con: wallux atajo <teclas>)"),
+        }
+        return Ok(());
+    };
+    atajo::cambiar(&kde, nuevo)?;
+    match nuevo {
+        Some(t) => println!("Atajo del selector: {}", atajo::describir(t)),
+        None => println!("El selector ya no tiene atajo."),
+    }
+    Ok(())
+}
+
+fn orden_de(texto: &str) -> Resultado<Orden> {
+    match texto {
+        "aleatorio" => Ok(Orden::Aleatorio),
+        "secuencial" => Ok(Orden::Secuencial),
+        _ => Err(Error::usuario("--orden espera aleatorio o secuencial")),
+    }
+}
+
+fn minutos(texto: &str) -> Resultado<u32> {
+    texto
+        .parse()
+        .map_err(|_| Error::usuario(format!("«{texto}» no son minutos")))
+}
+
+fn intervalo(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    let mut nombre = None;
+    let mut min = None;
+    let mut orden = None;
+    let mut origen = None;
+    let mut original = false;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("we") => origen = Some(Origen::We),
+            Long("propia") => origen = Some(Origen::Propia),
+            Long("orden") => orden = Some(orden_de(&texto(args)?)?),
+            Long("original") => original = true,
+            Value(v) if nombre.is_none() => nombre = Some(v.string().map_err(error_args)?),
+            Value(v) if min.is_none() => min = Some(minutos(&v.string().map_err(error_args)?)?),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    let nombre = nombre.ok_or_else(|| Error::usuario("falta el nombre de la playlist"))?;
+    let s = servicio(rutas);
+    let playlist = nucleo::propias::buscar(s.playlists(), &nombre, origen)?.clone();
+    let ruta = rutas.playlists_propias();
+    let mut propias = Propias::leer(&ruta)?;
+    if original {
+        if playlist.origen != Origen::We || min.is_some() || orden.is_some() {
+            return Err(Error::usuario(
+                "--original va solo, y únicamente con playlists de Wallpaper Engine",
+            ));
+        }
+        if !propias.olvidar_we(&playlist.nombre) {
+            println!("«{}» ya usa lo que dice Wallpaper Engine.", playlist.nombre);
+            return Ok(());
+        }
+    } else if min.is_none() && orden.is_none() {
+        let de_donde = if playlist.ajustada {
+            " (ajustado en Wallux)"
+        } else {
+            ""
+        };
+        println!(
+            "«{}»: cada {} min, {}{de_donde}",
+            playlist.nombre,
+            playlist.ajustes.intervalo_min,
+            playlist.ajustes.orden.nombre()
+        );
+        return Ok(());
+    } else {
+        let ajustes = Ajustes {
+            intervalo_min: min.unwrap_or(playlist.ajustes.intervalo_min),
+            orden: orden.unwrap_or(playlist.ajustes.orden),
+        };
+        match playlist.origen {
+            Origen::We => propias.ajustar_we(&playlist.nombre, ajustes)?,
+            Origen::Propia => propias.ajustar(&playlist.nombre, ajustes)?,
+        }
+    }
+    propias.guardar(&ruta)?;
+    let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
+    let s = servicio(rutas);
+    let p = nucleo::propias::buscar(s.playlists(), &playlist.nombre, Some(playlist.origen))?;
+    println!(
+        "«{}»: cada {} min, {}.",
+        p.nombre,
+        p.ajustes.intervalo_min,
+        p.ajustes.orden.nombre()
+    );
+    Ok(())
+}
+
 fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     let accion = texto(args)?;
     let mut valores: Vec<String> = Vec::new();
@@ -321,22 +472,8 @@ fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     let mut orden = None;
     while let Some(arg) = args.next().map_err(error_args)? {
         match arg {
-            Long("intervalo") => {
-                let texto = texto(args)?;
-                intervalo = Some(
-                    texto
-                        .parse::<u32>()
-                        .map_err(|_| Error::usuario("--intervalo espera minutos"))?,
-                );
-            }
-            Long("orden") => {
-                let texto = texto(args)?;
-                orden = Some(match texto.as_str() {
-                    "aleatorio" => Orden::Aleatorio,
-                    "secuencial" => Orden::Secuencial,
-                    _ => return Err(Error::usuario("--orden espera aleatorio o secuencial")),
-                });
-            }
+            Long("intervalo") => intervalo = Some(minutos(&texto(args)?)?),
+            Long("orden") => orden = Some(orden_de(&texto(args)?)?),
             Value(v) => valores.push(v.string().map_err(error_args)?),
             otro => return Err(error_args(otro.unexpected())),
         }

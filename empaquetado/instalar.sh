@@ -1,6 +1,6 @@
 #!/bin/sh
 # Instala wallux para el usuario actual (sin sudo): binarios en ~/.local/bin, lanzadores, icono,
-# servicio de systemd (sin activarlo) y el atajo Ctrl+Alt+Mayús+W para el selector.
+# servicio de systemd (sin activarlo) y el atajo del selector (Ctrl+Alt+Mayús+W si no hay otro).
 set -eu
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$HOME/.local/bin"
@@ -33,12 +33,9 @@ done
 cp "$RAIZ/systemd/wallux.service" "$UNIDADES/"
 systemctl --user daemon-reload
 
-# Atajo global: KDE lanza el .desktop. Ctrl (0x04000000) + Alt (0x08000000) + Mayús (0x02000000) + W.
-if command -v busctl >/dev/null 2>&1; then
-  ID='4 wallux-selector.desktop _launch Selector\ de\ fondos Abrir\ el\ selector\ de\ fondos'
-  eval busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel doRegister as "$ID" >/dev/null
-  eval busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setShortcut asaiu "$ID" 1 234881111 2 >/dev/null
-fi
+# Atajo global: KDE lanza el .desktop. Se pone Ctrl+Alt+Mayús+W solo si no tiene ninguno, así
+# reinstalar no pisa el que se haya elegido con «wallux atajo» o en la ventana.
+"$BIN/wallux" atajo --instalar || echo "No se pudo registrar el atajo (¿sesión de KDE sin D-Bus?)."
 
-echo "Instalado. Abre «Wallux» o pulsa Ctrl+Alt+Mayús+W."
+echo "Instalado. Abre «Wallux» o pulsa el atajo del selector (cámbialo con: wallux atajo <teclas>)."
 echo "Para que las playlists avancen solas: systemctl --user enable --now wallux"

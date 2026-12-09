@@ -321,6 +321,52 @@ fn reproduce_playlists_propias() {
 }
 
 #[test]
+fn intervalo_propio_para_una_playlist_de_we_se_aplica_en_marcha() {
+    let e = Entorno::nuevo();
+    let mut s = e.servicio();
+    s.atender(reproducir("Noche"), 100).unwrap();
+    assert_eq!(s.espera(100), Some(15 * 60));
+
+    let ajustar = |minutos| {
+        let ruta = e.rutas.playlists_propias();
+        let mut propias = nucleo::propias::Propias::leer(&ruta).unwrap();
+        propias
+            .ajustar_we(
+                "Noche",
+                nucleo::we::Ajustes {
+                    intervalo_min: minutos,
+                    orden: nucleo::we::Orden::Secuencial,
+                },
+            )
+            .unwrap();
+        propias.guardar(&ruta).unwrap();
+    };
+    ajustar(5);
+    let info = s
+        .atender(Peticion::Recargar, 160)
+        .unwrap()
+        .reproduccion
+        .unwrap();
+    assert_eq!((info.intervalo_min, info.segundos_restantes), (5, 4 * 60));
+
+    // Más corto que lo ya esperado: cambia en la siguiente vuelta.
+    ajustar(1);
+    s.atender(Peticion::Recargar, 200).unwrap();
+    assert_eq!(s.espera(200), Some(0));
+    s.tick(200).unwrap();
+    assert_eq!(e.plasma.clave(500, "workshop"), "222");
+    assert_eq!(s.espera(200), Some(60));
+
+    // Al volver a reproducirla también vale el ajuste de Wallux.
+    let info = s
+        .atender(reproducir("Noche"), 300)
+        .unwrap()
+        .reproduccion
+        .unwrap();
+    assert_eq!(info.intervalo_min, 1);
+}
+
+#[test]
 fn rotador_por_socket() {
     let e = Entorno::nuevo();
     let socket = e.rutas.socket();

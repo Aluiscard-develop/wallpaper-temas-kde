@@ -62,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shell,
         miniaturas: true,
         sistema: Rc::new(wallux::desinstalar::SistemaReal),
+        atajos: Rc::new(kde::atajo::KGlobalAccelDbus),
     })?;
     if en_pantallas {
         ventana.invoke_abrir_pantallas();

@@ -278,6 +278,8 @@ export component Ventana inherits Window {
     in property <string> vista-titulo: "Biblioteca";
     in property <string> vista-detalle;
     in property <bool> vista-propia;
+    // Playlist de Wallpaper Engine con intervalo u orden cambiados en Wallux.
+    in property <bool> vista-ajustada;
     in property <bool> vista-sonando;
     in-out property <int> vista-intervalo: 30;
     in-out property <int> vista-orden;
@@ -291,6 +293,10 @@ export component Ventana inherits Window {
     in-out property <string> seleccion;
     in property <[ItemPantalla]> lista-pantallas;
     in property <bool> extendido;
+    // Atajo que abre el selector, como lo escribe KDE («Ctrl+Alt+Mayús+W»); vacío si no hay.
+    in property <string> atajo;
+    // Lo que hay escrito en el campo del atajo; Rust lo iguala a `atajo` al leerlo de KDE.
+    in-out property <string> atajo-escrito;
     in property <string> seleccion-titulo;
 
     callback buscar(string);
@@ -312,9 +318,12 @@ export component Ventana inherits Window {
     callback renombrar-playlist(string);
     callback borrar-playlist();
     callback ajustar-playlist(int, int);
+    callback intervalo-original();
     callback abrir-pantallas();
     callback ajustar-pantalla(int /* pantalla */, int /* encaje */, int /* fps */, bool /* silencio */, int /* volumen */);
     callback extender(bool);
+    callback cambiar-atajo(string);
+    callback quitar-atajo();
 
     property <length> ancho-minimo: 170px;
     property <length> separacion: 10px;
@@ -449,6 +458,30 @@ export component Ventana inherits Window {
                 color: Palette.foreground.transparentize(0.35);
             }
             HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Atajo del selector";
+                    vertical-alignment: center;
+                    color: Palette.foreground;
+                }
+                teclas := LineEdit {
+                    width: 220px;
+                    text <=> root.atajo-escrito;
+                    placeholder-text: "Sin atajo (p. ej. Meta+F9)";
+                    accepted(texto) => { root.cambiar-atajo(texto); }
+                }
+                Button {
+                    text: "Guardar atajo";
+                    enabled: root.atajo-escrito != "" && root.atajo-escrito != root.atajo;
+                    clicked => { root.cambiar-atajo(root.atajo-escrito); }
+                }
+                if root.atajo != "": Button {
+                    text: "Quitar";
+                    clicked => { root.quitar-atajo(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
                 spacing: 10px;
                 Switch {
                     text: "Extender un mismo fondo por todas las pantallas";
@@ -508,10 +541,10 @@ export component Ventana inherits Window {
                 }
             }
 
-            if root.vista-propia: HorizontalLayout {
+            if root.vista >= 0: HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "Cada";
+                    text: "Cada fondo dura";
                     vertical-alignment: center;
                     color: Palette.foreground;
                 }
@@ -533,6 +566,15 @@ export component Ventana inherits Window {
                     current-index <=> root.vista-orden;
                     selected => { root.ajustar-playlist(root.vista-intervalo, self.current-index); }
                 }
+                if root.vista-ajustada: Button {
+                    text: "Usar el de Wallpaper Engine";
+                    clicked => { root.intervalo-original(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            if root.vista-propia: HorizontalLayout {
+                spacing: 8px;
                 nombre := LineEdit {
                     placeholder-text: "Nuevo nombre";
                     horizontal-stretch: 1;

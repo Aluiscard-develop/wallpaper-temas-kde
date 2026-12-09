@@ -140,6 +140,25 @@ impl wallux::desinstalar::Sistema for SistemaFalso {
     }
 }
 
+/// kglobalaccel de mentira: rechaza Meta+L como si ya lo usara otra acción.
+#[derive(Default)]
+struct AtajosFalsos(std::cell::RefCell<Vec<i32>>);
+
+impl kde::atajo::GlobalAccel for AtajosFalsos {
+    fn registrar(&self) -> nucleo::Resultado<()> {
+        Ok(())
+    }
+    fn leer(&self) -> nucleo::Resultado<Vec<i32>> {
+        Ok(self.0.borrow().clone())
+    }
+    fn poner(&self, teclas: &[i32]) -> nucleo::Resultado<Vec<i32>> {
+        let ocupada = kde::atajo::interpretar("Meta+L").unwrap();
+        let libres: Vec<i32> = teclas.iter().copied().filter(|&t| t != ocupada).collect();
+        self.0.replace(libres.clone());
+        Ok(libres)
+    }
+}
+
 /// Slint solo admite iniciar la plataforma una vez por proceso: un único test recorre todo.
 #[test]
 fn interfaz() {
@@ -158,6 +177,7 @@ fn recorrido_por_la_ventana() {
         shell: e.shell(),
         miniaturas: false,
         sistema: sistema.clone(),
+        atajos: Rc::new(AtajosFalsos(std::cell::RefCell::new(vec![234_881_111]))),
     })
     .unwrap();
     ui.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
@@ -235,9 +255,37 @@ fn recorrido_por_la_ventana() {
     assert_eq!(playlists(&ui), ["Fondoslinux"]);
     assert_eq!(ui.get_vista(), -1);
 
+    // Playlist de Wallpaper Engine: su tiempo se cambia en Wallux sin tocar config.json.
+    let config_we = rutas.config_we();
+    let config_antes = std::fs::read(&config_we).unwrap();
+    ui.invoke_abrir_vista(0);
+    assert!(!ui.get_vista_propia() && !ui.get_vista_ajustada());
+    ui.invoke_ajustar_playlist(3, 1);
+    assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
+    assert!(ui.get_vista_ajustada());
+    assert_eq!((ui.get_vista_intervalo(), ui.get_vista_orden()), (3, 1));
+    assert!(ui.get_vista_detalle().contains("cada 3 min"));
+    assert_eq!(std::fs::read(&config_we).unwrap(), config_antes);
+    ui.invoke_intervalo_original();
+    assert!(!ui.get_vista_ajustada());
+    assert_ne!(ui.get_vista_intervalo(), 3);
+
     // Pantallas: se ven con su forma y sus ajustes; cambiar uno lo aplica solo en esa pantalla.
     ui.invoke_abrir_pantallas();
     assert_eq!(ui.get_vista(), -2);
+
+    // Atajo del selector: se lee de KDE, se cambia y, si otra acción lo usa, se queda el de antes.
+    assert_eq!(ui.get_atajo(), "Ctrl+Alt+Mayús+W");
+    ui.invoke_cambiar_atajo("meta+f9".into());
+    assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
+    assert_eq!(ui.get_atajo(), "Meta+F9");
+    ui.invoke_cambiar_atajo("Meta+L".into());
+    assert!(ui.get_mensaje().contains("otra acción"));
+    assert_eq!(ui.get_atajo(), "Meta+F9");
+    ui.invoke_cambiar_atajo("W".into());
+    assert!(ui.get_mensaje_error());
+    ui.invoke_quitar_atajo();
+    assert_eq!(ui.get_atajo(), "");
     let lista: Vec<_> = ui.get_lista_pantallas().iter().collect();
     assert_eq!(lista.len(), 2);
     assert_eq!(lista[1].detalle, "1080 × 1920 · vertical");

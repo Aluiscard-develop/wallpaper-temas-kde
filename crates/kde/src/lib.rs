@@ -12,6 +12,8 @@ use nucleo::we::Fondo;
 use nucleo::{Error, Resultado};
 use serde_json::{Value, json};
 
+pub mod atajo;
+
 pub const PLUGIN: &str = "com.github.catsout.wallpaperEngineKde";
 
 /// Quien ejecuta los scripts. En producción, [`PlasmaDbus`]; en las pruebas, un doble.

@@ -2414,6 +2414,7 @@ name = "kde"
 version = "0.2.0"
 dependencies = [
  "nucleo",
+ "serde",
  "serde_json",
  "zbus 6.6.0",
 ]

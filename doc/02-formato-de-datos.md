@@ -12,6 +12,16 @@ orden = "aleatorio"         # aleatorio | secuencial
 fondos = ["2799397646", "1616446193", "3336571356"]   # ids del Workshop
 ```
 
+Las playlists de Wallpaper Engine no se tocan: si cambias su intervalo u orden en Wallux, se
+guarda aquí y tapa lo que diga su `config.json` (`wallux intervalo <playlist> --original` lo quita).
+
+```toml
+[[we]]
+nombre = "Fondoslinux"      # playlist de Wallpaper Engine
+intervalo_min = 10          # 1–1440
+orden = "secuencial"
+```
+
 Reglas:
 
 - `nombre` único entre las propias. Si coincide con una de Wallpaper Engine, en la CLI se elige con

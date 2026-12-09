@@ -13,6 +13,7 @@
 | R6 — Ventana: reproducir | hecho | Prueba de interfaz (aviso sin rotador) + rotador real por CLI |
 | R7 — Playlists propias | hecho | Prueba de interfaz: crear, añadir, ajustar, renombrar, quitar, borrar |
 | R8 — Empaquetado y medida | hecho | `empaquetado/instalar.sh` en la PC; medidas abajo |
+| R15 — Intervalo y atajo a elegir | hecho (falta probar en la PC) | `wallux intervalo <playlist> [MIN] [--orden …] [--original]` y los controles de tiempo en la vista de cualquier playlist; en las de WE va a `[[we]]` de `playlists.toml` y `config.json` queda intacto (prueba de interfaz). Con el rotador en marcha, `Recargar` recalcula el próximo cambio desde el último (prueba de servicio). Atajo: `wallux atajo [teclas|--quitar|--original]` y campo en «Pantallas»; si KDE lo rechaza por estar ocupado se vuelve al anterior; el instalador usa `wallux atajo --instalar` (solo pone Ctrl+Alt+Mayús+W si no hay ninguno). Pruebas con doble de kglobalaccel; la llamada real por D-Bus no se ha probado en la PC |
 | R14 — Ajustes por pantalla | hecho | Sección «Pantallas» (ventana, `--pantallas`) y `wallux pantallas` / `wallux ajustar`: resolución y orientación de cada monitor, encaje (ajustar/rellenar/estirar con vista previa), FPS 5–60, sonido y volumen, extender por todas. Entra en el respaldo y «restaurar» lo devuelve (también con respaldos antiguos). Pruebas: núcleo, kde, servicio e interfaz; en la PC: `wallux pantallas` lee 1920×1080 y 1080×1920 y la sección se ve (captura) |
 | R13 — Nombre Wallux e icono | hecho | Crates, binarios, rutas, servicio, lanzadores y atajo renombrados; migración de `~/.config|.local/state|.cache/wegestor` (prueba + en la PC: ocultos, respaldo y miniaturas pasaron a `wallux`); instalador quita lo de `wegestor`; atajo invocado por D-Bus abre el selector. Icono original (pantalla con atardecer + «L» de luz), revisado a 256 y 48 px |
 | R12 — Fondos sin `type` | hecho | Se deduce por la extensión del archivo (prueba); en la PC aparecen Audiophile y Techno (112 fondos). Que el plugin los dibuje no está comprobado: Audiophile es un visualizador y sin audio sale casi negro |
@@ -21,7 +22,7 @@
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
 Gate: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
---workspace` → 46 pruebas en verde (núcleo 27, kde 8, servicio y socket 8, miniaturas 2, interfaz 1
+--workspace` → 52 pruebas en verde (núcleo 28, kde 12, servicio y socket 9, miniaturas 2, interfaz 1
 con dos recorridos).
 
 ### Medidas (2026-12-08, release, RTX 2060 Super, Wayland)
