@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [{ "Name": "Wallux" }],
+        "Description": "Pasa la posición del ratón al renderizador de Wallux para el parallax del fondo",
+        "EnabledByDefault": false,
+        "Id": "wallux-raton",
+        "License": "MIT",
+        "Name": "Wallux: ratón del fondo",
+        "Version": "1",
+        "Website": "https://github.com/Aluiscard-develop/wallpaper-temas-kde"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

@@ -11,6 +11,7 @@ use nucleo::estado::Encaje;
 
 use crate::audio::Audio;
 use crate::gpu::{EscenaGpu, Gpu, Lienzo};
+use crate::raton::Raton;
 
 /// Lo que una pantalla pide: qué escena, a qué tamaño, con qué encaje y a cuántos FPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub struct Pedido {
     pub tam: [u32; 2],
     pub encaje: Encaje,
     pub fps: u32,
+    /// Esquina superior izquierda de la pantalla en el escritorio (para situar el ratón).
+    pub origen: [i32; 2],
 }
 
 pub enum Orden {
@@ -69,6 +72,7 @@ pub fn ejecutar(
     enviar: &dyn Fn(Cuadro) -> bool,
     assets: &std::path::Path,
     audio: &Arc<Audio>,
+    raton: &Arc<Raton>,
 ) {
     let mut gpu: Option<Gpu> = None;
     let mut activas: BTreeMap<i64, Activa> = BTreeMap::new();
@@ -95,6 +99,7 @@ pub fn ejecutar(
                 match preparar(&mut gpu, &pedido, assets) {
                     Ok((mut escena, lienzo)) => {
                         escena.con_audio(Arc::clone(audio));
+                        escena.con_raton(Arc::clone(raton), pedido.origen);
                         let ahora = Instant::now();
                         let mut activa = Activa {
                             pedido,

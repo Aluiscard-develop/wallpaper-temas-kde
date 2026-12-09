@@ -23,6 +23,10 @@ pub struct Escritorio {
     /// Tamaño lógico de la pantalla según Plasma. Solo informativo: no se guarda en el respaldo.
     #[serde(default, skip_serializing)]
     pub tamano: Option<(i32, i32)>,
+    /// Esquina superior izquierda de la pantalla en el escritorio global (para situar el ratón).
+    /// Solo informativa, como `tamano`.
+    #[serde(default, skip_serializing)]
+    pub posicion: Option<(i32, i32)>,
 }
 
 /// Quién pinta el fondo de una pantalla: el plugin de Wallpaper Engine para KDE o el
@@ -290,6 +294,7 @@ mod pruebas {
                 aleatorio: true,
                 ajustes: Some(AjustesPantalla::default()),
                 tamano: None,
+                posicion: None,
             }]),
         };
         estado.guardar(&ruta).unwrap();

@@ -24,6 +24,23 @@ enum Dinamico {
         bandas: usize,
         derecha: bool,
     },
+    /// `g_PointerPosition` (y la del cuadro anterior): el ratón en la pantalla, de 0 a 1.
+    Puntero {
+        anterior: bool,
+    },
+}
+
+/// Lo que cambia de un cuadro a otro y leen los efectos.
+#[derive(Debug, Clone, Copy)]
+pub struct Entorno<'a> {
+    /// Desde que se puso el fondo.
+    pub segundos: f32,
+    /// Fracción del día, de 0 a 1.
+    pub dia: f32,
+    pub audio: &'a Espectro,
+    /// Ratón en la pantalla, de 0 a 1 con `y` hacia abajo; y el del cuadro anterior.
+    pub puntero: [f32; 2],
+    pub puntero_anterior: [f32; 2],
 }
 
 struct PaseGpu {
@@ -110,7 +127,7 @@ fn valor_fijo(
         | "g_ViewProjectionMatrix" => IDENTIDAD.to_vec(),
         "g_TexelSize" => vec![1.0 / w, 1.0 / h],
         "g_TexelSizeHalf" => vec![0.5 / w, 0.5 / h],
-        "g_PointerPosition" | "g_PointerPositionLast" | "g_ParallaxPosition" => vec![0.5, 0.5],
+        "g_ParallaxPosition" => vec![0.5, 0.5],
         "g_Screen" => vec![w, h, w / h.max(1.0)],
         "g_Brightness" | "g_UserAlpha" | "g_Alpha" => vec![1.0],
         "g_Color" => vec![1.0, 1.0, 1.0],
@@ -130,6 +147,8 @@ fn dinamico(nombre: &str) -> Option<Dinamico> {
     match nombre {
         "g_Time" => Some(Dinamico::Tiempo),
         "g_Daytime" => Some(Dinamico::HoraDelDia),
+        "g_PointerPosition" => Some(Dinamico::Puntero { anterior: false }),
+        "g_PointerPositionLast" => Some(Dinamico::Puntero { anterior: true }),
         otro => {
             let resto = otro.strip_prefix("g_AudioSpectrum")?;
             let (bandas, derecha) = if let Some(n) = resto.strip_suffix("Left") {
@@ -502,9 +521,10 @@ impl EfectosGpu {
 
     /// Si cambian con el tiempo (algún pase lee la hora, el tiempo o el audio).
     pub fn animados(&self) -> bool {
-        self.pases
-            .iter()
-            .any(|p| matches!(p, PasoGpu::Shader(p) if !p.dinamicos.is_empty()))
+        self.pases.iter().any(|p| {
+            matches!(p, PasoGpu::Shader(p)
+                if p.dinamicos.iter().any(|(_, d)| !matches!(d, Dinamico::Puntero { .. })))
+        })
     }
 
     /// Si algún pase lee el espectro de audio.
@@ -515,20 +535,21 @@ impl EfectosGpu {
         })
     }
 
+    /// Si algún pase sigue al ratón.
+    pub fn usa_raton(&self) -> bool {
+        self.pases.iter().any(|p| {
+            matches!(p, PasoGpu::Shader(p)
+                if p.dinamicos.iter().any(|(_, d)| matches!(d, Dinamico::Puntero { .. })))
+        })
+    }
+
     /// Textura con el resultado final, para pintar la capa.
     pub fn salida(&self) -> &wgpu::TextureView {
         &self.objetivos[self.salida]
     }
 
-    /// Añade los pases al codificador. `segundos` desde que se puso el fondo; `dia` de 0 a 1.
-    pub fn pintar(
-        &self,
-        gpu: &Gpu,
-        codificador: &mut wgpu::CommandEncoder,
-        segundos: f32,
-        dia: f32,
-        audio: &Espectro,
-    ) {
+    /// Añade los pases al codificador.
+    pub fn pintar(&self, gpu: &Gpu, codificador: &mut wgpu::CommandEncoder, entorno: &Entorno<'_>) {
         for paso in &self.pases {
             let pase = match paso {
                 PasoGpu::Shader(p) => p,
@@ -548,10 +569,19 @@ impl EfectosGpu {
                 let mut bloque = pase.bloque.clone();
                 for (u, d) in &pase.dinamicos {
                     match d {
-                        Dinamico::Tiempo => shader::escribir(&mut bloque, u, &[segundos]),
-                        Dinamico::HoraDelDia => shader::escribir(&mut bloque, u, &[dia]),
+                        Dinamico::Tiempo => shader::escribir(&mut bloque, u, &[entorno.segundos]),
+                        Dinamico::HoraDelDia => shader::escribir(&mut bloque, u, &[entorno.dia]),
                         Dinamico::Audio { bandas, derecha } => {
-                            shader::escribir(&mut bloque, u, &audio.bandas(*bandas, *derecha));
+                            let valores = entorno.audio.bandas(*bandas, *derecha);
+                            shader::escribir(&mut bloque, u, &valores);
+                        }
+                        Dinamico::Puntero { anterior } => {
+                            let p = if *anterior {
+                                entorno.puntero_anterior
+                            } else {
+                                entorno.puntero
+                            };
+                            shader::escribir(&mut bloque, u, &p);
                         }
                     }
                 }

@@ -357,3 +357,35 @@ fn al_reducir_usa_mipmaps_y_no_parpadea() {
         assert!(p[0].abs_diff(128) < 20, "{p:?}");
     }
 }
+
+#[test]
+fn el_parallax_mueve_las_capas_contra_el_raton() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let mut e = escena_de_prueba();
+    e.parallax = Some(escena::escena::Parallax {
+        cantidad: 1.0,
+        retardo: 0.0,
+        influencia: 1.0,
+    });
+    e.capas[0].profundidad = [1.0, 1.0];
+    let mut escena = EscenaGpu::subir(&gpu, e);
+    let raton = std::sync::Arc::new(wallux_render::raton::Raton::nuevo());
+    // Pantalla en x=1000 del escritorio; ratón en su borde derecho, a media altura.
+    raton.poner(1100.0, 50.0);
+    escena.con_raton(std::sync::Arc::clone(&raton), [1000, 0]);
+    assert!(escena.usa_raton() && escena.animada());
+    let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+    assert!(escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.1));
+    let rgba = lienzo.leer(&gpu).unwrap();
+    let rojo = |x: usize| rgba[(75 * 100 + x) * 4];
+    // La capa roja (0..50) se corre 5 unidades a la izquierda.
+    assert!(rojo(43) > 250 && rojo(47) < 5, "{} {}", rojo(43), rojo(47));
+    // Sin moverse el ratón no hace falta otro cuadro.
+    assert!(!escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.2));
+}

@@ -45,6 +45,16 @@ if command -v kpackagetool6 >/dev/null 2>&1; then
   kpackagetool6 --type Plasma/Wallpaper --remove com.github.aluiscard.wallux >/dev/null 2>&1 || true
 fi
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/com.github.aluiscard.wallux"
+# Script de KWin del ratón.
+if command -v kwriteconfig6 >/dev/null 2>&1; then
+  kwriteconfig6 --file kwinrc --group Plugins --key wallux-ratonEnabled --delete || true
+fi
+if command -v kpackagetool6 >/dev/null 2>&1; then
+  kpackagetool6 --type KWin/Script --remove wallux-raton >/dev/null 2>&1 || true
+fi
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/wallux-raton"
+dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure \
+  >/dev/null 2>&1 || true
 if command -v busctl >/dev/null 2>&1; then
   busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss \
     wallux-selector.desktop _launch >/dev/null 2>&1 || true

@@ -12,11 +12,12 @@ use nucleo::estado::Encaje;
 use wgpu::util::DeviceExt as _;
 
 use crate::audio::{Audio, Espectro};
-use crate::efectos::EfectosGpu;
+use crate::efectos::{EfectosGpu, Entorno};
 use crate::geometria::{Vista, esquinas};
-use crate::guiones::Guiones;
+use crate::guiones::{Guiones, Marco};
 use crate::mips::{self, Mipmaps};
 use crate::particulas::ParticulasGpu;
+use crate::raton::Raton;
 use escena::guion::Propiedad;
 
 /// Formato del lienzo: RGBA de 8 bits sin sRGB, porque WE mezcla en espacio gamma.
@@ -436,6 +437,13 @@ pub struct EscenaGpu {
     ultimo: f32,
     /// Tamaño del último cuadro pintado; `None` = aún ninguno.
     pintada: Option<[u32; 2]>,
+    /// Ratón global y esquina de esta pantalla en el escritorio.
+    raton: Option<(Arc<Raton>, [i32; 2])>,
+    /// Ratón en la pantalla (0 a 1, `y` hacia abajo), suavizado; y el del cuadro anterior.
+    puntero: [f32; 2],
+    puntero_anterior: [f32; 2],
+    /// Último punto conocido del ratón en esta pantalla: hacia donde va `puntero`.
+    puntero_meta: [f32; 2],
 }
 
 impl EscenaGpu {
@@ -477,12 +485,16 @@ impl EscenaGpu {
             audio: None,
             ultimo: 0.0,
             pintada: None,
+            raton: None,
+            puntero: [0.5, 0.5],
+            puntero_anterior: [0.5, 0.5],
+            puntero_meta: [0.5, 0.5],
         }
     }
 
     /// ¿Cambia con el tiempo? Si no, basta con pintarla una vez.
     pub fn animada(&self) -> bool {
-        self.continua() || self.guiones.is_some()
+        self.continua() || self.guiones.is_some() || (self.raton.is_some() && self.usa_raton())
     }
 
     /// Cambia en cada cuadro (sin contar los guiones, que pueden quedarse quietos).
@@ -500,6 +512,65 @@ impl EscenaGpu {
         self.audio = Some(audio);
     }
 
+    /// Sigue al ratón (`raton` global; la pantalla empieza en `origen` del escritorio).
+    pub fn con_raton(&mut self, raton: Arc<Raton>, origen: [i32; 2]) {
+        self.raton = Some((raton, origen));
+    }
+
+    /// Si algo de la escena se mueve con el ratón.
+    pub fn usa_raton(&self) -> bool {
+        let parallax = self
+            .escena
+            .parallax
+            .is_some_and(|p| p.cantidad * p.influencia != 0.0)
+            && self
+                .escena
+                .capas
+                .iter()
+                .any(|c| c.profundidad != [0.0, 0.0]);
+        parallax
+            || self
+                .capas
+                .iter()
+                .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::usa_raton))
+            || self.guiones.is_some()
+    }
+
+    /// Acerca el puntero suavizado al ratón. Devuelve `true` si se movió.
+    fn seguir_raton(&mut self, tam: [u32; 2], dt: f32) -> bool {
+        if let Some((raton, origen)) = &self.raton
+            && let Some(p) = raton.en_pantalla(*origen, tam)
+        {
+            self.puntero_meta = p;
+        }
+        self.puntero_anterior = self.puntero;
+        let retardo = self.escena.parallax.map_or(0.0, |p| p.retardo);
+        let k = if retardo <= 0.0 {
+            1.0
+        } else {
+            1.0 - (-dt / retardo).exp()
+        };
+        for i in 0..2 {
+            self.puntero[i] += (self.puntero_meta[i] - self.puntero[i]) * k;
+        }
+        let [a, b] = self.puntero_anterior;
+        (self.puntero[0] - a).abs() > 1e-4 || (self.puntero[1] - b).abs() > 1e-4
+    }
+
+    /// Desplazamiento de una capa por el parallax, en unidades de escena.
+    fn parallax(&self, capa: &Capa) -> [f32; 2] {
+        let Some(p) = self.escena.parallax else {
+            return [0.0, 0.0];
+        };
+        // Aproximación: con cantidad y profundidad 1, el ratón en un borde mueve la capa un 5 %
+        // del tamaño de la escena hacia el lado contrario.
+        let k = p.cantidad * p.influencia * 0.1;
+        [
+            -(self.puntero[0] - 0.5) * capa.profundidad[0] * k * self.escena.ancho,
+            (self.puntero[1] - 0.5) * capa.profundidad[1] * k * self.escena.alto,
+        ]
+    }
+
     /// Si la escena reacciona al sonido (y hay que capturarlo).
     pub fn usa_audio(&self) -> bool {
         self.capas
@@ -511,17 +582,26 @@ impl EscenaGpu {
     /// Corre los guiones de SceneScript y aplica lo que cambien a las capas.
     /// Devuelve `true` si algo cambió.
     fn guiones(&mut self, gpu: &Gpu, tam: [u32; 2], segundos: f32, audio: &Espectro) -> bool {
-        let Some(g) = &mut self.guiones else {
-            return false;
-        };
         let dt = (segundos - self.ultimo).max(0.0);
         self.ultimo = segundos;
-        let cambios = g.cuadro(segundos, dt, hora_del_dia(), tam, audio);
+        let movido = self.seguir_raton(tam, dt);
+        let Some(g) = &mut self.guiones else {
+            return movido && self.usa_raton();
+        };
+        let cambios = g.cuadro(&Marco {
+            segundos,
+            dt,
+            dia: hora_del_dia(),
+            tam,
+            escena: [self.escena.ancho, self.escena.alto],
+            puntero: self.puntero,
+            audio,
+        });
         for aviso in g.avisos.drain(..) {
             eprintln!("wallux-render: {aviso}");
         }
         let mut rehacer = Vec::new();
-        let mut cambio_algo = false;
+        let mut cambio_algo = movido && self.usa_raton();
         for (i, propiedad, cambio) in cambios {
             if crate::guiones::aplicar(&mut self.escena.capas[i], propiedad, cambio) {
                 cambio_algo = true;
@@ -571,11 +651,9 @@ impl EscenaGpu {
         for (capa, g) in e.capas.iter().zip(&self.capas) {
             let (imagen, uv) = capa.textura.uv_en(segundos);
             imagenes.push(imagen.min(g.grupos.len().saturating_sub(1)));
-            gpu.cola.write_buffer(
-                &g.uniforme,
-                0,
-                bytemuck::bytes_of(&uniforme(capa, &vista, uv)),
-            );
+            let datos = uniforme(capa, self.parallax(capa), &vista, uv);
+            gpu.cola
+                .write_buffer(&g.uniforme, 0, bytemuck::bytes_of(&datos));
         }
         let mut codificador =
             gpu.dispositivo
@@ -585,10 +663,16 @@ impl EscenaGpu {
         for p in &mut self.particulas {
             p.preparar(gpu, &vista, segundos);
         }
-        let dia = hora_del_dia();
+        let entorno = Entorno {
+            segundos,
+            dia: hora_del_dia(),
+            audio: &audio,
+            puntero: self.puntero,
+            puntero_anterior: self.puntero_anterior,
+        };
         for g in &self.capas {
             if let Some(efectos) = &g.efectos {
-                efectos.pintar(gpu, &mut codificador, segundos, dia, &audio);
+                efectos.pintar(gpu, &mut codificador, &entorno);
             }
         }
         if let Some(ajustes) = e.bloom
@@ -662,10 +746,23 @@ fn hora_del_dia() -> f32 {
     fraccion
 }
 
-fn uniforme(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> Uniforme {
+fn uniforme(capa: &Capa, desplazamiento: [f32; 2], vista: &Vista, uv: [f32; 4]) -> Uniforme {
     let [r, g, b] = capa.color;
+    let mut esquinas = esquinas(capa, vista, uv);
+    if desplazamiento != [0.0, 0.0] {
+        // La vista es afín: mover el centro es sumar lo mismo a cada esquina en recorte.
+        let [x0, y0] = vista.a_recorte(capa.centro);
+        let [x1, y1] = vista.a_recorte([
+            capa.centro[0] + desplazamiento[0],
+            capa.centro[1] + desplazamiento[1],
+        ]);
+        for e in &mut esquinas {
+            e[0] += x1 - x0;
+            e[1] += y1 - y0;
+        }
+    }
     Uniforme {
-        esquinas: esquinas(capa, vista, uv),
+        esquinas,
         color: [r, g, b, capa.alfa],
     }
 }

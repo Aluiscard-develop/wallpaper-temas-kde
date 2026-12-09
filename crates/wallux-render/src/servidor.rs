@@ -23,6 +23,7 @@ use pipewire as pw;
 use crate::audio::{Audio, Captura};
 pub use crate::hilo::Pedido;
 use crate::hilo::{Cuadro, Orden};
+use crate::raton::Raton;
 use crate::salida::Salida;
 
 /// Escritorios con el plugin de Wallux y una escena puesta.
@@ -49,6 +50,7 @@ pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
                     tam,
                     encaje: e.ajustes.map_or(Encaje::Recortar, |a| a.encaje),
                     fps: e.ajustes.map_or(30, |a| a.fps.clamp(1, 240)),
+                    origen: e.posicion.map_or([0, 0], |(x, y)| [x, y]),
                 },
             ))
         })
@@ -193,6 +195,16 @@ pub fn servir<S: Shell + 'static>(
     let assets = assets.to_path_buf();
     let audio = Arc::new(Audio::default());
     let audio_hilo = Arc::clone(&audio);
+    let raton = Arc::new(Raton::nuevo());
+    let raton_hilo = Arc::clone(&raton);
+    // El script de KWin «wallux-raton» manda aquí el cursor; sin él no hay parallax con el ratón.
+    let _bus = match crate::raton::publicar(raton) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            eprintln!("wallux-render: sin ratón para el parallax (D-Bus: {e})");
+            None
+        }
+    };
     let hilo = std::thread::Builder::new()
         .name("pintado".into())
         .spawn(move || {
@@ -201,6 +213,7 @@ pub fn servir<S: Shell + 'static>(
                 &|c| cuadros_tx.send(c).is_ok(),
                 &assets,
                 &audio_hilo,
+                &raton_hilo,
             );
         })
         .map_err(|e| format!("no se pudo crear el hilo de pintado: {e}"))?;
@@ -260,6 +273,7 @@ mod pruebas {
                 ..AjustesPantalla::default()
             }),
             tamano: Some((1080, 1920)),
+            posicion: Some((0, 0)),
         }
     }
 
@@ -282,6 +296,7 @@ mod pruebas {
                 tam: [1080, 1920],
                 encaje: Encaje::Estirar,
                 fps: 15,
+                origen: [0, 0],
             }
         );
     }
