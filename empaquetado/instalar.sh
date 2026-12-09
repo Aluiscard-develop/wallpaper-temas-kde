@@ -17,7 +17,9 @@ if [ -f "$UNIDADES/wegestor.service" ]; then
   systemctl --user disable --now wegestor.service >/dev/null 2>&1 || true
   rm -f "$UNIDADES/wegestor.service"
 fi
-rm -f "$BIN/wegestor" "$BIN/wegestor-ventana" "$APPS/wegestor.desktop" \
+# KDE asocia la ventana (app id «wallux-ventana») con el lanzador del mismo nombre: el antiguo
+# wallux.desktop no le daba icono.
+rm -f "$BIN/wegestor" "$BIN/wegestor-ventana" "$APPS/wegestor.desktop" "$APPS/wallux.desktop" \
   "$APPS/wegestor-selector.desktop" "$ICONOS/wegestor.svg"
 
 cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux"
@@ -25,7 +27,7 @@ cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux
 
 mkdir -p "$APPS" "$ICONOS" "$UNIDADES"
 cp "$RAIZ/media/icono.svg" "$ICONOS/wallux.svg"
-for d in wallux wallux-selector; do
+for d in wallux-ventana wallux-selector; do
   sed -e "s|@BIN@|$BIN|g" -e "s|@ICONO@|wallux|g" "$RAIZ/empaquetado/$d.desktop" > "$APPS/$d.desktop"
 done
 cp "$RAIZ/systemd/wallux.service" "$UNIDADES/"

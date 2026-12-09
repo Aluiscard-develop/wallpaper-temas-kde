@@ -29,7 +29,23 @@ impl Shell for PlasmaFalso {
                 .iter_mut()
                 .find(|e| e["id"].as_i64() == id.parse().ok())
             {
-                e["workshop"] = v["WallpaperWorkShopId"].clone();
+                if let Some(w) = v.get("WallpaperWorkShopId") {
+                    e["workshop"] = w.clone();
+                }
+                for (clave, campo) in [
+                    ("Fps", "fps"),
+                    ("DisplayMode", "modo"),
+                    ("Volume", "volumen"),
+                ] {
+                    if let Some(x) = v.get(clave) {
+                        e[campo] = x.clone();
+                    }
+                }
+                for (clave, campo) in [("MuteAudio", "silencio"), ("SpanScreens", "extender")] {
+                    if let Some(x) = v.get(clave) {
+                        e[campo] = json!(x.to_string());
+                    }
+                }
             }
         }
         Ok("1".into())
@@ -92,7 +108,8 @@ impl Entorno {
         };
         let escritorios = Arc::new(Mutex::new(vec![
             json!({"id": 500, "pantalla": 0, "plugin": PLUGIN, "fuente": "file:/x/1/f+scene", "workshop": "1", "aleatorio": "true"}),
-            json!({"id": 501, "pantalla": 1, "plugin": PLUGIN, "fuente": "", "workshop": "", "aleatorio": "false"}),
+            json!({"id": 501, "pantalla": 1, "plugin": PLUGIN, "fuente": "", "workshop": "", "aleatorio": "false",
+                   "modo": 1, "fps": 15, "silencio": "true", "volumen": 100, "extender": "false", "tam": [1080, 1920]}),
         ]));
         Self {
             _dir: dir,
@@ -218,11 +235,39 @@ fn recorrido_por_la_ventana() {
     assert_eq!(playlists(&ui), ["Fondoslinux"]);
     assert_eq!(ui.get_vista(), -1);
 
-    // Restaurar devuelve el fondo original.
+    // Pantallas: se ven con su forma y sus ajustes; cambiar uno lo aplica solo en esa pantalla.
+    ui.invoke_abrir_pantallas();
+    assert_eq!(ui.get_vista(), -2);
+    let lista: Vec<_> = ui.get_lista_pantallas().iter().collect();
+    assert_eq!(lista.len(), 2);
+    assert_eq!(lista[1].detalle, "1080 × 1920 · vertical");
+    assert!(lista[1].proporcion > 1.0);
+    assert_eq!((lista[1].encaje, lista[1].fps), (1, 15));
+    ui.invoke_ajustar_pantalla(1, 2, 30, false, 40);
+    assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
+    {
+        let e = escritorios.lock().unwrap();
+        assert_eq!(
+            (e[1]["fps"].clone(), e[1]["modo"].clone()),
+            (json!(30), json!(2))
+        );
+        assert_eq!(e[1]["silencio"], "false");
+    }
+    assert_eq!(ui.get_lista_pantallas().row_data(1).unwrap().fps, 30);
+    ui.invoke_ajustar_pantalla(1, 2, 3, false, 40);
+    assert!(ui.get_mensaje_error(), "FPS fuera de rango");
+    ui.invoke_extender(true);
+    assert!(ui.get_extendido());
+    ui.invoke_abrir_vista(-1);
+    assert_eq!(ui.get_vista(), -1);
+
+    // Restaurar devuelve el fondo original y los ajustes de pantalla.
     ui.invoke_restaurar();
     assert!(!ui.get_mensaje_error(), "{}", ui.get_mensaje());
     assert!(!ui.get_hay_respaldo());
     assert_eq!(escritorios.lock().unwrap()[1]["workshop"], "");
+    assert_eq!(escritorios.lock().unwrap()[1]["fps"], 15);
+    assert_eq!(escritorios.lock().unwrap()[1]["extender"], "false");
 
     // Desinstalar pide un segundo clic; el del Workshop se oculta y se abre su página de Steam.
     ElementHandle::find_by_accessible_label(&ui, "Reloj web")

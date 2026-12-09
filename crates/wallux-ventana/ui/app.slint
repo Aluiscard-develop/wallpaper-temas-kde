@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox, SpinBox, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, SpinBox, ListView, Palette, ScrollView, CheckBox, Switch } from "std-widgets.slint";
 export { Selector, Carta } from "selector.slint";
 
 export struct Tarjeta {
@@ -8,6 +8,113 @@ export struct Tarjeta {
     etiquetas: string,
     miniatura: image,
     actual: bool,
+}
+
+export struct ItemPantalla {
+    pantalla: int,
+    titulo: string,
+    detalle: string,
+    fondo: string,
+    vista-previa: image,
+    // Proporción alto/ancho de la pantalla, para dibujarla con su forma.
+    proporcion: float,
+    encaje: int,
+    fps: int,
+    silencio: bool,
+    volumen: int,
+}
+
+// Una pantalla: su forma, cómo queda el fondo con el encaje elegido y sus ajustes.
+component TarjetaPantalla inherits Rectangle {
+    in property <ItemPantalla> datos;
+    callback cambiar(int /* encaje */, int /* fps */, bool /* silencio */, int /* volumen */);
+    border-radius: 10px;
+    background: Palette.alternate-background;
+    property <length> alto-maximo: 220px;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 18px;
+        // Vista previa con la forma real de la pantalla.
+        VerticalLayout {
+            alignment: center;
+            width: 260px;
+            Rectangle {
+                width: root.datos.proporcion > 1 ? root.alto-maximo / root.datos.proporcion : 260px;
+                height: root.datos.proporcion > 1 ? root.alto-maximo : 260px * root.datos.proporcion;
+                x: (parent.width - self.width) / 2;
+                background: #000;
+                border-radius: 4px;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.datos.vista-previa;
+                    image-fit: root.datos.encaje == 0 ? contain : root.datos.encaje == 1 ? cover : fill;
+                }
+                Rectangle {
+                    border-radius: 4px;
+                    border-width: 2px;
+                    border-color: Palette.foreground.transparentize(0.6);
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 8px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.datos.titulo;
+                font-size: 16px;
+                font-weight: 700;
+                color: Palette.foreground;
+            }
+            Text {
+                text: root.datos.detalle;
+                color: Palette.foreground.transparentize(0.35);
+            }
+            Text {
+                text: root.datos.fondo;
+                overflow: elide;
+                color: Palette.foreground.transparentize(0.2);
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Encaje"; vertical-alignment: center; width: 70px; color: Palette.foreground; }
+                ComboBox {
+                    model: ["Ajustar", "Rellenar (recorta)", "Estirar"];
+                    current-index: root.datos.encaje;
+                    accessible-label: root.datos.titulo + " encaje";
+                    selected => { root.cambiar(self.current-index, root.datos.fps, root.datos.silencio, root.datos.volumen); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "FPS"; vertical-alignment: center; width: 70px; color: Palette.foreground; }
+                SpinBox {
+                    minimum: 5;
+                    maximum: 60;
+                    value: root.datos.fps;
+                    accessible-label: root.datos.titulo + " FPS";
+                    edited(v) => { root.cambiar(root.datos.encaje, v, root.datos.silencio, root.datos.volumen); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                CheckBox {
+                    text: "Sin sonido";
+                    checked: root.datos.silencio;
+                    toggled => { root.cambiar(root.datos.encaje, root.datos.fps, self.checked, root.datos.volumen); }
+                }
+                Text { text: "Volumen"; vertical-alignment: center; color: Palette.foreground; }
+                SpinBox {
+                    minimum: 0;
+                    maximum: 100;
+                    enabled: !root.datos.silencio;
+                    value: root.datos.volumen;
+                    edited(v) => { root.cambiar(root.datos.encaje, root.datos.fps, root.datos.silencio, v); }
+                }
+            }
+        }
+    }
 }
 
 export struct ItemPlaylist {
@@ -153,7 +260,7 @@ component EntradaLateral inherits Rectangle {
 }
 
 export component Ventana inherits Window {
-    title: "Wallpaper Engine — wallux";
+    title: "Wallux";
     preferred-width: 1180px;
     preferred-height: 760px;
     min-width: 760px;
@@ -182,6 +289,8 @@ export component Ventana inherits Window {
     in property <bool> reproduciendo;
     in property <bool> hay-respaldo;
     in-out property <string> seleccion;
+    in property <[ItemPantalla]> lista-pantallas;
+    in property <bool> extendido;
     in property <string> seleccion-titulo;
 
     callback buscar(string);
@@ -203,6 +312,9 @@ export component Ventana inherits Window {
     callback renombrar-playlist(string);
     callback borrar-playlist();
     callback ajustar-playlist(int, int);
+    callback abrir-pantallas();
+    callback ajustar-pantalla(int /* pantalla */, int /* encaje */, int /* fps */, bool /* silencio */, int /* volumen */);
+    callback extender(bool);
 
     property <length> ancho-minimo: 170px;
     property <length> separacion: 10px;
@@ -220,7 +332,7 @@ export component Ventana inherits Window {
                 padding: 10px;
                 spacing: 6px;
                 Text {
-                    text: "wallux";
+                    text: "Wallux";
                     font-size: 18px;
                     font-weight: 700;
                     color: Palette.foreground;
@@ -230,6 +342,12 @@ export component Ventana inherits Window {
                     detalle: root.total + " fondos instalados";
                     activa: root.vista == -1;
                     pulsada => { root.abrir-vista(-1); }
+                }
+                EntradaLateral {
+                    titulo: "Pantallas";
+                    detalle: root.pantallas.length > 1 ? (root.pantallas.length - 1) + " con el plugin · encaje, FPS, sonido" : "Encaje, FPS, sonido";
+                    activa: root.vista == -2;
+                    pulsada => { root.abrir-pantallas(); }
                 }
                 Text {
                     text: "Playlists";
@@ -314,8 +432,52 @@ export component Ventana inherits Window {
             }
         }
 
+        // --- Pantallas -------------------------------------------------------------------
+        if root.vista == -2: VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            horizontal-stretch: 1;
+            Text {
+                text: "Pantallas";
+                font-size: 20px;
+                font-weight: 700;
+                color: Palette.foreground;
+            }
+            Text {
+                text: "Cómo se ve el fondo en cada monitor. Los cambios se aplican al momento y «Restaurar escritorio» los deshace.";
+                wrap: word-wrap;
+                color: Palette.foreground.transparentize(0.35);
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Switch {
+                    text: "Extender un mismo fondo por todas las pantallas";
+                    checked: root.extendido;
+                    toggled => { root.extender(self.checked); }
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    for p in root.lista-pantallas: TarjetaPantalla {
+                        datos: p;
+                        cambiar(encaje, fps, silencio, volumen) => {
+                            root.ajustar-pantalla(p.pantalla, encaje, fps, silencio, volumen);
+                        }
+                    }
+                }
+            }
+            Text {
+                text: root.mensaje;
+                color: root.mensaje-error ? #e5484d : Palette.foreground;
+                wrap: word-wrap;
+            }
+        }
+
         // --- Contenido --------------------------------------------------------------------
-        VerticalLayout {
+        if root.vista != -2: VerticalLayout {
             padding: 12px;
             spacing: 10px;
             horizontal-stretch: 1;

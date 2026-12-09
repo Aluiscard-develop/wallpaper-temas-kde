@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use nucleo::estado::Escritorio;
+use nucleo::estado::{AjustesPantalla, CambioPantalla, Encaje, Escritorio};
 use nucleo::we::Fondo;
 use nucleo::{Error, Resultado};
 use serde_json::{Value, json};
@@ -125,7 +125,11 @@ pub fn script_leer() -> String {
          id:d.id,pantalla:d.screen,plugin:d.wallpaperPlugin,\
          fuente:String(d.readConfig(\"WallpaperSource\",\"\")),\
          workshop:String(d.readConfig(\"WallpaperWorkShopId\",\"\")),\
-         aleatorio:String(d.readConfig(\"RandomizeWallpaper\",false))}})}});\
+         aleatorio:String(d.readConfig(\"RandomizeWallpaper\",false)),\
+         modo:Number(d.readConfig(\"DisplayMode\",0)),fps:Number(d.readConfig(\"Fps\",15)),\
+         silencio:String(d.readConfig(\"MuteAudio\",true)),volumen:Number(d.readConfig(\"Volume\",100)),\
+         extender:String(d.readConfig(\"SpanScreens\",false)),\
+         tam:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).width,screenGeometry(d.screen).height]:null}})}});\
          print(JSON.stringify(r));",
         grupo()
     )
@@ -145,6 +149,32 @@ pub fn script_escribir(cambios: &BTreeMap<i64, Value>) -> String {
         Value::Object(datos),
         json!(PLUGIN)
     )
+}
+
+/// Ajustes de pantalla leídos con `script_leer`; `None` si la respuesta no los trae.
+fn ajustes_de(d: &Value) -> Option<AjustesPantalla> {
+    let numero = |clave: &str| d.get(clave)?.as_f64();
+    let si = |clave: &str| Some(d.get(clave)?.as_str()?.eq_ignore_ascii_case("true"));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // valores pequeños del plugin
+    Some(AjustesPantalla {
+        encaje: Encaje::desde_modo(numero("modo")? as i64),
+        fps: numero("fps")?.max(0.0) as u32,
+        silencio: si("silencio")?,
+        volumen: numero("volumen")?.max(0.0) as u32,
+        extender: si("extender")?,
+    })
+}
+
+/// Valores que se escriben en el plugin para unos ajustes de pantalla.
+pub fn claves_de_ajustes(a: &AjustesPantalla) -> Value {
+    json!({
+        "DisplayMode": a.encaje.modo(),
+        "Fps": a.fps,
+        "MuteAudio": a.silencio,
+        "Volume": a.volumen,
+        "SpanScreens": a.extender,
+    })
 }
 
 pub fn interpretar_escritorios(salida: &str) -> Resultado<Vec<Escritorio>> {
@@ -168,6 +198,14 @@ pub fn interpretar_escritorios(salida: &str) -> Resultado<Vec<Escritorio>> {
                 fuente: texto(d, "fuente"),
                 workshop_id: texto(d, "workshop"),
                 aleatorio: texto(d, "aleatorio").eq_ignore_ascii_case("true"),
+                ajustes: ajustes_de(d),
+                tamano: d.get("tam").and_then(|t| {
+                    let t = t.as_array()?;
+                    Some((
+                        i32::try_from(t.first()?.as_i64()?).ok()?,
+                        i32::try_from(t.get(1)?.as_i64()?).ok()?,
+                    ))
+                }),
             })
         })
         .collect())
@@ -326,6 +364,22 @@ impl<S: Shell> Plasma<S> {
         pantalla_de(&salida, &kscreen, &geometrias)
     }
 
+    /// Aplica un cambio parcial de ajustes a cada destino, sobre lo que ya tiene.
+    pub fn ajustar(&self, cambio: &CambioPantalla, destinos: &[Escritorio]) -> Resultado<()> {
+        cambio.validar()?;
+        let cambios: BTreeMap<i64, Value> = destinos
+            .iter()
+            .map(|e| {
+                let nuevos = cambio.sobre(e.ajustes.unwrap_or_default());
+                (e.id, claves_de_ajustes(&nuevos))
+            })
+            .collect();
+        if cambios.is_empty() {
+            return Ok(());
+        }
+        self.shell.evaluar(&script_escribir(&cambios)).map(|_| ())
+    }
+
     pub fn restaurar(&self, escritorios: &[Escritorio]) -> Resultado<()> {
         let home = self.home.to_string_lossy();
         let cambios: BTreeMap<i64, Value> = escritorios
@@ -334,11 +388,16 @@ impl<S: Shell> Plasma<S> {
             .map(|e| {
                 // KDE guarda «file:$HOME/…» con expansión; al reescribirla se perdería la marca
                 // [$e], así que se expande aquí.
-                let valores = json!({
+                let mut valores = json!({
                     "WallpaperSource": e.fuente.replace("$HOME", &home),
                     "WallpaperWorkShopId": e.workshop_id,
                     "RandomizeWallpaper": e.aleatorio,
                 });
+                if let (Some(a), Some(mapa)) = (&e.ajustes, valores.as_object_mut())
+                    && let Some(claves) = claves_de_ajustes(a).as_object()
+                {
+                    mapa.extend(claves.clone());
+                }
                 (e.id, valores)
             })
             .collect();
@@ -446,6 +505,48 @@ mod pruebas {
         assert_eq!(scripts.len(), 1);
         assert!(scripts[0].contains("file:/home/u/x/1/scene.json+scene"));
         assert!(!scripts[0].contains("\"501\""));
+    }
+
+    #[test]
+    fn ajustes_de_pantalla_se_leen_se_cambian_y_se_restauran() {
+        let salida = r#"[{"id":500,"pantalla":0,"plugin":"com.github.catsout.wallpaperEngineKde","fuente":"f+scene","workshop":"1","aleatorio":"false","modo":1,"fps":30,"silencio":"false","volumen":40,"extender":"false","tam":[1080,1920]}]"#;
+        let mut e = interpretar_escritorios(salida).unwrap().remove(0);
+        assert_eq!(e.tamano, Some((1080, 1920)));
+        let a = e.ajustes.unwrap();
+        assert_eq!(
+            (a.encaje, a.fps, a.silencio, a.volumen, a.extender),
+            (Encaje::Recortar, 30, false, 40, false)
+        );
+        assert_eq!(interpretar_escritorios(SALIDA).unwrap()[0].ajustes, None);
+
+        let shell = ShellFalso::default();
+        let plasma = Plasma::nuevo(shell, PathBuf::from("/no"), PathBuf::from("/home/u"));
+        let cambio = CambioPantalla {
+            fps: Some(60),
+            ..CambioPantalla::default()
+        };
+        plasma.ajustar(&cambio, std::slice::from_ref(&e)).unwrap();
+        let fuera = CambioPantalla {
+            fps: Some(200),
+            ..CambioPantalla::default()
+        };
+        assert!(plasma.ajustar(&fuera, std::slice::from_ref(&e)).is_err());
+        e.ajustes = Some(AjustesPantalla::default());
+        plasma.restaurar(std::slice::from_ref(&e)).unwrap();
+        let scripts = plasma.shell.scripts.borrow();
+        assert_eq!(
+            scripts.len(),
+            2,
+            "el cambio inválido no llega a plasmashell"
+        );
+        assert!(
+            scripts[0].contains(
+                r#""DisplayMode":1,"Fps":60,"MuteAudio":false,"SpanScreens":false,"Volume":40"#
+            ),
+            "solo cambia lo pedido: {}",
+            scripts[0]
+        );
+        assert!(scripts[1].contains(r#""Fps":15"#) && scripts[1].contains("WallpaperSource"));
     }
 
     #[test]

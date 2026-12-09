@@ -19,6 +19,9 @@ es la app para gestionarlos:
   lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra.
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
   como filtro al azar), y **playlists propias** creadas desde la ventana.
+- **Pantallas como en Wallpaper Engine:** cada monitor con su resolución y orientación, y cómo
+  encaja el fondo (ajustar, rellenar o estirar, con vista previa), FPS, sonido y volumen; o un fondo
+  extendido por todas. `wallux pantallas`, `wallux ajustar --pantalla 1 --encaje recortar --fps 30`.
 - **Desinstalar fondos** desde la ventana (menú de la tarjeta o botón, con confirmación) o con
   `wallux desinstalar <id>`: los del Workshop se ocultan y se abre su página de Steam para
   desuscribirte; tus proyectos propios van a la papelera; los que trae Wallpaper Engine se
