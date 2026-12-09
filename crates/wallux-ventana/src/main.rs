@@ -1,6 +1,7 @@
 //! `wallux-ventana`: abre la ventana del gestor, o con `--selector` el selector a pantalla
 //! completa pensado para un atajo de teclado.
 
+use std::process::ExitCode;
 use std::rc::Rc;
 
 use kde::PlasmaDbus;
@@ -13,26 +14,57 @@ wallux-ventana                      abre el gestor de fondos
 wallux-ventana --pantallas          abre el gestor en la sección «Pantallas»
 wallux-ventana --selector [--pantalla N]
                                       selector a pantalla completa para la pantalla activa
+wallux-ventana --version
 ";
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let selector = args.iter().any(|a| a == "--selector");
-    let en_pantallas = args.iter().any(|a| a == "--pantallas");
-    let pantalla = match args.iter().position(|a| a == "--pantalla") {
-        Some(i) => Some(
-            args.get(i + 1)
-                .and_then(|n| n.parse::<i32>().ok())
-                .ok_or("--pantalla espera un número")?,
-        ),
-        None => None,
-    };
-    if args
-        .iter()
-        .any(|a| a == "-h" || a == "--ayuda" || a == "--help")
-    {
-        print!("{AYUDA}");
-        return Ok(());
+fn main() -> ExitCode {
+    match ejecutar() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("wallux-ventana: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn ejecutar() -> Result<(), Box<dyn std::error::Error>> {
+    let mut selector = false;
+    let mut en_pantallas = false;
+    let mut pantalla = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--ayuda" | "--help" => {
+                print!("{AYUDA}");
+                return Ok(());
+            }
+            "-V" | "--version" => {
+                println!("wallux-ventana {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--selector" => selector = true,
+            "--pantallas" => en_pantallas = true,
+            "--pantalla" => {
+                pantalla = Some(
+                    args.next()
+                        .and_then(|n| n.parse::<i32>().ok())
+                        .ok_or("--pantalla espera un número (0, 1…)")?,
+                );
+            }
+            otro => {
+                return Err(
+                    format!("opción desconocida «{otro}» (mira: wallux-ventana --ayuda)").into(),
+                );
+            }
+        }
+    }
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+        return Err(
+            "no hay sesión gráfica (ni WAYLAND_DISPLAY ni DISPLAY): abre Wallux desde tu \
+                    escritorio de KDE Plasma"
+                .into(),
+        );
     }
 
     // El renderizador por software no crea un contexto OpenGL: con el driver de NVIDIA la ventana

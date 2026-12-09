@@ -168,7 +168,7 @@ where
             .await?;
         respuesta.body().deserialize::<R>()
     })
-    .map_err(|e| Error::sistema(format!("kglobalaccel no responde por D-Bus: {e}")))
+    .map_err(|e| crate::error_dbus("kglobalaccel", &e))
 }
 
 impl GlobalAccel for KGlobalAccelDbus {

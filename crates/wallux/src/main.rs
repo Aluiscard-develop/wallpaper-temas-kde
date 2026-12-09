@@ -70,7 +70,17 @@ fn main() -> ExitCode {
 
 #[allow(clippy::needless_pass_by_value)] // map_err entrega el error por valor
 fn error_args(e: lexopt::Error) -> Error {
-    Error::usuario(format!("{e} (mira: wallux --ayuda)"))
+    use lexopt::Error as E;
+    let texto = match &e {
+        E::MissingValue { option: Some(o) } => format!("a {o} le falta su valor"),
+        E::MissingValue { option: None } => "falta un argumento".to_owned(),
+        E::UnexpectedOption(o) => format!("opción desconocida {o}"),
+        E::UnexpectedArgument(a) => format!("sobra «{}»", a.to_string_lossy()),
+        E::UnexpectedValue { option, .. } => format!("{option} no lleva valor"),
+        E::NonUnicodeValue(v) => format!("«{}» no es texto válido", v.to_string_lossy()),
+        otro => otro.to_string(),
+    };
+    Error::usuario(format!("{texto} (mira: wallux --ayuda)"))
 }
 
 fn plasma_en(rutas: &Rutas) -> Plasma<PlasmaDbus> {
@@ -160,11 +170,11 @@ fn ejecutar() -> Resultado<()> {
         return Ok(());
     };
     let orden = match primero {
-        Long("version") | Short('V') => {
+        _ if es_version(&primero) => {
             println!("wallux {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        Long("ayuda" | "help") | Short('h') => {
+        _ if es_ayuda(&primero) => {
             print!("{AYUDA}");
             return Ok(());
         }
@@ -234,6 +244,22 @@ fn ejecutar() -> Resultado<()> {
     }
 }
 
+fn es_ayuda(arg: &lexopt::Arg) -> bool {
+    match arg {
+        Long("ayuda" | "help") | Short('h') => true,
+        Value(v) => v == "ayuda" || v == "help",
+        _ => false,
+    }
+}
+
+fn es_version(arg: &lexopt::Arg) -> bool {
+    match arg {
+        Long("version") | Short('V') => true,
+        Value(v) => v == "version",
+        _ => false,
+    }
+}
+
 fn sin_argumentos(
     args: &mut lexopt::Parser,
     hacer: impl FnOnce() -> Resultado<()>,
@@ -261,7 +287,17 @@ fn fondos(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
             otro => return Err(error_args(otro.unexpected())),
         }
     }
-    let s = servicio(rutas);
+    let mut s = servicio(rutas);
+    for aviso in s.tomar_avisos() {
+        eprintln!("aviso: {aviso}");
+    }
+    if s.biblioteca().is_empty() {
+        eprintln!(
+            "No encuentro fondos en {}. Si Steam está en otro sitio, indícalo con WALLUX_STEAM \
+             o «steam = \"~/ruta\"» en ~/.config/wallux/config.toml.",
+            rutas.steam.display()
+        );
+    }
     let biblioteca = s.biblioteca();
     let elegidos = filtro.aplicar(biblioteca.fondos());
     for f in &elegidos {
@@ -482,19 +518,33 @@ fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     let mut propias = Propias::leer(&ruta)?;
     let falta = || Error::usuario("falta el nombre de la playlist");
     let nombre = valores.first().cloned().ok_or_else(falta)?;
-    match (accion.as_str(), &valores[1..]) {
-        ("crear", []) => propias.crear(&nombre)?,
-        ("borrar", []) => propias.borrar(&nombre)?,
-        ("renombrar", [nuevo]) => propias.renombrar(&nombre, nuevo)?,
+    let hecho = match (accion.as_str(), &valores[1..]) {
+        ("crear", []) => {
+            propias.crear(&nombre)?;
+            format!(
+                "Playlist «{nombre}» creada. Añade fondos con: wallux propia anadir {nombre} <id>…"
+            )
+        }
+        ("borrar", []) => {
+            propias.borrar(&nombre)?;
+            format!("Playlist «{nombre}» borrada.")
+        }
+        ("renombrar", [nuevo]) => {
+            propias.renombrar(&nombre, nuevo)?;
+            format!("«{nombre}» ahora se llama «{nuevo}».")
+        }
         ("anadir" | "añadir", ids) if !ids.is_empty() => {
             let s = servicio(rutas);
             if let Some(id) = ids.iter().find(|id| s.biblioteca().por_id(id).is_none()) {
                 return Err(Error::usuario(format!("no encuentro el fondo {id}")));
             }
             let n = propias.anadir(&nombre, ids)?;
-            println!("{n} fondos añadidos a «{nombre}».");
+            format!("{n} fondos añadidos a «{nombre}».")
         }
-        ("quitar", [id]) => propias.quitar(&nombre, id)?,
+        ("quitar", [id]) => {
+            propias.quitar(&nombre, id)?;
+            format!("Fondo {id} quitado de «{nombre}».")
+        }
         ("ajustar", []) => {
             let actual = propias.buscar(&nombre).ok_or_else(|| {
                 Error::usuario(format!("no existe la playlist propia «{nombre}»"))
@@ -504,15 +554,21 @@ fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
                 orden: orden.unwrap_or(actual.orden),
             };
             propias.ajustar(&nombre, ajustes)?;
+            format!(
+                "«{nombre}»: cada {} min, {}.",
+                ajustes.intervalo_min,
+                ajustes.orden.nombre()
+            )
         }
         _ => {
             return Err(Error::usuario(
                 "uso: wallux propia crear|borrar|renombrar|anadir|quitar|ajustar … (mira: wallux --ayuda)",
             ));
         }
-    }
+    };
     propias.guardar(&ruta)?;
     let _ = cliente::pedir(&rutas.socket(), Peticion::Recargar);
+    println!("{hecho}");
     Ok(())
 }
 
