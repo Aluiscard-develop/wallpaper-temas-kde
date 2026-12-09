@@ -11,6 +11,7 @@ use escena::tex::Textura;
 use nucleo::estado::Encaje;
 use wgpu::util::DeviceExt as _;
 
+use crate::efectos::EfectosGpu;
 use crate::geometria::{Vista, esquinas};
 
 /// Formato del lienzo: RGBA de 8 bits sin sRGB, porque WE mezcla en espacio gamma.
@@ -31,6 +32,12 @@ pub struct Gpu {
     pub dispositivo: wgpu::Device,
     pub cola: wgpu::Queue,
     pub nombre: String,
+    /// Textura blanca de 1×1 para muestreadores sin textura.
+    pub blanco: wgpu::TextureView,
+    pub muestreo_repetido: wgpu::Sampler,
+    pub muestreo_sujeto: wgpu::Sampler,
+    /// Cuadrado a pantalla completa para los pases de efecto: posición y UV.
+    pub cuadrado: wgpu::Buffer,
     disposicion: wgpu::BindGroupLayout,
     alfa: wgpu::RenderPipeline,
     aditiva: wgpu::RenderPipeline,
@@ -66,6 +73,9 @@ impl Gpu {
             }))
             .map_err(|e| Error(format!("no se pudo abrir la GPU: {e}")))?;
 
+        // Un fallo de validación (p. ej. un shader de WE que no traduce bien) no debe tumbar el
+        // proceso: se avisa y cada sitio que puede fallar lo comprueba con un alcance de errores.
+        dispositivo.on_uncaptured_error(Arc::new(|e| eprintln!("wallux-render: GPU: {e}")));
         let modulo = dispositivo.create_shader_module(wgpu::include_wgsl!("capa.wgsl"));
         let disposicion = disposicion_de_capa(&dispositivo);
         let layout = dispositivo.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -126,10 +136,16 @@ impl Gpu {
                 operation: wgpu::BlendOperation::Add,
             },
         });
+        let (muestreo_repetido, muestreo_sujeto, cuadrado) = recursos_comunes(&dispositivo);
+        let blanco = textura_rgba(&dispositivo, &cola, 1, 1, &[255; 4]);
         Ok(Self {
             dispositivo,
             cola,
             nombre,
+            blanco,
+            muestreo_repetido,
+            muestreo_sujeto,
+            cuadrado,
             disposicion,
             alfa,
             aditiva,
@@ -137,7 +153,7 @@ impl Gpu {
     }
 
     /// Sube todas las imágenes de una textura (una sola salvo en GIF largos).
-    fn subir_imagenes(&self, t: &Textura) -> Vec<wgpu::TextureView> {
+    pub fn subir_imagenes(&self, t: &Textura) -> Vec<wgpu::TextureView> {
         std::iter::once(&t.rgba)
             .chain(&t.otras_imagenes)
             .map(|rgba| self.subir_rgba(t.ancho, t.alto, rgba))
@@ -145,28 +161,66 @@ impl Gpu {
     }
 
     fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
-        let textura = self.dispositivo.create_texture_with_data(
-            &self.cola,
-            &wgpu::TextureDescriptor {
-                label: Some("capa"),
-                size: wgpu::Extent3d {
-                    width: ancho,
-                    height: alto,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMATO,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            rgba,
-        );
-        textura.create_view(&wgpu::TextureViewDescriptor::default())
+        textura_rgba(&self.dispositivo, &self.cola, ancho, alto, rgba)
     }
+}
+
+fn textura_rgba(
+    dispositivo: &wgpu::Device,
+    cola: &wgpu::Queue,
+    ancho: u32,
+    alto: u32,
+    rgba: &[u8],
+) -> wgpu::TextureView {
+    let textura = dispositivo.create_texture_with_data(
+        cola,
+        &wgpu::TextureDescriptor {
+            label: Some("capa"),
+            size: wgpu::Extent3d {
+                width: ancho,
+                height: alto,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMATO,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        rgba,
+    );
+    textura.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Muestreos comunes (repetido y sujeto al borde) y el cuadrado de los pases de efecto.
+fn recursos_comunes(dispositivo: &wgpu::Device) -> (wgpu::Sampler, wgpu::Sampler, wgpu::Buffer) {
+    let muestreo = |borde| {
+        dispositivo.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: borde,
+            address_mode_v: borde,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        })
+    };
+    let muestreo_repetido = muestreo(wgpu::AddressMode::Repeat);
+    let muestreo_sujeto = muestreo(wgpu::AddressMode::ClampToEdge);
+    #[rustfmt::skip]
+    let vertices: [f32; 32] = [
+        -1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+        1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0,
+        -1.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+        1.0, -1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0,
+    ];
+    let cuadrado = dispositivo.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("cuadrado"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    (muestreo_repetido, muestreo_sujeto, cuadrado)
 }
 
 /// Uniforme, textura y muestreo de una capa.
@@ -209,6 +263,7 @@ struct CapaGpu {
     /// Un grupo por imagen de la textura (varias solo en GIF largos).
     grupos: Vec<wgpu::BindGroup>,
     mezcla: Mezcla,
+    efectos: Option<EfectosGpu>,
 }
 
 /// Una escena ya subida a la GPU.
@@ -224,9 +279,33 @@ impl EscenaGpu {
             .capas
             .iter()
             .map(|capa| {
-                let vista = vistas
+                let mut vista = vistas
                     .entry(Arc::as_ptr(&capa.textura))
-                    .or_insert_with(|| gpu.subir_imagenes(&capa.textura));
+                    .or_insert_with(|| gpu.subir_imagenes(&capa.textura))
+                    .clone();
+                let efectos = if capa.efectos.is_empty() {
+                    None
+                } else {
+                    match EfectosGpu::nuevos(
+                        gpu,
+                        &capa.textura,
+                        &vista[0],
+                        &capa.efectos,
+                        &mut vistas,
+                    ) {
+                        Ok(e) => {
+                            vista = vec![e.salida().clone()];
+                            Some(e)
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "wallux-render: capa «{}»: {e}; se pinta sin efectos",
+                                capa.nombre
+                            );
+                            None
+                        }
+                    }
+                };
                 let filtro = if capa.textura.sin_interpolar() {
                     wgpu::FilterMode::Nearest
                 } else {
@@ -278,6 +357,7 @@ impl EscenaGpu {
                     uniforme,
                     grupos,
                     mezcla: capa.mezcla,
+                    efectos,
                 }
             })
             .collect();
@@ -287,6 +367,7 @@ impl EscenaGpu {
     /// ¿Cambia con el tiempo? Si no, basta con pintarla una vez.
     pub fn animada(&self) -> bool {
         self.escena.capas.iter().any(|c| c.textura.animada())
+            || self.capas.iter().any(|c| c.efectos.is_some())
     }
 
     /// Pinta la escena en `destino` (de tamaño `tam`) en el segundo `t`. No espera a la GPU.
@@ -315,6 +396,12 @@ impl EscenaGpu {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("cuadro"),
                 });
+        let dia = hora_del_dia();
+        for g in &self.capas {
+            if let Some(efectos) = &g.efectos {
+                efectos.pintar(gpu, &mut codificador, segundos, dia);
+            }
+        }
         {
             let [r, g, b] = e.fondo.map(f64::from);
             let mut pase = codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -344,6 +431,17 @@ impl EscenaGpu {
         }
         gpu.cola.submit([codificador.finish()]);
     }
+}
+
+/// Fracción del día (0 a medianoche, 0.5 a mediodía) en UTC: los fondos que la usan la toman
+/// como aproximada, y así no hace falta leer la zona horaria.
+fn hora_del_dia() -> f32 {
+    let segundos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() % 86_400);
+    #[allow(clippy::cast_precision_loss)] // menos de 86 400
+    let fraccion = segundos as f32 / 86_400.0;
+    fraccion
 }
 
 fn uniforme(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> Uniforme {

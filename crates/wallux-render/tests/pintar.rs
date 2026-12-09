@@ -69,3 +69,106 @@ fn pinta_capas_con_mezcla_por_alfa() {
     // Arriba a la derecha: verde al 50 % sobre azul.
     assert!(cerca(pixel(90, 10), [0, 128, 127]), "{:?}", pixel(90, 10));
 }
+
+const VERTICE_WE: &str = "\
+#include \"common.h\"
+uniform mat4 g_ModelViewProjectionMatrix;
+attribute vec3 a_Position;
+attribute vec2 a_TexCoord;
+varying vec2 v_TexCoord;
+void main() {
+    gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
+    v_TexCoord = a_TexCoord;
+}
+";
+
+#[test]
+fn pinta_efectos_con_shaders_al_estilo_de_wallpaper_engine() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let rojo: Vec<u8> = [255u8, 0, 0, 255].repeat(4);
+    let girar = "\
+#include \"common.h\"
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0; // {\"material\":\"framebuffer\",\"hidden\":true}
+void main() {
+    gl_FragColor = texSample2D(g_Texture0, v_TexCoord).bgra;
+}
+";
+    let oscurecer = "\
+#include \"common.h\"
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform float g_Brillo; // {\"material\":\"brillo\",\"default\":1}
+uniform float g_Time;
+void main() {
+    vec4 c = texSample2D(g_Texture0, v_TexCoord);
+    gl_FragColor = vec4(c.rgb * g_Brillo + CAST3(g_Time * 0.0), c.a);
+}
+";
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"orthogonalprojection":{"width":10,"height":10}},
+                "objects":[{"image":"models/rojo.json","origin":"5 5 0","size":"10 10",
+                  "effects":[{"file":"effects/girar/effect.json"},
+                             {"file":"effects/oscurecer/effect.json",
+                              "passes":[{"constantshadervalues":{"brillo":0.5}}]}]}]}"#,
+        ),
+        ("models/rojo.json", br#"{"material":"materials/rojo.json"}"#),
+        (
+            "materials/rojo.json",
+            br#"{"passes":[{"blending":"translucent","textures":["rojo"]}]}"#,
+        ),
+        (
+            "materials/rojo.tex",
+            &tex::construir(3, 0, (2, 2), (2, 2), -1, false, &rojo),
+        ),
+        (
+            "effects/girar/effect.json",
+            br#"{"passes":[{"material":"materials/effects/girar.json"}]}"#,
+        ),
+        (
+            "materials/effects/girar.json",
+            br#"{"passes":[{"shader":"effects/girar","textures":[null]}]}"#,
+        ),
+        (
+            "effects/oscurecer/effect.json",
+            br#"{"passes":[{"material":"materials/effects/oscurecer.json"}]}"#,
+        ),
+        (
+            "materials/effects/oscurecer.json",
+            br#"{"passes":[{"shader":"effects/oscurecer"}]}"#,
+        ),
+        ("shaders/common.h", b"#define M_PI 3.14159265359\n"),
+        ("shaders/effects/girar.vert", VERTICE_WE.as_bytes()),
+        ("shaders/effects/girar.frag", girar.as_bytes()),
+        ("shaders/effects/oscurecer.vert", VERTICE_WE.as_bytes()),
+        ("shaders/effects/oscurecer.frag", oscurecer.as_bytes()),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    assert!(
+        escena.omitido.is_empty(),
+        "{:?} {:?}",
+        escena.omitido,
+        escena.avisos
+    );
+    assert_eq!(escena.capas[0].efectos.len(), 2);
+    let escena = EscenaGpu::subir(&gpu, escena);
+    assert!(escena.animada());
+    let lienzo = Lienzo::nuevo(&gpu, [10, 10]);
+    escena.pintar(&gpu, &lienzo.vista, [10, 10], Encaje::Estirar, 1.0);
+    let rgba = lienzo.leer(&gpu).unwrap();
+    let centro = &rgba[(5 * 10 + 5) * 4..(5 * 10 + 5) * 4 + 3];
+    // Rojo → azul (girar) → azul a la mitad (oscurecer con la constante de la escena).
+    assert!(
+        centro[0] < 3 && centro[1] < 3 && centro[2].abs_diff(128) <= 2,
+        "{centro:?}"
+    );
+}

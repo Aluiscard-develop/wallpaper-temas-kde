@@ -18,7 +18,7 @@ escena = { path = "../escena" }
 nucleo.workspace = true
 kde.workspace = true
 pipewire = { version = "0.10.1", features = ["v0_3_77"] }
-wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "wgsl", "glsl", "std"] }
 pollster = "1.0.3"
 bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

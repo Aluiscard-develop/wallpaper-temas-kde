@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::archivos::Fuente;
+use crate::efecto::{self, Efecto};
 use crate::tex::{self, Textura};
 use crate::valores::{booleano, numero, vector_n};
 use crate::{Error, Resultado};
@@ -48,6 +49,8 @@ pub struct Capa {
     pub color: [f32; 3],
     pub alfa: f32,
     pub mezcla: Mezcla,
+    /// Efectos en orden; la imagen pasa por todos antes de pintarse.
+    pub efectos: Vec<Efecto>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +61,8 @@ pub struct Escena {
     pub capas: Vec<Capa>,
     /// Qué se ha dejado sin pintar y cuántas veces (p. ej. `"partículas" → 3`).
     pub omitido: BTreeMap<String, usize>,
+    /// Detalle de los fallos (efectos que no cargan…), para el diario.
+    pub avisos: Vec<String>,
 }
 
 /// Carga la escena `archivo` (normalmente `scene.json`) de una fuente.
@@ -66,6 +71,7 @@ pub fn cargar(fuente: &Fuente, archivo: &str) -> Resultado<Escena> {
         fuente,
         texturas: HashMap::new(),
         omitido: BTreeMap::new(),
+        avisos: Vec::new(),
     }
     .cargar(archivo)
 }
@@ -74,6 +80,7 @@ struct Cargador<'a> {
     fuente: &'a Fuente,
     texturas: HashMap<String, Arc<Textura>>,
     omitido: BTreeMap<String, usize>,
+    avisos: Vec<String>,
 }
 
 impl Cargador<'_> {
@@ -137,6 +144,7 @@ impl Cargador<'_> {
             fondo,
             capas,
             omitido: self.omitido,
+            avisos: self.avisos,
         })
     }
 
@@ -145,24 +153,7 @@ impl Cargador<'_> {
         if modelo.get("puppet").is_some() {
             self.omitir("marionetas (animación por huesos)");
         }
-        for efecto in objeto
-            .get("effects")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-        {
-            if !booleano(efecto.get("visible"), true) {
-                continue;
-            }
-            // «effects/waterwaves/effect.json» → «waterwaves».
-            let archivo = efecto.get("file").and_then(Value::as_str).unwrap_or("");
-            let nombre = archivo
-                .trim_end_matches("/effect.json")
-                .rsplit('/')
-                .next()
-                .filter(|n| !n.is_empty())
-                .unwrap_or("?");
-            self.omitir(&format!("efecto {nombre}"));
-        }
+        let efectos = self.efectos(objeto);
         if objeto.get("animationlayers").is_some() {
             self.omitir("capas de animación");
         }
@@ -230,7 +221,52 @@ impl Cargador<'_> {
             color,
             alfa: numero(objeto.get("alpha"), 1.0).clamp(0.0, 1.0),
             mezcla,
+            efectos,
         }))
+    }
+
+    /// Efectos del objeto; los que no cargan se anotan como omitidos.
+    fn efectos(&mut self, objeto: &Value) -> Vec<Efecto> {
+        let mut efectos = Vec::new();
+        for efecto in objeto
+            .get("effects")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            // «effects/waterwaves/effect.json» → «waterwaves».
+            let archivo = efecto.get("file").and_then(Value::as_str).unwrap_or("");
+            let nombre = archivo
+                .trim_end_matches("/effect.json")
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("?")
+                .to_owned();
+            let fuente = self.fuente;
+            let texturas = &mut self.texturas;
+            let mut cargar_textura = |n: &str| -> Resultado<Arc<Textura>> {
+                if let Some(t) = texturas.get(n) {
+                    return Ok(Arc::clone(t));
+                }
+                let t = Arc::new(efecto::leer_textura(fuente, n)?);
+                texturas.insert(n.to_owned(), Arc::clone(&t));
+                Ok(t)
+            };
+            match (efecto::Cargador {
+                fuente,
+                texturas: &mut cargar_textura,
+            })
+            .cargar(efecto)
+            {
+                Ok(Some(e)) => efectos.push(e),
+                Ok(None) => {}
+                Err(e) => {
+                    self.omitir(&format!("efecto {nombre}"));
+                    self.avisos.push(format!("efecto {nombre}: {e}"));
+                }
+            }
+        }
+        efectos
     }
 
     fn textura(&mut self, nombre: &str) -> Resultado<Arc<Textura>> {

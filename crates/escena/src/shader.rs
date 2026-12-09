@@ -1,0 +1,723 @@
+//! Traduce los shaders de Wallpaper Engine (GLSL antiguo con macros al estilo HLSL y anotaciones
+//! JSON en comentarios) a GLSL 450 para Vulkan, que wgpu compila con naga.
+//!
+//! Los shaders se leen de `assets/shaders` de la instalación de WE en tiempo de ejecución; aquí no
+//! se incluye ninguno. Lo que se hace:
+//!
+//! - `#include "x"` se sustituye por `shaders/x` (una vez cada uno).
+//! - `// [COMBO] {...}` define una macro con su valor (del material o el de por defecto).
+//! - `uniform T nombre; // {...}` (no muestreadores) pasan a un bloque `std140` (grupo 0,
+//!   enlace 0); su anotación dice de qué clave del material sale el valor.
+//! - `uniform sampler2D g_TextureN` pasa a `texture2D` + `sampler` separados (enlaces `1+2N` y
+//!   `2+2N`), y cada `texSample2D(g_TextureN, …)` a `texture(sampler2D(…), …)`.
+//! - `attribute`/`varying` pasan a `in`/`out` con `location`; `gl_FragColor` a una salida.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+use crate::{Error, Resultado};
+
+/// Cabecera común: los nombres al estilo HLSL que usan los shaders de WE.
+const CABECERA: &str = "\
+#define GLSL 1
+#define HLSL 0
+#define highp
+#define mediump
+#define lowp
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define float2x2 mat2
+#define float3x3 mat3
+#define float4x4 mat4
+#define int2 ivec2
+#define int3 ivec3
+#define int4 ivec4
+#define mul(x, y) ((y) * (x))
+#define frac fract
+#define lerp mix
+#define saturate(x) clamp(x, 0.0, 1.0)
+#define CAST2(x) (vec2(x))
+#define CAST3(x) (vec3(x))
+#define CAST4(x) (vec4(x))
+#define CAST3X3(x) (mat3(x))
+#define ddx dFdx
+#define ddy(x) dFdy(-(x))
+#define atan2 atan
+#define fmod(x, y) ((x) - (y) * trunc((x) / (y)))
+#define log10(x) (log2(x) * 0.301029995663981)
+";
+
+/// Tipo GLSL de un uniforme del bloque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tipo {
+    Float,
+    Int,
+    Vec2,
+    Vec3,
+    Vec4,
+    Mat3,
+    Mat4,
+}
+
+impl Tipo {
+    fn desde(texto: &str) -> Option<Self> {
+        Some(match texto {
+            "float" => Self::Float,
+            "int" | "bool" => Self::Int,
+            "vec2" | "float2" => Self::Vec2,
+            "vec3" | "float3" => Self::Vec3,
+            "vec4" | "float4" => Self::Vec4,
+            "mat3" | "float3x3" => Self::Mat3,
+            "mat4" | "float4x4" => Self::Mat4,
+            _ => return None,
+        })
+    }
+
+    fn glsl(self) -> &'static str {
+        match self {
+            Self::Float => "float",
+            Self::Int => "int",
+            Self::Vec2 => "vec2",
+            Self::Vec3 => "vec3",
+            Self::Vec4 => "vec4",
+            Self::Mat3 => "mat3",
+            Self::Mat4 => "mat4",
+        }
+    }
+
+    /// Número de componentes `f32` que tiene el valor.
+    pub fn componentes(self) -> usize {
+        match self {
+            Self::Float | Self::Int => 1,
+            Self::Vec2 => 2,
+            Self::Vec3 => 3,
+            Self::Vec4 => 4,
+            Self::Mat3 => 9,
+            Self::Mat4 => 16,
+        }
+    }
+
+    /// Alineación y tamaño en `std140` (en bytes) de un elemento suelto.
+    fn std140(self) -> (usize, usize) {
+        match self {
+            Self::Float | Self::Int => (4, 4),
+            Self::Vec2 => (8, 8),
+            Self::Vec3 => (16, 12),
+            Self::Vec4 => (16, 16),
+            Self::Mat3 => (16, 48),
+            Self::Mat4 => (16, 64),
+        }
+    }
+}
+
+/// Un uniforme del bloque, con su posición en `std140`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Uniforme {
+    pub nombre: String,
+    pub tipo: Tipo,
+    /// Elementos si es un array (`None` si no).
+    pub array: Option<usize>,
+    pub desplazamiento: usize,
+    /// Anotación JSON del shader (`material`, `default`…), si la hay.
+    pub anotacion: Option<Value>,
+}
+
+/// Un muestreador `g_TextureN`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Muestreador {
+    pub ranura: usize,
+    pub anotacion: Option<Value>,
+}
+
+/// Un atributo de vértice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Atributo {
+    pub nombre: String,
+    pub componentes: usize,
+    pub posicion: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Traducido {
+    pub vertice: String,
+    pub fragmento: String,
+    pub uniformes: Vec<Uniforme>,
+    /// Tamaño del bloque de uniformes en bytes (múltiplo de 16, al menos 16).
+    pub tam_bloque: usize,
+    pub muestreadores: Vec<Muestreador>,
+    pub atributos: Vec<Atributo>,
+    /// Combos con el valor usado.
+    pub combos: BTreeMap<String, i64>,
+}
+
+pub fn enlace_textura(ranura: usize) -> u32 {
+    u32::try_from(1 + 2 * ranura).unwrap_or(u32::MAX)
+}
+
+pub fn enlace_muestreo(ranura: usize) -> u32 {
+    u32::try_from(2 + 2 * ranura).unwrap_or(u32::MAX)
+}
+
+/// Sustituye los `#include` leyendo con `leer` (recibe el nombre tal cual va entre comillas).
+pub fn expandir_includes(
+    fuente: &str,
+    leer: &mut dyn FnMut(&str) -> Resultado<String>,
+) -> Resultado<String> {
+    fn paso(
+        fuente: &str,
+        leer: &mut dyn FnMut(&str) -> Resultado<String>,
+        vistos: &mut BTreeSet<String>,
+        profundidad: usize,
+    ) -> Resultado<String> {
+        if profundidad > 16 {
+            return Err(Error::formato("#include demasiado anidado"));
+        }
+        let mut salida = String::with_capacity(fuente.len());
+        for linea in fuente.lines() {
+            let recortada = linea.trim_start();
+            if let Some(resto) = recortada.strip_prefix("#include") {
+                let nombre = resto
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '<' || c == '>');
+                if vistos.insert(nombre.to_owned()) {
+                    let dentro = leer(nombre)?;
+                    salida.push_str(&paso(&dentro, leer, vistos, profundidad + 1)?);
+                }
+                salida.push('\n');
+            } else {
+                salida.push_str(linea);
+                salida.push('\n');
+            }
+        }
+        Ok(salida)
+    }
+    paso(fuente, leer, &mut BTreeSet::new(), 0)
+}
+
+/// Anotación JSON tras `//` en una línea, si la hay.
+fn anotacion(linea: &str) -> Option<Value> {
+    let (_, comentario) = linea.split_once("//")?;
+    let json = comentario.trim();
+    let json = json.strip_prefix("[COMBO]").unwrap_or(json).trim();
+    json.starts_with('{')
+        .then(|| serde_json::from_str(json).ok())
+        .flatten()
+}
+
+/// Combos declarados con `// [COMBO]` y su valor por defecto.
+pub fn combos_declarados(fuente: &str) -> BTreeMap<String, i64> {
+    let mut combos = BTreeMap::new();
+    for linea in fuente.lines() {
+        if !linea.contains("[COMBO]") {
+            continue;
+        }
+        if let Some(a) = anotacion(linea)
+            && let Some(nombre) = a.get("combo").and_then(Value::as_str)
+        {
+            let defecto = a.get("default").and_then(Value::as_i64).unwrap_or(0);
+            combos.insert(nombre.to_owned(), defecto);
+        }
+    }
+    combos
+}
+
+/// Si una línea es `uniform T nombre[N]; // …`, devuelve tipo, nombre y tamaño del array.
+fn declaracion_uniforme(linea: &str) -> Option<(&str, &str, Option<usize>)> {
+    let codigo = linea.split("//").next()?.trim();
+    let resto = codigo.strip_prefix("uniform")?.trim_start();
+    let resto = resto.strip_suffix(';')?.trim();
+    let mut partes = resto.split_whitespace();
+    let mut tipo = partes.next()?;
+    if matches!(tipo, "highp" | "mediump" | "lowp") {
+        tipo = partes.next()?;
+    }
+    let nombre_array = partes.next()?;
+    if partes.next().is_some() {
+        return None;
+    }
+    match nombre_array.split_once('[') {
+        Some((nombre, n)) => Some((tipo, nombre, n.trim_end_matches(']').parse().ok())),
+        None => Some((tipo, nombre_array, None)),
+    }
+}
+
+fn identificador(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Reescribe `texSample2D(g_TextureN, …)` y compañía a muestreo separado de Vulkan.
+fn reescribir_muestreos(codigo: &str) -> String {
+    const FUNCIONES: [(&str, &str); 4] = [
+        ("texSample2DLod", "textureLod"),
+        ("texture2DLod", "textureLod"),
+        ("texSample2D", "texture"),
+        ("texture2D", "texture"),
+    ];
+    let mut salida = String::with_capacity(codigo.len());
+    let mut resto = codigo;
+    'fuera: while !resto.is_empty() {
+        for (de, a) in FUNCIONES {
+            if let Some(tras) = resto.strip_prefix(de)
+                && !salida.chars().last().is_some_and(identificador)
+                && !tras.starts_with(identificador)
+            {
+                let tras_parentesis = tras.trim_start();
+                if let Some(args) = tras_parentesis.strip_prefix('(') {
+                    let args_sin = args.trim_start();
+                    let fin = args_sin
+                        .find(|c: char| !identificador(c))
+                        .unwrap_or(args_sin.len());
+                    let muestreador = &args_sin[..fin];
+                    let despues = args_sin[fin..].trim_start();
+                    if !muestreador.is_empty() && despues.starts_with(',') {
+                        let _ = write!(salida, "{a}(sampler2D({muestreador}, {muestreador}_m)");
+                        resto = despues;
+                        continue 'fuera;
+                    }
+                }
+            }
+        }
+        let mut letras = resto.chars();
+        if let Some(c) = letras.next() {
+            salida.push(c);
+        }
+        resto = letras.as_str();
+    }
+    salida
+}
+
+/// Quita comentarios de bloque `/* … */` (las anotaciones van en comentarios de línea).
+fn sin_comentarios_de_bloque(fuente: &str) -> String {
+    let mut salida = String::with_capacity(fuente.len());
+    let mut resto = fuente;
+    while let Some(inicio) = resto.find("/*") {
+        salida.push_str(&resto[..inicio]);
+        match resto[inicio + 2..].find("*/") {
+            Some(fin) => {
+                // Se conservan los saltos de línea para que los errores den la línea buena.
+                let dentro = &resto[inicio..inicio + 2 + fin + 2];
+                salida.extend(dentro.chars().filter(|&c| c == '\n'));
+                resto = &resto[inicio + 2 + fin + 2..];
+            }
+            None => {
+                resto = "";
+            }
+        }
+    }
+    salida.push_str(resto);
+    salida
+}
+
+/// Traduce el par vértice/fragmento (ya con los `#include` expandidos). `combos` manda sobre los
+/// valores por defecto; `texturas` dice qué ranuras tienen textura (para los combos de
+/// muestreador, que valen 1 si hay textura).
+pub fn traducir(
+    vertice: &str,
+    fragmento: &str,
+    combos: &BTreeMap<String, i64>,
+    texturas: &BTreeSet<usize>,
+) -> Resultado<Traducido> {
+    let vertice = sin_comentarios_de_bloque(vertice);
+    let fragmento = sin_comentarios_de_bloque(fragmento);
+
+    let mut valores = combos_declarados(&vertice);
+    valores.extend(combos_declarados(&fragmento));
+    // Combos de muestreador: 1 si la ranura tiene textura.
+    for linea in vertice.lines().chain(fragmento.lines()) {
+        if let Some((tipo, nombre, _)) = declaracion_uniforme(linea)
+            && tipo == "sampler2D"
+            && let Some(a) = anotacion(linea)
+            && let Some(combo) = a.get("combo").and_then(Value::as_str)
+        {
+            let ranura = ranura_de(nombre);
+            valores.insert(
+                combo.to_owned(),
+                i64::from(ranura.is_some_and(|r| texturas.contains(&r))),
+            );
+        }
+    }
+    for (k, v) in combos {
+        valores.insert(k.clone(), *v);
+    }
+
+    let mut t = Traductor::default();
+    let mut cuerpo_v = String::new();
+    let mut cuerpo_f = String::new();
+    for linea in vertice.lines() {
+        t.linea(true, linea, &mut cuerpo_v)?;
+    }
+    for linea in fragmento.lines() {
+        t.linea(false, linea, &mut cuerpo_f)?;
+    }
+    let Traductor {
+        uniformes,
+        muestreadores,
+        desplazamiento,
+        atributos,
+        ..
+    } = t;
+    let tam_bloque = desplazamiento.next_multiple_of(16).max(16);
+    let mut comun = String::from("#version 450\n");
+    comun.push_str(CABECERA);
+    for (nombre, valor) in &valores {
+        let _ = writeln!(comun, "#define {nombre} {valor}");
+    }
+    comun.push_str("layout(std140, set=0, binding=0) uniform Wallux {\n");
+    if uniformes.is_empty() {
+        comun.push_str("    vec4 wallux_relleno;\n");
+    }
+    for u in &uniformes {
+        let array = u.array.map(|n| format!("[{n}]")).unwrap_or_default();
+        let _ = writeln!(comun, "    {} {}{array};", u.tipo.glsl(), u.nombre);
+    }
+    comun.push_str("};\n");
+    for m in muestreadores.values() {
+        let _ = writeln!(
+            comun,
+            "layout(set=0, binding={}) uniform texture2D g_Texture{r};\n\
+             layout(set=0, binding={}) uniform sampler g_Texture{r}_m;",
+            enlace_textura(m.ranura),
+            enlace_muestreo(m.ranura),
+            r = m.ranura
+        );
+    }
+    let fragmento = format!(
+        "{comun}layout(location=0) out vec4 wallux_color;\n#define gl_FragColor wallux_color\n\
+         #line 1\n{cuerpo_f}"
+    );
+    let vertice = format!("{comun}#line 1\n{cuerpo_v}");
+    Ok(Traducido {
+        vertice,
+        fragmento,
+        uniformes,
+        tam_bloque,
+        muestreadores: muestreadores.into_values().collect(),
+        atributos,
+        combos: valores,
+    })
+}
+
+/// Estado de la traducción línea a línea (vértice primero, luego fragmento).
+#[derive(Default)]
+struct Traductor {
+    uniformes: Vec<Uniforme>,
+    muestreadores: BTreeMap<usize, Muestreador>,
+    desplazamiento: usize,
+    atributos: Vec<Atributo>,
+    variantes: Vec<String>,
+}
+
+impl Traductor {
+    fn linea(&mut self, es_vertice: bool, linea: &str, cuerpo: &mut String) -> Resultado<()> {
+        let recortada = linea.trim_start();
+        if recortada.starts_with("#version") || recortada.starts_with("#require") {
+            cuerpo.push('\n');
+            return Ok(());
+        }
+        if let Some((tipo, nombre, array)) = declaracion_uniforme(linea) {
+            self.uniforme(tipo, nombre, array, anotacion(linea))?;
+            cuerpo.push('\n');
+            return Ok(());
+        }
+        let codigo = linea.split("//").next().unwrap_or("");
+        if let Some(resto) = codigo.trim_start().strip_prefix("attribute ") {
+            if es_vertice && let Some((tipo, nombre)) = tipo_y_nombre(resto) {
+                let posicion = u32::try_from(self.atributos.len()).unwrap_or(0);
+                let componentes = Tipo::desde(tipo).map_or(4, Tipo::componentes);
+                let _ = writeln!(cuerpo, "layout(location={posicion}) in {tipo} {nombre};");
+                self.atributos.push(Atributo {
+                    nombre: nombre.to_owned(),
+                    componentes,
+                    posicion,
+                });
+            } else {
+                cuerpo.push('\n');
+            }
+            return Ok(());
+        }
+        if let Some(resto) = codigo.trim_start().strip_prefix("varying ") {
+            if let Some((tipo, nombre)) = tipo_y_nombre(resto) {
+                let posicion = if let Some(p) = self.variantes.iter().position(|v| v == nombre) {
+                    p
+                } else {
+                    self.variantes.push(nombre.to_owned());
+                    self.variantes.len() - 1
+                };
+                let sentido = if es_vertice { "out" } else { "in" };
+                let _ = writeln!(
+                    cuerpo,
+                    "layout(location={posicion}) {sentido} {tipo} {nombre};"
+                );
+            } else {
+                cuerpo.push('\n');
+            }
+            return Ok(());
+        }
+        cuerpo.push_str(&reescribir_muestreos(linea));
+        cuerpo.push('\n');
+        Ok(())
+    }
+
+    fn uniforme(
+        &mut self,
+        tipo: &str,
+        nombre: &str,
+        array: Option<usize>,
+        anotacion: Option<Value>,
+    ) -> Resultado<()> {
+        if tipo == "sampler2D" {
+            if let Some(ranura) = ranura_de(nombre) {
+                self.muestreadores
+                    .entry(ranura)
+                    .or_insert(Muestreador { ranura, anotacion });
+            }
+            return Ok(());
+        }
+        let t =
+            Tipo::desde(tipo).ok_or_else(|| Error::formato(format!("uniforme de tipo {tipo}")))?;
+        if self.uniformes.iter().any(|u| u.nombre == nombre) {
+            return Ok(());
+        }
+        let (alineacion, tam) = t.std140();
+        let (alineacion, tam) = match array {
+            Some(n) => (16, n * tam.div_ceil(16) * 16),
+            None => (alineacion, tam),
+        };
+        self.desplazamiento = self.desplazamiento.next_multiple_of(alineacion);
+        self.uniformes.push(Uniforme {
+            nombre: nombre.to_owned(),
+            tipo: t,
+            array,
+            desplazamiento: self.desplazamiento,
+            anotacion,
+        });
+        self.desplazamiento += tam;
+        Ok(())
+    }
+}
+
+fn tipo_y_nombre(declaracion: &str) -> Option<(&str, &str)> {
+    let mut partes = declaracion
+        .trim()
+        .trim_end_matches(';')
+        .split_whitespace()
+        .filter(|p| !matches!(*p, "highp" | "mediump" | "lowp"));
+    let tipo = partes.next()?;
+    let nombre = partes.next()?;
+    Some((tipo, nombre))
+}
+
+fn ranura_de(nombre: &str) -> Option<usize> {
+    nombre.strip_prefix("g_Texture")?.parse().ok()
+}
+
+/// Valores en `f32` de un uniforme para el bloque `std140`: escribe `valor` en `bloque`.
+pub fn escribir(bloque: &mut [u8], u: &Uniforme, valor: &[f32]) {
+    let elementos = u.array.unwrap_or(1);
+    let por_elemento = u.tipo.componentes();
+    for e in 0..elementos {
+        let base = u.desplazamiento + e * if u.array.is_some() { 16 } else { 0 };
+        for c in 0..por_elemento {
+            let Some(&v) = valor.get(e * por_elemento + c) else {
+                return;
+            };
+            let desplazamiento = match u.tipo {
+                // Las matrices van por columnas de 16 bytes.
+                Tipo::Mat3 => base + (c / 3) * 16 + (c % 3) * 4,
+                Tipo::Mat4 => base + (c / 4) * 16 + (c % 4) * 4,
+                _ => base + c * 4,
+            };
+            let bytes = if u.tipo == Tipo::Int {
+                #[allow(clippy::cast_possible_truncation)] // índices y opciones pequeños
+                (v.round() as i32).to_le_bytes()
+            } else {
+                v.to_le_bytes()
+            };
+            if let Some(destino) = bloque.get_mut(desplazamiento..desplazamiento + 4) {
+                destino.copy_from_slice(&bytes);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    const VERTICE: &str = r#"
+#include "common.h"
+uniform mat4 g_ModelViewProjectionMatrix;
+uniform vec4 g_Texture0Resolution;
+attribute vec3 a_Position;
+attribute vec2 a_TexCoord;
+varying vec2 v_TexCoord;
+varying vec4 v_Mascara;
+void main() {
+    gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
+    v_TexCoord = a_TexCoord;
+    v_Mascara = vec4(a_TexCoord * g_Texture0Resolution.zw / g_Texture0Resolution.xy, 0, 1);
+}
+"#;
+
+    const FRAGMENTO: &str = r#"
+// [COMBO] {"material":"ui_modo","combo":"MODO","type":"options","default":1}
+#include "common.h"
+varying vec4 v_Mascara;
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0; // {"material":"framebuffer","hidden":true}
+uniform sampler2D g_Texture1; // {"combo":"MASCARA","default":"util/white","material":"mask"}
+uniform float g_Time;
+uniform float g_Velocidad; // {"material":"speed","default":2}
+uniform vec3 g_Color; // {"material":"color","default":"1 0 0"}
+uniform float g_Espectro[4];
+/* comentario
+   de bloque */
+void main() {
+    float2 uv = v_TexCoord;
+#if MODO == 1
+    uv.x += sin(g_Time * g_Velocidad + uv.y * 10.0) * 0.01 + g_Espectro[2];
+#endif
+    vec4 color = texSample2D(g_Texture0, frac(uv));
+#if MASCARA
+    color.a *= texSample2D(g_Texture1, v_Mascara.xy).r;
+#endif
+    gl_FragColor = vec4(color.rgb * g_Color, saturate(color.a));
+}
+"#;
+
+    fn validar(codigo: &str, etapa: naga::ShaderStage) {
+        let mut frontal = naga::front::glsl::Frontend::default();
+        let modulo = frontal
+            .parse(&naga::front::glsl::Options::from(etapa), codigo)
+            .unwrap_or_else(|e| panic!("{}\n{codigo}", e.emit_to_string(codigo)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&modulo)
+        .unwrap_or_else(|e| panic!("{e:?}\n{codigo}"));
+    }
+
+    fn traducido(texturas: &[usize]) -> Traducido {
+        let mut leer = |nombre: &str| {
+            assert_eq!(nombre, "common.h");
+            Ok("#define M_PI 3.14159265359\n".to_owned())
+        };
+        let v = expandir_includes(VERTICE, &mut leer).unwrap();
+        let f = expandir_includes(FRAGMENTO, &mut leer).unwrap();
+        traducir(
+            &v,
+            &f,
+            &BTreeMap::new(),
+            &texturas.iter().copied().collect(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn traduce_a_glsl_que_naga_acepta() {
+        for texturas in [&[0][..], &[0, 1]] {
+            let t = traducido(texturas);
+            validar(&t.vertice, naga::ShaderStage::Vertex);
+            validar(&t.fragmento, naga::ShaderStage::Fragment);
+            assert_eq!(
+                t.combos["MASCARA"],
+                i64::try_from(texturas.len() - 1).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn interfaz_del_shader() {
+        let t = traducido(&[0]);
+        assert_eq!(t.combos["MODO"], 1);
+        let nombres: Vec<_> = t.uniformes.iter().map(|u| u.nombre.as_str()).collect();
+        assert_eq!(
+            nombres,
+            [
+                "g_ModelViewProjectionMatrix",
+                "g_Texture0Resolution",
+                "g_Time",
+                "g_Velocidad",
+                "g_Color",
+                "g_Espectro"
+            ]
+        );
+        let desplazamientos: Vec<_> = t.uniformes.iter().map(|u| u.desplazamiento).collect();
+        // mat4 0..64, vec4 64..80, float 80, float 84, vec3 96..108, float[4] 112..176.
+        assert_eq!(desplazamientos, [0, 64, 80, 84, 96, 112]);
+        assert_eq!(t.tam_bloque, 176);
+        let velocidad = &t.uniformes[3];
+        assert_eq!(velocidad.anotacion.as_ref().unwrap()["material"], "speed");
+        assert_eq!(
+            t.muestreadores.iter().map(|m| m.ranura).collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(
+            t.atributos,
+            [
+                Atributo {
+                    nombre: "a_Position".into(),
+                    componentes: 3,
+                    posicion: 0
+                },
+                Atributo {
+                    nombre: "a_TexCoord".into(),
+                    componentes: 2,
+                    posicion: 1
+                }
+            ]
+        );
+        // Las variantes casan por nombre aunque el fragmento las declare en otro orden.
+        assert!(
+            t.fragmento
+                .contains("layout(location=1) in vec4 v_Mascara;")
+        );
+        assert!(
+            t.fragmento
+                .contains("layout(location=0) in vec2 v_TexCoord;")
+        );
+        assert!(
+            t.fragmento
+                .contains("texture(sampler2D(g_Texture0, g_Texture0_m), frac(uv))")
+        );
+    }
+
+    #[test]
+    fn los_combos_del_material_mandan() {
+        let combos = BTreeMap::from([("MODO".to_owned(), 0)]);
+        let t = traducir(VERTICE, FRAGMENTO, &combos, &BTreeSet::new());
+        // Sin expandir el include «common.h» no hay problema: se deja la línea.
+        let t = t.unwrap();
+        assert_eq!(t.combos["MODO"], 0);
+        assert!(t.fragmento.contains("#define MODO 0"));
+    }
+
+    #[test]
+    fn escribe_valores_en_std140() {
+        let t = traducido(&[0]);
+        let mut bloque = vec![0u8; t.tam_bloque];
+        escribir(&mut bloque, &t.uniformes[4], &[0.5, 0.25, 1.0]);
+        escribir(&mut bloque, &t.uniformes[5], &[1.0, 2.0, 3.0, 4.0]);
+        let f = |o: usize| f32::from_le_bytes(bloque[o..o + 4].try_into().unwrap());
+        assert!((f(96) - 0.5).abs() < 1e-6 && (f(104) - 1.0).abs() < 1e-6);
+        assert!((f(112) - 1.0).abs() < 1e-6 && (f(128) - 2.0).abs() < 1e-6);
+        assert!((f(160) - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn includes_una_vez_y_sin_bucles() {
+        let mut leer = |nombre: &str| -> Resultado<String> {
+            Ok(match nombre {
+                "a.h" => "#include \"b.h\"\nint a;\n".into(),
+                _ => "#include \"a.h\"\nint b;\n".into(),
+            })
+        };
+        let s = expandir_includes("#include \"a.h\"\n#include \"a.h\"\n", &mut leer).unwrap();
+        assert_eq!(s.matches("int a;").count(), 1);
+        assert_eq!(s.matches("int b;").count(), 1);
+    }
+}
