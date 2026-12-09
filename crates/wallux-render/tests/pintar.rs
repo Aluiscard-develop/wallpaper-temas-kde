@@ -359,6 +359,46 @@ fn al_reducir_usa_mipmaps_y_no_parpadea() {
 }
 
 #[test]
+fn sube_las_texturas_dxt_comprimidas() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    eprintln!("BC en la GPU: {}", gpu.bc);
+    // 8×8 en DXT1: cuatro bloques con los dos colores a rojo puro (RGB565 0xF800).
+    let bloques = [0x00u8, 0xF8, 0x00, 0xF8, 0, 0, 0, 0].repeat(4);
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"orthogonalprojection":{"width":8,"height":8}},
+                "objects":[{"image":"models/t.json","origin":"4 4 0","size":"8 8"}]}"#,
+        ),
+        ("models/t.json", br#"{"material":"materials/t.json"}"#),
+        (
+            "materials/t.json",
+            br#"{"passes":[{"blending":"translucent","textures":["t"]}]}"#,
+        ),
+        (
+            "materials/t.tex",
+            &tex::construir(3, 7, (8, 8), (8, 8), -1, false, &bloques),
+        ),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    assert!(escena.capas[0].textura.bloques.is_some());
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    let lienzo = Lienzo::nuevo(&gpu, [8, 8]);
+    escena.pintar(&gpu, &lienzo.vista, [8, 8], Encaje::Estirar, 0.0);
+    let rgba = lienzo.leer(&gpu).unwrap();
+    for p in rgba.chunks(4) {
+        assert!(p[0] > 250 && p[1] < 5 && p[2] < 5, "{p:?}");
+    }
+}
+
+#[test]
 fn el_parallax_mueve_las_capas_contra_el_raton() {
     let gpu = match Gpu::nueva() {
         Ok(g) => g,
@@ -388,4 +428,140 @@ fn el_parallax_mueve_las_capas_contra_el_raton() {
     assert!(rojo(43) > 250 && rojo(47) < 5, "{} {}", rojo(43), rojo(47));
     // Sin moverse el ratón no hace falta otro cuadro.
     assert!(!escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.2));
+}
+
+#[test]
+fn pinta_marionetas_movidas_por_sus_huesos() {
+    use escena::glam::{Mat4, Vec2, Vec3};
+    use escena::marioneta::{Pose, Vertice, construir as construir_mdl};
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    // Cuadrado de 40×40 centrado en el origen del objeto, todo en el hueso 0.
+    let vertices = [
+        ([-20.0, 20.0], [0.0, 0.0]),
+        ([20.0, 20.0], [1.0, 0.0]),
+        ([-20.0, -20.0], [0.0, 1.0]),
+        ([20.0, -20.0], [1.0, 1.0]),
+    ]
+    .map(|([x, y], [u, v])| Vertice {
+        posicion: Vec3::new(x, y, 0.0),
+        uv: Vec2::new(u, v),
+        huesos: [0; 4],
+        pesos: [1.0, 0.0, 0.0, 0.0],
+    });
+    let movida = Pose {
+        posicion: Vec3::new(20.0, 0.0, 0.0),
+        ..Pose::default()
+    };
+    let mdl = construir_mdl(
+        "materials/rojo.json",
+        &vertices,
+        &[0, 2, 1, 1, 2, 3],
+        &[("raiz", -1, Mat4::IDENTITY)],
+        &[(1, "ir", 10.0, vec![vec![Pose::default(), movida]])],
+    );
+    let rojo: Vec<u8> = [255u8, 0, 0, 255].repeat(4);
+    let datos = construir(&[
+        (
+            "scene.json",
+            br#"{"general":{"clearcolor":"0 0 0","orthogonalprojection":{"width":100,"height":100}},
+                "objects":[{"image":"models/m.json","origin":"50 50 0",
+                  "animationlayers":[{"animation":1,"rate":1,"blend":1,"visible":true}]}]}"#,
+        ),
+        (
+            "models/m.json",
+            br#"{"material":"materials/rojo.json","puppet":"models/m.mdl"}"#,
+        ),
+        ("models/m.mdl", &mdl),
+        (
+            "materials/rojo.json",
+            br#"{"passes":[{"blending":"translucent","textures":["rojo"]}]}"#,
+        ),
+        (
+            "materials/rojo.tex",
+            &tex::construir(3, 0, (2, 2), (2, 2), -1, false, &rojo),
+        ),
+    ]);
+    let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+    let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+    assert!(
+        escena.omitido.is_empty(),
+        "{:?} {:?}",
+        escena.omitido,
+        escena.avisos
+    );
+    let mut escena = EscenaGpu::subir(&gpu, escena);
+    assert!(escena.animada());
+    let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+    let rojo_en = |rgba: &[u8], x: usize| rgba[(50 * 100 + x) * 4];
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+    let quieta = lienzo.leer(&gpu).unwrap();
+    assert!(rojo_en(&quieta, 35) > 250 && rojo_en(&quieta, 85) < 5);
+    // Medio cuadro a 10 fps (la animación es un bucle de un intervalo): el hueso va por la
+    // mitad, 10 a la derecha.
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.05);
+    let movida = lienzo.leer(&gpu).unwrap();
+    assert!(
+        rojo_en(&movida, 35) < 5 && rojo_en(&movida, 75) > 250 && rojo_en(&movida, 85) < 5,
+        "{} {} {}",
+        rojo_en(&movida, 35),
+        rojo_en(&movida, 75),
+        rojo_en(&movida, 85)
+    );
+}
+
+#[test]
+// Se lee el dmabuf con mmap para comprobar que el cuadro llegó entero.
+#[allow(unsafe_code)]
+fn exporta_el_cuadro_como_dmabuf() {
+    use std::os::fd::AsRawFd as _;
+    use wallux_render::dmabuf;
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    if !dmabuf::disponible(&gpu) {
+        eprintln!("se omite: la GPU no exporta dmabuf");
+        return;
+    }
+    let mut escena = EscenaGpu::subir(&gpu, escena_de_prueba());
+    let lienzo = Lienzo::nuevo(&gpu, [100, 100]);
+    escena.pintar(&gpu, &lienzo.vista, [100, 100], Encaje::Estirar, 0.0);
+    let imagen = dmabuf::crear(&gpu, [100, 100]).unwrap();
+    assert!(imagen.stride >= 400, "{imagen:?}");
+    dmabuf::copiar(&gpu, &lienzo.textura, &imagen);
+    let tam = imagen.tam as usize;
+    // SAFETY: se mapea solo para leer el dmabuf recién exportado y se desmapea al terminar.
+    let datos = unsafe {
+        let p = libc::mmap(
+            std::ptr::null_mut(),
+            tam,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            imagen.fd.as_raw_fd(),
+            0,
+        );
+        if p == libc::MAP_FAILED {
+            eprintln!("se omite la lectura: este controlador no deja mapear el dmabuf");
+            return;
+        }
+        let v = std::slice::from_raw_parts(p.cast::<u8>(), tam).to_vec();
+        libc::munmap(p, tam);
+        v
+    };
+    let pixel = |x: usize, y: usize| {
+        let i = imagen.offset as usize + y * imagen.stride as usize + x * 4;
+        [datos[i], datos[i + 1], datos[i + 2]]
+    };
+    // Mismo resultado que el camino por memoria compartida.
+    assert_eq!(pixel(10, 75), [255, 0, 0]);
+    assert_eq!(pixel(90, 75), [0, 0, 255]);
 }

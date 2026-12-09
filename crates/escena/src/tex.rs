@@ -63,6 +63,29 @@ pub struct Textura {
     pub otras_imagenes: Vec<Vec<u8>>,
     /// Fotogramas de un GIF; vacío si la textura es fija.
     pub fotogramas: Vec<Fotograma>,
+    /// Bloques BC tal como vienen en el archivo (DXT1/3/5 crudo, una sola imagen), para subirlos
+    /// comprimidos a la GPU sin pasar por RGBA. `None` si el formato no es de bloques.
+    pub bloques: Option<Bloques>,
+}
+
+/// Mipmaps comprimidos por bloques de 4×4 tal como están en el archivo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bloques {
+    pub formato: Formato,
+    /// `(tamaño, datos)` de cada mipmap, del mayor al menor.
+    pub mips: Vec<([u32; 2], Vec<u8>)>,
+}
+
+impl Formato {
+    /// Bytes por bloque 4×4 si el formato es comprimido.
+    #[must_use]
+    pub fn bytes_por_bloque(self) -> Option<usize> {
+        match self {
+            Self::Dxt1 => Some(8),
+            Self::Dxt3 | Self::Dxt5 => Some(16),
+            _ => None,
+        }
+    }
 }
 
 /// Un fotograma de una textura animada.
@@ -166,8 +189,15 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
         return Err(Error::formato("textura sin imágenes"));
     }
     let mut leidas = Vec::with_capacity(imagenes);
-    for _ in 0..imagenes {
-        leidas.push(leer_imagen(&mut l, version, formato, formato_archivo)?);
+    let mut bloques = None;
+    for i in 0..imagenes {
+        let guardar = i == 0 && imagenes == 1 && formato.bytes_por_bloque().is_some();
+        let (w, h, datos, crudos) =
+            leer_imagen(&mut l, version, formato, formato_archivo, guardar)?;
+        if let Some(mips) = crudos {
+            bloques = Some(Bloques { formato, mips });
+        }
+        leidas.push((w, h, datos));
     }
     let (ancho_mip, alto_mip) = (leidas[0].0, leidas[0].1);
     let fotogramas = if banderas & banderas::GIF != 0 {
@@ -198,21 +228,30 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
         alto_imagen,
         rgba,
         otras_imagenes: otras,
+        bloques: bloques.filter(|_| fotogramas.is_empty()),
         fotogramas,
     })
 }
 
-/// Una imagen: se decodifica su mipmap 0 y se saltan los demás. Devuelve `(ancho, alto, rgba)`.
+/// Mipmaps crudos guardados de una imagen comprimida.
+type MipsCrudos = Vec<([u32; 2], Vec<u8>)>;
+
+/// Una imagen: se decodifica su mipmap 0 y se saltan los demás. Devuelve `(ancho, alto, rgba)`
+/// y, si `guardar` y la imagen es de bloques cruda, todos sus mipmaps tal cual.
 fn leer_imagen(
     l: &mut Lector,
     version: u32,
     formato: Formato,
     formato_archivo: i32,
-) -> Resultado<(u32, u32, Vec<u8>)> {
+    guardar: bool,
+) -> Resultado<(u32, u32, Vec<u8>, Option<MipsCrudos>)> {
     let mipmaps = l.tam()?;
     if mipmaps == 0 {
         return Err(Error::formato("imagen sin mipmaps"));
     }
+    let guardar = guardar && formato_archivo == -1;
+    let por_bloque = formato.bytes_por_bloque().unwrap_or(0);
+    let mut crudos: MipsCrudos = Vec::new();
     let mut primera = None;
     for _ in 0..mipmaps {
         let ancho = dimension(l.i32()?)?;
@@ -224,7 +263,7 @@ fn leer_imagen(
         };
         let tam = l.tam()?;
         let crudo = l.bytes(tam)?;
-        if primera.is_some() {
+        if primera.is_some() && !guardar {
             continue;
         }
         let crudo = if lz4 {
@@ -233,6 +272,15 @@ fn leer_imagen(
         } else {
             crudo.to_vec()
         };
+        if guardar {
+            let bloques = (ancho as usize).div_ceil(4) * (alto as usize).div_ceil(4);
+            if crudo.len() >= bloques * por_bloque {
+                crudos.push(([ancho, alto], crudo[..bloques * por_bloque].to_vec()));
+            }
+            if primera.is_some() {
+                continue;
+            }
+        }
         primera = Some(if formato_archivo == -1 {
             (ancho, alto, a_rgba(formato, &crudo, ancho, alto)?)
         } else {
@@ -244,7 +292,9 @@ fn leer_imagen(
             (w, h, imagen.into_raw())
         });
     }
-    primera.ok_or_else(|| Error::formato("imagen sin mipmaps"))
+    let (w, h, rgba) = primera.ok_or_else(|| Error::formato("imagen sin mipmaps"))?;
+    let completos = guardar && crudos.len() == mipmaps;
+    Ok((w, h, rgba, completos.then_some(crudos)))
 }
 
 /// Fotogramas de un GIF (`TEXS000N`): imagen, duración y rectángulo dentro de la textura.
@@ -454,6 +504,19 @@ mod pruebas {
         let t = leer(&construir(3, 7, (4, 4), (4, 4), -1, false, &bloque)).unwrap();
         assert_eq!(t.rgba.len(), 64);
         assert!(t.rgba.iter().all(|&b| b == 255));
+        // Además guarda los bloques tal cual para subirlos comprimidos.
+        let b = t.bloques.unwrap();
+        assert_eq!(
+            (b.formato, b.mips),
+            (Formato::Dxt1, vec![([4, 4], bloque.to_vec())])
+        );
+        // Un RGBA no tiene bloques.
+        assert!(
+            leer(&construir(3, 0, (1, 1), (1, 1), -1, false, &[0; 4]))
+                .unwrap()
+                .bloques
+                .is_none()
+        );
     }
 
     #[test]

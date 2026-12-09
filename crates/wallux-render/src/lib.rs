@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod bloom;
+pub mod dmabuf;
 pub mod efectos;
 pub mod geometria;
 pub mod gpu;

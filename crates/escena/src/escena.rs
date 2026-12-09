@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
 use crate::guion::{self, Guion, Propiedad};
+use crate::marioneta::{CapaAnimacion, Marioneta};
 use crate::particulas::Definicion;
 use crate::tex::{self, Textura};
 use crate::texto;
@@ -62,6 +63,9 @@ pub struct Capa {
     pub texto: Option<TextoVivo>,
     /// Cuánto se mueve con el parallax (`parallaxDepth`); 0 = fija.
     pub profundidad: [f32; 2],
+    /// Malla con huesos (`puppet` del modelo) y sus capas de animación; `None` = cuadro simple.
+    pub marioneta: Option<Arc<Marioneta>>,
+    pub animaciones: Vec<CapaAnimacion>,
 }
 
 /// Lo necesario para volver a rasterizar una capa de texto.
@@ -101,6 +105,30 @@ pub struct Parallax {
     pub influencia: f32,
 }
 
+/// Temblor de la cámara (`general.camerashake…`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Temblor {
+    pub amplitud: f32,
+    /// 0 = suave; más alto añade sacudidas rápidas.
+    pub aspereza: f32,
+    pub velocidad: f32,
+}
+
+impl Temblor {
+    /// Desplazamiento de la cámara a los `t` segundos, en fracción del tamaño de la escena.
+    /// Suma de senos de frecuencias no múltiplas: parece aleatorio y es continuo.
+    #[must_use]
+    pub fn en(&self, t: f32) -> [f32; 2] {
+        let f = t * self.velocidad;
+        let lento = |a: f32, b: f32| (f * a).sin() * 0.6 + (f * b + 1.3).sin() * 0.4;
+        let rapido = |a: f32| (f * a + 0.7).sin() * self.aspereza.clamp(0.0, 1.0) * 0.5;
+        [
+            (lento(1.0, 2.3) + rapido(5.7)) * self.amplitud * 0.02,
+            (lento(1.3, 2.9) + rapido(6.1)) * self.amplitud * 0.02,
+        ]
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Escena {
     pub ancho: f32,
@@ -108,6 +136,7 @@ pub struct Escena {
     pub fondo: [f32; 3],
     pub bloom: Option<Bloom>,
     pub parallax: Option<Parallax>,
+    pub temblor: Option<Temblor>,
     pub capas: Vec<Capa>,
     /// Sistemas de partículas, cada uno con su sitio entre las capas.
     pub particulas: Vec<ObjetoParticulas>,
@@ -161,6 +190,11 @@ impl Cargador<'_> {
             retardo: numero(general.get("cameraparallaxdelay"), 0.1).max(0.0),
             influencia: numero(general.get("cameraparallaxmouseinfluence"), 1.0),
         });
+        let temblor = booleano(general.get("camerashake"), false).then(|| Temblor {
+            amplitud: numero(general.get("camerashakeamplitude"), 0.5),
+            aspereza: numero(general.get("camerashakeroughness"), 1.0),
+            velocidad: numero(general.get("camerashakespeed"), 3.0),
+        });
         let objetos = json
             .get("objects")
             .and_then(Value::as_array)
@@ -197,14 +231,17 @@ impl Cargador<'_> {
                 }
                 continue;
             }
-            let Some(imagen) = objeto.get("image").and_then(Value::as_str) else {
-                let tipo = ["sound", "light", "model"]
+            // Los modelos 3D («model») son mallas .mdl como las marionetas: se pintan de frente.
+            let imagen = ["image", "model"]
+                .into_iter()
+                .find_map(|k| objeto.get(k).and_then(Value::as_str))
+                .filter(|s| !s.is_empty());
+            let Some(imagen) = imagen else {
+                let tipo = ["sound", "light"]
                     .into_iter()
                     .find(|k| objeto.get(*k).is_some())
-                    .map_or("objeto desconocido", |k| match k {
-                        "sound" => "sonido",
-                        "light" => "luces",
-                        _ => "modelos 3D",
+                    .map_or("objeto desconocido", |k| {
+                        if k == "sound" { "sonido" } else { "luces" }
                     });
                 self.omitir(tipo);
                 continue;
@@ -229,6 +266,7 @@ impl Cargador<'_> {
             fondo,
             bloom,
             parallax,
+            temblor,
             capas,
             particulas,
             omitido: self.omitido,
@@ -299,18 +337,26 @@ impl Cargador<'_> {
             guiones: guion::de_objeto(objeto),
             texto: Some(vivo),
             profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
+            marioneta: None,
+            animaciones: Vec::new(),
         })
     }
 
     fn capa(&mut self, objeto: &Value, imagen: &str, escena: [f32; 2]) -> Resultado<Option<Capa>> {
         let modelo = self.fuente.leer_json(imagen)?;
-        if modelo.get("puppet").is_some() {
-            self.omitir("marionetas (animación por huesos)");
-        }
+        let marioneta = match modelo.get("puppet").and_then(Value::as_str) {
+            Some(ruta) => match self.fuente.leer(ruta).and_then(|d| Marioneta::leer(&d)) {
+                Ok(m) => Some(Arc::new(m)),
+                Err(e) => {
+                    self.omitir("marionetas que no se pudieron leer");
+                    self.avisos.push(format!("marioneta {ruta}: {e}"));
+                    None
+                }
+            },
+            None => None,
+        };
         let efectos = self.efectos(objeto);
-        if objeto.get("animationlayers").is_some() {
-            self.omitir("capas de animación");
-        }
+        let animaciones = capas_de_animacion(objeto);
         let material_ruta = modelo
             .get("material")
             .and_then(Value::as_str)
@@ -383,6 +429,8 @@ impl Cargador<'_> {
                 .collect(),
             texto: None,
             profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
+            marioneta,
+            animaciones,
         }))
     }
 
@@ -491,6 +539,24 @@ impl Cargador<'_> {
     }
 }
 
+/// `animationlayers` de un objeto.
+fn capas_de_animacion(objeto: &Value) -> Vec<CapaAnimacion> {
+    objeto
+        .get("animationlayers")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|c| CapaAnimacion {
+            #[allow(clippy::cast_possible_truncation)] // ids pequeños
+            animacion: numero(c.get("animation"), -1.0) as i32,
+            ritmo: numero(c.get("rate"), 1.0),
+            mezcla: numero(c.get("blend"), 1.0),
+            aditiva: booleano(c.get("additive"), false),
+            visible: booleano(c.get("visible"), true),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[allow(clippy::float_cmp)] // se comparan valores leídos tal cual, sin cuentas
 mod pruebas {
@@ -554,6 +620,7 @@ mod pruebas {
         let f = fuente(&json!({
             "general": {"clearcolor": "0.1 0.2 0.3", "bloom": true, "bloomthreshold": 0.5,
                         "cameraparallax": true, "cameraparallaxamount": 2,
+                        "camerashake": true, "camerashakeamplitude": 1,
                         "orthogonalprojection": {"width": 1920, "height": 1080}},
             "objects": [
                 {"name": "cielo", "image": "models/pc.json"},
@@ -582,6 +649,16 @@ mod pruebas {
         );
         let nombres: Vec<_> = e.capas.iter().map(|c| c.nombre.as_str()).collect();
         assert_eq!(nombres, ["cielo", "chica", "luz"]);
+        // Temblor: acotado por la amplitud y continuo.
+        let t = e.temblor.unwrap();
+        let mut antes = t.en(0.0);
+        for i in 1..300 {
+            #[allow(clippy::cast_precision_loss)] // i < 300
+            let ahora = t.en(i as f32 * 0.01);
+            assert!(ahora.iter().all(|v| v.abs() <= 0.03), "{ahora:?}");
+            assert!((ahora[0] - antes[0]).abs() < 0.005);
+            antes = ahora;
+        }
 
         let cielo = &e.capas[0];
         assert_eq!(

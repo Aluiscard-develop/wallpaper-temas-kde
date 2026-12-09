@@ -104,6 +104,7 @@ mod pruebas {
             alto_imagen: 4,
             rgba: vec![0; 64],
             otras_imagenes: Vec::new(),
+            bloques: None,
             fotogramas: Vec::new(),
         });
         let mut capa = Capa {
@@ -121,6 +122,8 @@ mod pruebas {
             guiones: Vec::new(),
             texto: None,
             profundidad: [0.0, 0.0],
+            marioneta: None,
+            animaciones: Vec::new(),
         };
         let vista = Vista::nueva([1920.0, 1080.0], [1920, 1080], Encaje::Recortar);
         let e = esquinas(&capa, &vista, [0.0, 0.0, 0.5, 1.0]);

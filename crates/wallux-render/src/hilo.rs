@@ -3,15 +3,17 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use nucleo::estado::Encaje;
 
 use crate::audio::Audio;
+use crate::dmabuf;
 use crate::gpu::{EscenaGpu, Gpu, Lienzo};
 use crate::raton::Raton;
+use crate::salida::{ANILLO, Plano};
 
 /// Lo que una pantalla pide: qué escena, a qué tamaño, con qué encaje y a cuántos FPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,12 +41,46 @@ pub enum Orden {
         id: i64,
         si: bool,
     },
+    /// `PipeWire` negoció el formato de la pantalla: `dmabuf` o memoria compartida.
+    Modo {
+        id: i64,
+        dmabuf: bool,
+    },
+    /// Hay una imagen del anillo libre para el siguiente cuadro.
+    Libre {
+        id: i64,
+    },
 }
 
-/// Un cuadro pintado para el escritorio `id`.
+/// Lo que el hilo de pintado manda al de `PipeWire` para el escritorio `id`.
 pub struct Cuadro {
     pub id: i64,
-    pub rgba: Vec<u8>,
+    pub envio: Envio,
+}
+
+pub enum Envio {
+    /// Antes del primer cuadro, si la GPU exporta dmabuf: las imágenes del anillo.
+    Anillo {
+        planos: Vec<Plano>,
+        libre: Arc<AtomicI32>,
+    },
+    /// Un cuadro por memoria compartida.
+    Rgba(Vec<u8>),
+    /// La imagen `k` del anillo tiene el cuadro nuevo.
+    Listo(usize),
+    /// Hay cuadro nuevo pero ninguna imagen libre: que `PipeWire` mire si ya devolvieron alguna.
+    Pide,
+}
+
+/// Imágenes dmabuf de una pantalla.
+struct Anillo {
+    imagenes: Vec<dmabuf::Imagen>,
+    /// Índice de la imagen que `PipeWire` nos deja llenar, o −1.
+    libre: Arc<AtomicI32>,
+    /// `PipeWire` negoció dmabuf (si no, se sigue por memoria aunque haya anillo).
+    activo: bool,
+    /// Hay un cuadro en el lienzo que no se pudo entregar por falta de imagen libre.
+    atrasado: bool,
 }
 
 struct Activa {
@@ -54,6 +90,7 @@ struct Activa {
     inicio: Instant,
     proximo: Instant,
     mirando: bool,
+    anillo: Option<Anillo>,
 }
 
 impl Activa {
@@ -74,12 +111,22 @@ pub fn ejecutar(
     audio: &Arc<Audio>,
     raton: &Arc<Raton>,
 ) {
-    let mut gpu: Option<Gpu> = None;
-    let mut activas: BTreeMap<i64, Activa> = BTreeMap::new();
+    let mut hilo = Hilo {
+        gpu: None,
+        dmabuf: None,
+        activas: BTreeMap::new(),
+        enviar,
+        assets,
+        audio,
+        raton,
+    };
     loop {
-        let quiere = activas.values().any(|a| a.mirando && a.escena.usa_audio());
+        let quiere = hilo
+            .activas
+            .values()
+            .any(|a| a.mirando && a.escena.usa_audio());
         audio.quiere.store(quiere, Ordering::Relaxed);
-        let siguiente = activas.values().filter_map(Activa::pendiente).min();
+        let siguiente = hilo.activas.values().filter_map(Activa::pendiente).min();
         let orden = match siguiente {
             None => match ordenes.recv() {
                 Ok(o) => Some(o),
@@ -93,57 +140,166 @@ pub fn ejecutar(
                 }
             }
         };
+        if let Some(orden) = orden
+            && !hilo.atender(orden)
+        {
+            return;
+        }
+        if !hilo.pintar_pendientes() {
+            return;
+        }
+    }
+}
+
+struct Hilo<'a> {
+    gpu: Option<Gpu>,
+    /// Si la GPU exporta dmabuf (se mira una vez, al abrirla).
+    dmabuf: Option<bool>,
+    activas: BTreeMap<i64, Activa>,
+    enviar: &'a dyn Fn(Cuadro) -> bool,
+    assets: &'a std::path::Path,
+    audio: &'a Arc<Audio>,
+    raton: &'a Arc<Raton>,
+}
+
+impl Hilo<'_> {
+    /// Atiende una orden. `false` si el otro hilo ya no escucha.
+    fn atender(&mut self, orden: Orden) -> bool {
         match orden {
-            Some(Orden::Poner { id, pedido }) => {
-                activas.remove(&id);
-                match preparar(&mut gpu, &pedido, assets) {
-                    Ok((mut escena, lienzo)) => {
-                        escena.con_audio(Arc::clone(audio));
-                        escena.con_raton(Arc::clone(raton), pedido.origen);
-                        let ahora = Instant::now();
-                        let mut activa = Activa {
-                            pedido,
-                            escena,
-                            lienzo,
-                            inicio: ahora,
-                            proximo: ahora,
-                            mirando: true,
-                        };
-                        // El primer cuadro siempre, aunque la escena no se mueva.
-                        if let Some(g) = &gpu
-                            && let Some(rgba) = pintar(g, &mut activa)
-                            && !enviar(Cuadro { id, rgba })
-                        {
-                            return;
-                        }
-                        activas.insert(id, activa);
-                    }
-                    Err(e) => eprintln!(
-                        "wallux-render: pantalla {}: {}: {e}",
-                        pedido.pantalla,
-                        pedido.carpeta.display()
-                    ),
-                }
+            Orden::Poner { id, pedido } => return self.poner(id, pedido),
+            Orden::Quitar { id } => {
+                self.activas.remove(&id);
             }
-            Some(Orden::Quitar { id }) => {
-                activas.remove(&id);
-            }
-            Some(Orden::Mirando { id, si }) => {
-                if let Some(a) = activas.get_mut(&id) {
+            Orden::Mirando { id, si } => {
+                if let Some(a) = self.activas.get_mut(&id) {
                     a.mirando = si;
                     a.proximo = Instant::now();
                 }
             }
-            None => {}
-        }
-        let Some(g) = &gpu else { continue };
-        let ahora = Instant::now();
-        for (id, a) in &mut activas {
-            if a.pendiente().is_some_and(|p| p <= ahora) {
-                if let Some(rgba) = pintar(g, a)
-                    && !enviar(Cuadro { id: *id, rgba })
+            Orden::Modo { id, dmabuf } => {
+                if let (Some(g), Some(a)) = (&self.gpu, self.activas.get_mut(&id))
+                    && let Some(anillo) = &mut a.anillo
                 {
-                    return;
+                    anillo.activo = dmabuf;
+                    eprintln!(
+                        "wallux-render: pantalla {}: cuadros por {}",
+                        a.pedido.pantalla,
+                        if dmabuf {
+                            "dmabuf"
+                        } else {
+                            "memoria compartida"
+                        }
+                    );
+                    // El lienzo tiene el último cuadro: se vuelve a entregar por el camino nuevo.
+                    anillo.atrasado = dmabuf;
+                    if !dmabuf && let Some(envio) = entregar(g, a) {
+                        return (self.enviar)(Cuadro { id, envio });
+                    }
+                }
+            }
+            Orden::Libre { id } => {
+                if let (Some(g), Some(a)) = (&self.gpu, self.activas.get_mut(&id))
+                    && a.anillo.as_ref().is_some_and(|x| x.activo && x.atrasado)
+                    && let Some(envio) = entregar(g, a)
+                {
+                    return (self.enviar)(Cuadro { id, envio });
+                }
+            }
+        }
+        true
+    }
+
+    fn poner(&mut self, id: i64, pedido: Pedido) -> bool {
+        self.activas.remove(&id);
+        let (mut escena, lienzo) = match preparar(&mut self.gpu, &pedido, self.assets) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!(
+                    "wallux-render: pantalla {}: {}: {e}",
+                    pedido.pantalla,
+                    pedido.carpeta.display()
+                );
+                return true;
+            }
+        };
+        let Some(g) = &self.gpu else { return true };
+        escena.con_audio(Arc::clone(self.audio));
+        escena.con_raton(Arc::clone(self.raton), pedido.origen);
+        let usar_dmabuf = *self.dmabuf.get_or_insert_with(|| {
+            let si =
+                std::env::var("WALLUX_DMABUF").map_or(true, |v| v != "0") && dmabuf::disponible(g);
+            eprintln!(
+                "wallux-render: dmabuf {}",
+                if si { "disponible" } else { "no disponible" }
+            );
+            si
+        });
+        let anillo = if usar_dmabuf {
+            match crear_anillo(g, pedido.tam) {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    eprintln!("wallux-render: sin dmabuf: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(a) = &anillo {
+            let planos = a
+                .imagenes
+                .iter()
+                .filter_map(|i| {
+                    Some(Plano {
+                        fd: i.fd.try_clone().ok()?,
+                        stride: i.stride,
+                        offset: i.offset,
+                        tam: i.tam,
+                    })
+                })
+                .collect::<Vec<_>>();
+            if planos.len() == a.imagenes.len()
+                && !(self.enviar)(Cuadro {
+                    id,
+                    envio: Envio::Anillo {
+                        planos,
+                        libre: Arc::clone(&a.libre),
+                    },
+                })
+            {
+                return false;
+            }
+        }
+        let ahora = Instant::now();
+        let mut activa = Activa {
+            pedido,
+            escena,
+            lienzo,
+            inicio: ahora,
+            proximo: ahora,
+            mirando: true,
+            anillo,
+        };
+        // El primer cuadro siempre, aunque la escena no se mueva.
+        if let Some(envio) = pintar(g, &mut activa)
+            && !(self.enviar)(Cuadro { id, envio })
+        {
+            return false;
+        }
+        self.activas.insert(id, activa);
+        true
+    }
+
+    /// Pinta las pantallas a las que les toca. `false` si el otro hilo ya no escucha.
+    fn pintar_pendientes(&mut self) -> bool {
+        let Some(g) = &self.gpu else { return true };
+        let ahora = Instant::now();
+        for (id, a) in &mut self.activas {
+            if a.pendiente().is_some_and(|p| p <= ahora) {
+                if let Some(envio) = pintar(g, a)
+                    && !(self.enviar)(Cuadro { id: *id, envio })
+                {
+                    return false;
                 }
                 a.proximo += a.periodo();
                 if a.proximo < ahora {
@@ -152,10 +308,23 @@ pub fn ejecutar(
                 }
             }
         }
+        true
     }
 }
 
-fn pintar(gpu: &Gpu, a: &mut Activa) -> Option<Vec<u8>> {
+fn crear_anillo(gpu: &Gpu, tam: [u32; 2]) -> Result<Anillo, String> {
+    let imagenes = (0..ANILLO)
+        .map(|_| dmabuf::crear(gpu, tam))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Anillo {
+        imagenes,
+        libre: Arc::new(AtomicI32::new(-1)),
+        activo: false,
+        atrasado: false,
+    })
+}
+
+fn pintar(gpu: &Gpu, a: &mut Activa) -> Option<Envio> {
     let t = a.inicio.elapsed().as_secs_f32();
     if !a
         .escena
@@ -163,8 +332,25 @@ fn pintar(gpu: &Gpu, a: &mut Activa) -> Option<Vec<u8>> {
     {
         return None;
     }
+    entregar(gpu, a)
+}
+
+/// Saca el cuadro del lienzo: a una imagen libre del anillo (dmabuf) o a la CPU (memoria).
+fn entregar(gpu: &Gpu, a: &mut Activa) -> Option<Envio> {
+    if let Some(anillo) = &mut a.anillo
+        && anillo.activo
+    {
+        let k = anillo.libre.swap(-1, Ordering::AcqRel);
+        let Some(imagen) = usize::try_from(k).ok().and_then(|k| anillo.imagenes.get(k)) else {
+            anillo.atrasado = true;
+            return Some(Envio::Pide);
+        };
+        anillo.atrasado = false;
+        dmabuf::copiar(gpu, &a.lienzo.textura, imagen);
+        return usize::try_from(k).ok().map(Envio::Listo);
+    }
     match a.lienzo.leer(gpu) {
-        Ok(rgba) => Some(rgba),
+        Ok(rgba) => Some(Envio::Rgba(rgba)),
         Err(e) => {
             eprintln!("wallux-render: {e}");
             None
