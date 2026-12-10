@@ -18,6 +18,7 @@ use nucleo::{Error, Resultado};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use wallux::cliente;
 
+use crate::idioma::{self, tr, trf};
 use crate::interfaz::{Carta, Selector};
 use crate::{Fabrica, atender_local, miniaturas, plasma};
 
@@ -142,7 +143,7 @@ impl Estado {
         Some(Carta {
             id: id.into(),
             titulo: f.titulo.as_str().into(),
-            tipo: f.tipo.nombre().into(),
+            tipo: tr(f.tipo.nombre()).into(),
             favorito: self.preferencias.es_favorito(id),
             miniatura: self.imagenes.get(id).cloned().unwrap_or_default(),
         })
@@ -153,17 +154,21 @@ impl Estado {
         self.cartas.set_vec(cartas);
         ui.set_lista(self.listas[self.lista].nombre.as_str().into());
         ui.set_rejilla(self.modo() == Modo::Rejilla);
-        let tipo = self.vista.tipo.map_or("todos", |t| t.nombre());
+        let tipo = tr(self.vista.tipo.map_or("todos", |t| t.nombre()));
         let favoritos = if self.vista.solo_favoritos {
-            "  ·  ★ solo favoritos"
+            tr("  ·  ★ solo favoritos")
         } else {
             ""
         };
         ui.set_filtros(
-            format!(
-                "{}  ·  Tipo: {tipo}  ·  Orden: {}{favoritos}",
-                self.modo().nombre(),
-                self.vista.orden.nombre()
+            trf(
+                "{}  ·  Tipo: {}  ·  Orden: {}{}",
+                &[
+                    &tr(self.modo().nombre()),
+                    &tipo,
+                    &tr(self.vista.orden.nombre()),
+                    &favoritos,
+                ],
             )
             .into(),
         );
@@ -181,24 +186,29 @@ impl Estado {
         };
         let procedencia = match nucleo::desinstalar::procedencia(&self.rutas, f) {
             nucleo::desinstalar::Procedencia::Workshop => "Steam Workshop",
-            nucleo::desinstalar::Procedencia::Propio => "Proyecto propio",
-            nucleo::desinstalar::Procedencia::Incluido => "Incluido con Wallpaper Engine",
+            nucleo::desinstalar::Procedencia::Propio => tr("Proyecto propio"),
+            nucleo::desinstalar::Procedencia::Incluido => tr("Incluido con Wallpaper Engine"),
         };
         let etiquetas = if f.etiquetas.is_empty() {
-            "sin etiquetas".to_owned()
+            tr("sin etiquetas").to_owned()
         } else {
             f.etiquetas.join(", ")
         };
         let favorito = if self.preferencias.es_favorito(&f.id) {
-            "\n★ Favorito"
+            tr("\n★ Favorito")
         } else {
             ""
         };
-        format!(
-            "Tipo: {}\nEtiquetas: {etiquetas}\nOrigen: {procedencia}\nId: {}\nCarpeta: {}{favorito}",
-            f.tipo.nombre(),
-            f.id,
-            f.carpeta.display()
+        trf(
+            "Tipo: {}\nEtiquetas: {}\nOrigen: {}\nId: {}\nCarpeta: {}{}",
+            &[
+                &tr(f.tipo.nombre()),
+                &etiquetas,
+                &procedencia,
+                &f.id,
+                &f.carpeta.display(),
+                &favorito,
+            ],
         )
     }
 
@@ -419,10 +429,9 @@ impl Estado {
             return;
         };
         let mensaje = match crate::tema::poner(&self.rutas, self.colores.as_ref(), fondo, oscuro) {
-            Ok(_) => format!(
+            Ok(_) => trf(
                 "Colores de «{}» puestos ({}). «wallux tema --quitar» devuelve los de antes.",
-                fondo.titulo,
-                if oscuro { "oscuro" } else { "claro" }
+                &[&fondo.titulo, &tr(if oscuro { "oscuro" } else { "claro" })],
             ),
             Err(error) => error.to_string(),
         };
@@ -442,7 +451,7 @@ impl Estado {
             .ids()
             .get(self.actual)
             .cloned()
-            .ok_or_else(|| Error::usuario("no hay ningún fondo elegido"))?;
+            .ok_or_else(|| Error::usuario(tr("no hay ningún fondo elegido")))?;
         let peticion = Peticion::Poner {
             fondo,
             pantalla: if todas { None } else { self.pantalla },
@@ -502,12 +511,13 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
         colores,
     } = opciones;
     let ui = Selector::new()?;
+    idioma::aplicar_a_slint();
     let plasma = plasma(&rutas, &shell);
     let pantalla = pantalla.or_else(|| plasma.pantalla_activa());
     let biblioteca = nucleo::desinstalar::biblioteca_visible(&rutas);
 
     let mut listas = vec![Lista {
-        nombre: "Biblioteca".into(),
+        nombre: tr("Biblioteca").into(),
         ids: biblioteca.fondos().iter().map(|f| f.id.clone()).collect(),
     }];
     let de_we = we::leer_playlists(&rutas.config_we()).unwrap_or_default();
@@ -520,7 +530,7 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
             .map(|f| f.id.clone())
             .collect();
         listas.push(Lista {
-            nombre: format!("{} ({})", p.nombre, p.origen.nombre()),
+            nombre: format!("{} ({})", p.nombre, tr(p.origen.nombre())),
             ids,
         });
     }
@@ -545,8 +555,8 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
     ui.set_pantalla(
         pantalla
             .map_or_else(
-                || "Todas las pantallas".to_owned(),
-                |p| format!("Pantalla {p}"),
+                || tr("Todas las pantallas").to_owned(),
+                |p| trf("Pantalla {}", &[&p]),
             )
             .into(),
     );

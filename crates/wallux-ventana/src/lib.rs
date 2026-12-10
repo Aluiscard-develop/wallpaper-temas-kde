@@ -1,6 +1,7 @@
 //! La ventana del gestor. Se abre cuando hace falta y, al cerrarla, no deja nada en memoria; el
 //! rotador es otro proceso.
 
+pub mod idioma;
 mod miniaturas;
 mod selector;
 pub mod tema;
@@ -9,7 +10,6 @@ pub use selector::{OpcionesSelector, montar_selector};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -29,6 +29,8 @@ use slint::{
 };
 use wallux::desinstalar::{self, Sistema};
 use wallux::{Servicio, cliente, segundos_monotonos, semilla};
+
+use crate::idioma::{tr, trf};
 
 #[allow(unsafe_code, clippy::all, clippy::pedantic)] // código generado por Slint
 mod interfaz {
@@ -197,7 +199,7 @@ impl App {
         Some(Tarjeta {
             id: id.into(),
             titulo: f.titulo.as_str().into(),
-            tipo: f.tipo.nombre().into(),
+            tipo: tr(f.tipo.nombre()).into(),
             etiquetas: f.etiquetas.join(", ").into(),
             miniatura: self.miniaturas.get(id).cloned().unwrap_or_default(),
             actual: self.estado.fondo.as_ref().is_some_and(|a| a.id == id),
@@ -218,18 +220,17 @@ impl App {
             .iter()
             .map(|p| {
                 let (hay, faltan) = self.biblioteca.resolver(&p.ids);
-                let mut detalle = format!(
+                let origen = if p.origen == Origen::We {
+                    "WE"
+                } else {
+                    tr("propia")
+                };
+                let mut detalle = trf(
                     "{} · {} fondos · {} min",
-                    if p.origen == Origen::We {
-                        "WE"
-                    } else {
-                        "propia"
-                    },
-                    hay.len(),
-                    p.ajustes.intervalo_min
+                    &[&origen, &hay.len(), &p.ajustes.intervalo_min],
                 );
                 if !faltan.is_empty() {
-                    let _ = write!(detalle, " · {} faltan", faltan.len());
+                    detalle.push_str(&trf(" · {} faltan", &[&faltan.len()]));
                 }
                 ItemPlaylist {
                     nombre: p.nombre.as_str().into(),
@@ -257,15 +258,20 @@ impl App {
         if let Some(p) = vista {
             ui.set_vista_titulo(p.nombre.as_str().into());
             let origen = match (p.origen, p.ajustada) {
-                (Origen::We, false) => "Playlist de Wallpaper Engine",
-                (Origen::We, true) => "Playlist de Wallpaper Engine (tiempo ajustado en Wallux)",
-                (Origen::Propia, _) => "Playlist propia",
+                (Origen::We, false) => tr("Playlist de Wallpaper Engine"),
+                (Origen::We, true) => {
+                    tr("Playlist de Wallpaper Engine (tiempo ajustado en Wallux)")
+                }
+                (Origen::Propia, _) => tr("Playlist propia"),
             };
             ui.set_vista_detalle(
-                format!(
-                    "{origen} · cada {} min · {}",
-                    p.ajustes.intervalo_min,
-                    p.ajustes.orden.nombre()
+                trf(
+                    "{} · cada {} min · {}",
+                    &[
+                        &origen,
+                        &p.ajustes.intervalo_min,
+                        &tr(p.ajustes.orden.nombre()),
+                    ],
                 )
                 .into(),
             );
@@ -277,8 +283,8 @@ impl App {
             ui.set_vista_intervalo(i32::try_from(p.ajustes.intervalo_min).unwrap_or(30));
             ui.set_vista_orden(i32::from(p.ajustes.orden == Orden::Secuencial));
         } else {
-            ui.set_vista_titulo("Biblioteca".into());
-            ui.set_vista_detalle("Todos los fondos instalados de Wallpaper Engine".into());
+            ui.set_vista_titulo(tr("Biblioteca").into());
+            ui.set_vista_detalle(tr("Todos los fondos instalados de Wallpaper Engine").into());
             ui.set_vista_propia(false);
             ui.set_vista_ajustada(false);
             ui.set_vista_sonando(false);
@@ -294,19 +300,21 @@ impl App {
             .estado
             .fondo
             .as_ref()
-            .map_or_else(|| "Sin fondo conocido".to_owned(), |f| f.titulo.clone());
+            .map_or_else(|| tr("Sin fondo conocido").to_owned(), |f| f.titulo.clone());
         ui.set_estado_titulo(titulo.into());
         let detalle = match (&self.estado.reproduccion, self.rotador) {
-            (Some(r), _) => format!(
-                "{} · {}/{} · siguiente en {} min {:02} s",
-                r.nombre,
-                r.lugar,
-                r.total,
-                r.segundos_restantes / 60,
-                r.segundos_restantes % 60
+            (Some(r), _) => trf(
+                "{} · {}/{} · siguiente en {} min {} s",
+                &[
+                    &r.nombre,
+                    &r.lugar,
+                    &r.total,
+                    &(r.segundos_restantes / 60),
+                    &format!("{:02}", r.segundos_restantes % 60),
+                ],
             ),
-            (None, true) => "Rotador en marcha, sin playlist".to_owned(),
-            (None, false) => "Rotador parado: las playlists no avanzan".to_owned(),
+            (None, true) => tr("Rotador en marcha, sin playlist").to_owned(),
+            (None, false) => tr("Rotador parado: las playlists no avanzan").to_owned(),
         };
         ui.set_estado_detalle(detalle.into());
         let seleccion = ui.get_seleccion();
@@ -314,7 +322,7 @@ impl App {
             .biblioteca
             .por_id(&seleccion)
             .map_or_else(String::new, |f| {
-                format!("{} · {} · {}", f.titulo, f.tipo.nombre(), f.id)
+                format!("{} · {} · {}", f.titulo, tr(f.tipo.nombre()), f.id)
             });
         ui.set_seleccion_titulo(titulo.into());
     }
@@ -360,9 +368,9 @@ impl App {
                 | Peticion::Ajustar { .. }
                 | Peticion::Motor { .. }
         ) {
-            return Err(Error::usuario(
+            return Err(Error::usuario(tr(
                 "el rotador no está en marcha: pulsa «Iniciar rotador»",
-            ));
+            )));
         }
         self.estado = atender_local(&self.rutas, &self.shell, peticion)?;
         Ok(())
@@ -395,7 +403,7 @@ impl App {
         self.vista
             .and_then(|i| self.playlists.get(i))
             .map(|p| (p.nombre.clone(), p.origen))
-            .ok_or_else(|| Error::usuario("elige antes una playlist"))
+            .ok_or_else(|| Error::usuario(tr("elige antes una playlist")))
     }
 
     fn vista_propia(&self) -> Resultado<String> {
@@ -403,7 +411,7 @@ impl App {
             .and_then(|i| self.playlists.get(i))
             .filter(|p| p.origen == Origen::Propia)
             .map(|p| p.nombre.clone())
-            .ok_or_else(|| Error::usuario("elige antes una playlist propia"))
+            .ok_or_else(|| Error::usuario(tr("elige antes una playlist propia")))
     }
 }
 
@@ -453,7 +461,7 @@ fn iniciar_rotador() -> Resultado<String> {
         .stderr(std::process::Stdio::null())
         .status();
     if systemd.is_ok_and(|s| s.success()) {
-        return Ok("Rotador iniciado con systemd.".into());
+        return Ok(tr("Rotador iniciado con systemd.").into());
     }
     let junto = std::env::current_exe()
         .ok()
@@ -467,9 +475,9 @@ fn iniciar_rotador() -> Resultado<String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| Error::sistema(format!("no se pudo lanzar el rotador: {e}")))?;
+        .map_err(|e| Error::sistema(trf("no se pudo lanzar el rotador: {}", &[&e])))?;
     std::thread::sleep(Duration::from_millis(300));
-    Ok("Rotador iniciado (sin systemd: se parará al cerrar la sesión).".into())
+    Ok(tr("Rotador iniciado (sin systemd: se parará al cerrar la sesión).").into())
 }
 
 /// Envoltorio para los callbacks: da la ventana y el estado de la app, si siguen vivos.
@@ -521,12 +529,12 @@ impl App {
             let detalle = e.tamano.map_or_else(String::new, |(an, al)| {
                 format!(
                     "{an} × {al} · {}",
-                    if al > an { "vertical" } else { "horizontal" }
+                    tr(if al > an { "vertical" } else { "horizontal" })
                 )
             });
             items.push(ItemPantalla {
                 pantalla: e.pantalla,
-                titulo: format!("Pantalla {}", e.pantalla).into(),
+                titulo: trf("Pantalla {}", &[&e.pantalla]).into(),
                 detalle: detalle.into(),
                 fondo: fondo
                     .map_or_else(|| id.clone().unwrap_or_default(), |f| f.titulo.clone())
@@ -569,7 +577,7 @@ fn conectar_pantallas(ui: &Ventana) {
         c(&|ui, app| {
             let r = atajo::interpretar(&texto)
                 .and_then(|t| atajo::cambiar(&*app.atajos, Some(t)).map(|()| t))
-                .map(|t| format!("El selector se abre con {}.", atajo::describir(t)));
+                .map(|t| trf("El selector se abre con {}.", &[&atajo::describir(t)]));
             app.pintar_atajo(ui);
             mostrar(ui, r);
         });
@@ -578,7 +586,7 @@ fn conectar_pantallas(ui: &Ventana) {
     ui.on_quitar_atajo(move || {
         c(&|ui, app| {
             let r = atajo::cambiar(&*app.atajos, None)
-                .map(|()| "El selector ya no tiene atajo.".to_owned());
+                .map(|()| tr("El selector ya no tiene atajo.").to_owned());
             app.pintar_atajo(ui);
             mostrar(ui, r);
         });
@@ -599,7 +607,7 @@ fn conectar_pantallas(ui: &Ventana) {
             });
             let r = r.and_then(|()| app.pintar_pantallas(ui));
             app.pintar_estado(ui);
-            mostrar(ui, r.map(|()| format!("Pantalla {pantalla} ajustada.")));
+            mostrar(ui, r.map(|()| trf("Pantalla {} ajustada.", &[&pantalla])));
         });
     });
     let c = con_ui(ui);
@@ -616,11 +624,11 @@ fn conectar_pantallas(ui: &Ventana) {
                 })
                 .and_then(|()| app.pintar_pantallas(ui));
             app.pintar_estado(ui);
-            let texto = if si {
+            let texto = tr(if si {
                 "Extendido: pon un fondo en «Todas las pantallas» para que cruce los monitores."
             } else {
                 "Cada pantalla vuelve a dibujar su fondo entero."
-            };
+            });
             mostrar(ui, r.map(|()| texto.into()));
         });
     });
@@ -659,9 +667,9 @@ fn conectar_agregar(ui: &Ventana) {
                 {
                     cargar_miniaturas(ui, vec![(fondo.id.clone(), previa)], app.rutas.miniaturas());
                 }
-                format!(
+                trf(
                     "«{}» agregado a la biblioteca. Pulsa «Poner» para usarlo.",
-                    fondo.titulo
+                    &[&fondo.titulo],
                 )
             });
             mostrar(ui, r);
@@ -767,7 +775,7 @@ fn conectar_reproduccion(ui: &Ventana) {
             });
             app.marcar_actual();
             app.pintar_estado(ui);
-            mostrar(ui, r.map(|()| "Fondo puesto.".into()));
+            mostrar(ui, r.map(|()| tr("Fondo puesto.").into()));
         });
     });
     let c = con_ui.clone();
@@ -783,7 +791,7 @@ fn conectar_reproduccion(ui: &Ventana) {
             };
             let r = app.pedir(peticion);
             app.pintar(ui);
-            mostrar(ui, r.map(|()| format!("Reproduciendo «{}».", p.nombre)));
+            mostrar(ui, r.map(|()| trf("Reproduciendo «{}».", &[&p.nombre])));
         });
     });
     for (registrar, peticion, texto) in [
@@ -845,7 +853,10 @@ fn conectar_playlists(ui: &Ventana) {
             mostrar(
                 ui,
                 r.map(|()| {
-                    format!("Playlist «{nombre}» creada: añade fondos desde la biblioteca.")
+                    trf(
+                        "Playlist «{}» creada: añade fondos desde la biblioteca.",
+                        &[&nombre],
+                    )
                 }),
             );
         });
@@ -860,7 +871,7 @@ fn conectar_playlists(ui: &Ventana) {
                     .playlists
                     .iter()
                     .position(|p| p.origen == Origen::Propia && p.nombre == nuevo);
-                Ok("Playlist renombrada.".to_owned())
+                Ok(tr("Playlist renombrada.").to_owned())
             });
             app.pintar(ui);
             mostrar(ui, r);
@@ -872,7 +883,7 @@ fn conectar_playlists(ui: &Ventana) {
             let r = app.vista_propia().and_then(|nombre| {
                 app.editar_propias(|p| p.borrar(&nombre))?;
                 app.vista = None;
-                Ok(format!("Playlist «{nombre}» borrada."))
+                Ok(trf("Playlist «{}» borrada.", &[&nombre]))
             });
             app.pintar(ui);
             mostrar(ui, r);
@@ -896,7 +907,7 @@ fn conectar_playlists(ui: &Ventana) {
                 })
             });
             app.pintar(ui);
-            mostrar(ui, r.map(|()| "Ajustes guardados.".into()));
+            mostrar(ui, r.map(|()| tr("Ajustes guardados.").into()));
         });
     });
     let c = con_ui.clone();
@@ -911,7 +922,7 @@ fn conectar_playlists(ui: &Ventana) {
             app.pintar(ui);
             mostrar(
                 ui,
-                r.map(|()| "Vuelve a usar el tiempo de Wallpaper Engine.".into()),
+                r.map(|()| tr("Vuelve a usar el tiempo de Wallpaper Engine.").into()),
             );
         });
     });
@@ -932,7 +943,7 @@ fn conectar_fondos_de_playlist(ui: &Ventana) {
             let r = usize::try_from(indice)
                 .ok()
                 .and_then(|i| propias.get(i))
-                .ok_or_else(|| Error::usuario("elige la playlist de destino"))
+                .ok_or_else(|| Error::usuario(tr("elige la playlist de destino")))
                 .and_then(|nombre| {
                     let mut nuevos = 0;
                     app.editar_propias(|p| {
@@ -940,9 +951,9 @@ fn conectar_fondos_de_playlist(ui: &Ventana) {
                         Ok(())
                     })?;
                     Ok(if nuevos == 0 {
-                        format!("Ya estaba en «{nombre}».")
+                        trf("Ya estaba en «{}».", &[&nombre])
                     } else {
-                        format!("Añadido a «{nombre}».")
+                        trf("Añadido a «{}».", &[&nombre])
                     })
                 });
             app.pintar(ui);
@@ -957,10 +968,12 @@ fn conectar_fondos_de_playlist(ui: &Ventana) {
                 .and_then(|nombre| app.editar_propias(|p| p.quitar(&nombre, &id)));
             ui.set_seleccion("".into());
             app.pintar(ui);
-            mostrar(ui, r.map(|()| "Quitado de la playlist.".into()));
+            mostrar(ui, r.map(|()| tr("Quitado de la playlist.").into()));
         });
     });
 }
+
+const SIN_FONDOS: &str = "No encuentro fondos de Wallpaper Engine en {}. Indica tu carpeta de Steam en ~/.config/wallux/config.toml (steam = \"…\").";
 
 /// Crea la ventana con sus datos y callbacks. El temporizador devuelto refresca el estado del
 /// rotador; hay que mantenerlo vivo mientras la ventana esté abierta.
@@ -973,6 +986,7 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         atajos,
     } = opciones;
     let ui = Ventana::new()?;
+    idioma::aplicar_a_slint();
     let mut app = App::nueva(rutas.clone(), shell.clone(), sistema, atajos);
     app.generar_miniaturas = con_miniaturas;
     let aviso = app.recargar_playlists();
@@ -997,14 +1011,14 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
                 .collect()
         })
         .unwrap_or_default();
-    let mut nombres_pantallas: Vec<SharedString> = vec!["Todas las pantallas".into()];
+    let mut nombres_pantallas: Vec<SharedString> = vec![tr("Todas las pantallas").into()];
     nombres_pantallas.extend(
         app.pantallas
             .iter()
-            .map(|p| SharedString::from(format!("Pantalla {p}"))),
+            .map(|p| SharedString::from(trf("Pantalla {}", &[p]))),
     );
     ui.set_pantallas(ModelRc::new(VecModel::from(nombres_pantallas)));
-    let mut etiquetas: Vec<SharedString> = vec!["Todas las etiquetas".into()];
+    let mut etiquetas: Vec<SharedString> = vec![tr("Todas las etiquetas").into()];
     etiquetas.extend(
         app.biblioteca
             .etiquetas()
@@ -1019,10 +1033,7 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
     } else if app.biblioteca.is_empty() {
         mostrar(
             &ui,
-            Err(Error::usuario(format!(
-                "No encuentro fondos de Wallpaper Engine en {}. Indica tu carpeta de Steam en ~/.config/wallux/config.toml (steam = \"…\").",
-                rutas.steam.display()
-            ))),
+            Err(Error::usuario(trf(SIN_FONDOS, &[&rutas.steam.display()]))),
         );
     }
     let pendientes: Vec<(String, PathBuf)> = app
