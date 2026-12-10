@@ -5,7 +5,7 @@ name: Dependencias
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, claude/seguridad]
   pull_request:
     branches: [develop]
   schedule:
