@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use escena::efecto::{Origen, Paso};
 use escena::escena::{Capa, Clase, Colocacion, Escena, Mezcla};
 use escena::marioneta::Marioneta;
 use escena::particulas::Definicion;
@@ -856,6 +857,52 @@ fn orden_de_capas(capas: &[Capa]) -> Vec<usize> {
     orden
 }
 
+/// Texturas ya subidas a la GPU: la original (viva, para que nadie reutilice su dirección) y su
+/// copia sin píxeles, que es la que se queda en la escena.
+type Ligeras = HashMap<*const Textura, (Arc<Textura>, Arc<Textura>)>;
+
+fn aligerar(textura: &mut Arc<Textura>, ligeras: &mut Ligeras) {
+    let (_, ligera) = ligeras
+        .entry(Arc::as_ptr(textura))
+        .or_insert_with(|| (Arc::clone(textura), Arc::new(textura.sin_pixeles())));
+    *textura = Arc::clone(ligera);
+}
+
+/// Sube las texturas de unas partículas y sus hijas y suelta sus píxeles de la memoria.
+fn subir_y_aligerar(
+    gpu: &Gpu,
+    d: &mut Definicion,
+    vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
+    ligeras: &mut Ligeras,
+) {
+    let t = &mut d.material.textura;
+    let vista = vistas
+        .entry(Arc::as_ptr(t))
+        .or_insert_with(|| gpu.subir_imagenes(t))
+        .clone();
+    aligerar(t, ligeras);
+    vistas.insert(Arc::as_ptr(t), vista);
+    for h in &mut d.hijos {
+        subir_y_aligerar(gpu, &mut h.definicion, vistas, ligeras);
+    }
+}
+
+/// Suelta de la memoria los píxeles que ya tiene la GPU. Las capas de texto se quedan los suyos:
+/// se vuelven a montar cada vez que un guion cambia el texto.
+fn aligerar_capas(capas: &mut [Capa], ligeras: &mut Ligeras) {
+    for c in capas.iter_mut().filter(|c| c.texto.is_none()) {
+        aligerar(&mut c.textura, ligeras);
+        for paso in c.efectos.iter_mut().flat_map(|e| &mut e.pases) {
+            let Paso::Shader(pase) = paso else { continue };
+            for origen in pase.texturas.values_mut() {
+                if let Origen::Archivo(t) = origen {
+                    aligerar(t, ligeras);
+                }
+            }
+        }
+    }
+}
+
 /// Una escena ya subida a la GPU.
 pub struct EscenaGpu {
     pub escena: Escena,
@@ -887,7 +934,7 @@ pub struct EscenaGpu {
 }
 
 impl EscenaGpu {
-    pub fn subir(gpu: &Gpu, escena: Escena) -> Self {
+    pub fn subir(gpu: &Gpu, mut escena: Escena) -> Self {
         let mut vistas: HashMap<*const Textura, Vec<wgpu::TextureView>> = HashMap::new();
         let orden = orden_de_capas(&escena.capas);
         let usadas: BTreeSet<i64> = escena.capas.iter().flat_map(dependencias).collect();
@@ -905,6 +952,10 @@ impl EscenaGpu {
             capas[i] = Some(g);
         }
         let capas = capas.into_iter().flatten().collect();
+        let mut ligeras = Ligeras::new();
+        for p in &mut escena.particulas {
+            subir_y_aligerar(gpu, &mut p.definicion, &mut vistas, &mut ligeras);
+        }
         let particulas = escena
             .particulas
             .iter()
@@ -925,6 +976,7 @@ impl EscenaGpu {
                 )
             })
             .collect();
+        aligerar_capas(&mut escena.capas, &mut ligeras);
         let guiones = Guiones::nuevos(&escena);
         if let Some(g) = &guiones {
             for aviso in &g.avisos {

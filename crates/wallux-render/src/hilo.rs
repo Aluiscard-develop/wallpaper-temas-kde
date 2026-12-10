@@ -401,6 +401,9 @@ fn preparar(
     let volumen = pedido.volumen as f32 / 100.0;
     let sonidos = Sonidos::nuevos(&fuente, &escena.sonidos, volumen);
     let escena = EscenaGpu::subir(g, escena);
+    // Termina las subidas ya: así wgpu suelta sus copias intermedias y la escena anterior.
+    g.cola.submit([]);
+    let _ = g.dispositivo.poll(wgpu::PollType::wait_indefinitely());
     let lienzo = Lienzo::nuevo(g, pedido.tam);
     Ok((escena, lienzo, sonidos))
 }

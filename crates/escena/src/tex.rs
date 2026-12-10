@@ -145,6 +145,24 @@ impl Textura {
         }
     }
 
+    /// La misma textura sin sus píxeles, para cuando ya están en la GPU.
+    #[must_use]
+    pub fn sin_pixeles(&self) -> Self {
+        Self {
+            formato: self.formato,
+            banderas: self.banderas,
+            ancho: self.ancho,
+            alto: self.alto,
+            ancho_imagen: self.ancho_imagen,
+            alto_imagen: self.alto_imagen,
+            rgba: Vec::new(),
+            otras_imagenes: Vec::new(),
+            fotogramas: self.fotogramas.clone(),
+            bloques: None,
+            video: self.video.as_ref().map(|_| std::sync::Arc::default()),
+        }
+    }
+
     /// Parte de la textura que ocupa la imagen, en coordenadas UV.
     pub fn escala_uv(&self) -> [f32; 2] {
         #[allow(clippy::cast_precision_loss)] // tamaños de textura, muy por debajo de 2^24
