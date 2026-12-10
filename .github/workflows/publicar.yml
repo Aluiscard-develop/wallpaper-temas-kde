@@ -1,0 +1,108 @@
+# Release de Wallux. Al subir una etiqueta vX.Y.Z (igual a la versión de Cargo.toml) compila los
+# tres programas, arma wallux-X.Y.Z-x86_64-linux.tar.gz, prueba que instalar.sh lo instala sin
+# Rust y crea la Release como BORRADOR con las notas de CHANGELOG.md: nada sale público hasta que
+# alguien la publica a mano en GitHub. Con workflow_dispatch solo compila y prueba el archivo.
+name: Publicar
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfontconfig-dev libxkbcommon-dev \
+            libpipewire-0.3-dev clang >/dev/null
+      - name: Rust estable
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Versión
+        id: version
+        env:
+          TIPO: ${{ github.ref_type }}
+          REF: ${{ github.ref_name }}
+        run: |
+          ver=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.name == "wallux") | .version')
+          if [ "$TIPO" = tag ] && [ "$REF" != "v$ver" ]; then
+            echo "La etiqueta $REF no coincide con la versión de Cargo.toml ($ver)." >&2
+            exit 1
+          fi
+          if ! grep -q "^## \[$ver\]" CHANGELOG.md; then
+            echo "CHANGELOG.md no tiene la sección [$ver]." >&2
+            exit 1
+          fi
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+      - name: Compilar
+        run: cargo build --release --locked --workspace --bins
+      - name: Armar el archivo
+        env:
+          VER: ${{ steps.version.outputs.ver }}
+        run: |
+          dir="wallux-$VER"
+          mkdir -p "$dir/bin" "$dir/media"
+          for p in wallux wallux-ventana wallux-render; do
+            install -m 755 "target/release/$p" "$dir/bin/$p"
+          done
+          cp -r empaquetado systemd "$dir/"
+          rm -rf "$dir/empaquetado/aur" "$dir/empaquetado/plasma/prueba"
+          cp media/icono.svg "$dir/media/"
+          cp LICENSE README.md README.en.md CHANGELOG.md SECURITY.md "$dir/"
+          tar -czf "$dir-x86_64-linux.tar.gz" "$dir"
+          sha256sum "$dir-x86_64-linux.tar.gz" > "$dir-x86_64-linux.tar.gz.sha256"
+          {
+            echo "### wallux-$VER-x86_64-linux.tar.gz"
+            echo '```'
+            tar -tzf "$dir-x86_64-linux.tar.gz" | head -40
+            du -h "$dir-x86_64-linux.tar.gz"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Probar el archivo (instalar sin Rust en un HOME vacío)
+        env:
+          VER: ${{ steps.version.outputs.ver }}
+        run: |
+          prueba=$(mktemp -d)
+          tar -xzf "wallux-$VER-x86_64-linux.tar.gz" -C "$prueba"
+          export HOME="$prueba/casa" XDG_DATA_HOME="" XDG_CONFIG_HOME=""
+          mkdir -p "$HOME"
+          # Sin cargo en el PATH: el script tiene que usar los binarios del archivo.
+          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v cargo | paste -sd:)
+          sh "$prueba/wallux-$VER/empaquetado/instalar.sh"
+          "$HOME/.local/bin/wallux" --version | grep -F "$VER"
+          test -x "$HOME/.local/bin/wallux-ventana"
+          test -x "$HOME/.local/bin/wallux-render"
+          test -f "$HOME/.local/share/applications/wallux-ventana.desktop"
+          test -f "$HOME/.config/systemd/user/wallux.service"
+          test -d "$HOME/.local/share/plasma/wallpapers/com.github.aluiscard.wallux"
+      - name: Release en borrador
+        if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.version.outputs.ver }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          awk -v v="$VER" '
+            $0 ~ "^## \\[" v "\\]" { dentro = 1; next }
+            dentro && /^## \[/ { exit }
+            dentro && /^\[[^]]*\]: / { next }
+            dentro { print }
+          ' CHANGELOG.md > notas.md
+          gh release create "$TAG" --draft --verify-tag --title "Wallux $VER" --notes-file notas.md \
+            "wallux-$VER-x86_64-linux.tar.gz" "wallux-$VER-x86_64-linux.tar.gz.sha256"
