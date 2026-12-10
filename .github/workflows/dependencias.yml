@@ -1,0 +1,33 @@
+# Revisión de las dependencias de Rust con cargo-deny (deny.toml): fallos de seguridad publicados
+# en RustSec y crates de orígenes que no son crates.io. Va aparte de CI para no frenar la promoción
+# a main; los lunes corre sola porque los avisos nuevos salen aunque no cambie el código.
+name: Dependencias
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+  schedule:
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencias-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Avisos de seguridad y orígenes
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories bans sources
