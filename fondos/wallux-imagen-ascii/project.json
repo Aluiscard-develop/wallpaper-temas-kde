@@ -1,0 +1,121 @@
+{
+  "title": "Wallux Imagen ASCII",
+  "description": "Convierte tu imagen en arte ASCII a color con barrido, fallos y un reloj grande. Sin imagen muestra una escena nocturna. Original de Wallux.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.gif",
+  "tags": [
+    "Abstract",
+    "Retro"
+  ],
+  "contentrating": "Everyone",
+  "general": {
+    "properties": {
+      "imagen": {
+        "order": 0,
+        "text": "Imagen (vacío = escena nocturna)",
+        "type": "file",
+        "fileType": "image",
+        "value": ""
+      },
+      "tamano": {
+        "order": 1,
+        "text": "Tamaño de letra",
+        "type": "slider",
+        "min": 5,
+        "max": 24,
+        "value": 10,
+        "editable": true
+      },
+      "glifos": {
+        "order": 2,
+        "text": "Caracteres",
+        "type": "combo",
+        "value": "ascii",
+        "options": [
+          {
+            "label": "ASCII",
+            "value": "ascii"
+          },
+          {
+            "label": "Bloques",
+            "value": "bloques"
+          },
+          {
+            "label": "Puntos",
+            "value": "puntos"
+          }
+        ]
+      },
+      "color": {
+        "order": 3,
+        "text": "Colores de la imagen",
+        "type": "bool",
+        "value": true
+      },
+      "tono": {
+        "order": 4,
+        "text": "Tono (si no usa colores)",
+        "type": "color",
+        "value": "0.79 0.72 1"
+      },
+      "contraste": {
+        "order": 5,
+        "text": "Contraste (%)",
+        "type": "slider",
+        "min": 50,
+        "max": 250,
+        "value": 100,
+        "editable": true
+      },
+      "barrido": {
+        "order": 7,
+        "text": "Barrido de escaneo",
+        "type": "bool",
+        "value": true
+      },
+      "glitch": {
+        "order": 8,
+        "text": "Fallos (glitch)",
+        "type": "bool",
+        "value": true
+      },
+      "reloj": {
+        "order": 9,
+        "text": "Reloj",
+        "type": "bool",
+        "value": true
+      },
+      "segundos": {
+        "order": 10,
+        "text": "Segundos",
+        "type": "bool",
+        "value": false
+      },
+      "formato24": {
+        "order": 11,
+        "text": "Formato 24 h",
+        "type": "bool",
+        "value": true
+      },
+      "fps": {
+        "order": 12,
+        "text": "Cuadros por segundo",
+        "type": "slider",
+        "min": 10,
+        "max": 60,
+        "value": 30,
+        "editable": true
+      },
+      "celdas": {
+        "order": 6,
+        "text": "Fondo de celdas (%)",
+        "type": "slider",
+        "min": 0,
+        "max": 80,
+        "value": 30,
+        "editable": true
+      }
+    }
+  }
+}

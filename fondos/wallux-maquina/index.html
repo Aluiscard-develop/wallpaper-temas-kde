@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Wallux Máquina</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<script>
+"use strict";
+// Wallux Máquina: doce viñetas de un manual de máquinas imposible, en tinta
+// negra, papel y un color de acento: engranajes, cintas, agujas, un visor de
+// letras que voltea, un radar... con fallos (glitch) de vez en cuando.
+// Un único archivo, sin subrecursos.
+
+const conf = {
+  paleta: "naranja",   // naranja | cian | rojo | noche
+  texto: "ワルックス",  // lo que muestra el visor de letras, letra a letra
+  glitch: true,
+  reloj: true,
+  fps: 30,
+};
+for (const [k, v] of new URLSearchParams(location.search)) {
+  if (!(k in conf)) continue;
+  conf[k] = typeof conf[k] === "number" ? Number(v) : typeof conf[k] === "boolean" ? v !== "0" && v !== "false" : v;
+}
+const PALETAS = {
+  //       papel      tinta      acento     acento 2   trama
+  naranja: ["#f3efe6", "#121212", "#ff6a13", "#1e8a5a", "#d8d2c4"],
+  cian:    ["#eef4f4", "#0e1418", "#14b8c9", "#ff4a6a", "#cfdcdc"],
+  rojo:    ["#f6eeea", "#140c0c", "#e3262d", "#2a5ad8", "#ddd0ca"],
+  noche:   ["#14141a", "#e9e6df", "#ff8a2a", "#5fd0a0", "#2a2a33"],
+};
+let P = PALETAS.naranja;
+
+const lienzo = document.getElementById("lienzo");
+const ctx = lienzo.getContext("2d");
+const copia = document.createElement("canvas");
+let W, H, dpr, celda, ox, oy, barra;
+
+// [col, fila, ancho, alto, dibujo, rótulo]
+const VINETAS = [
+  [0, 0, 2, 2, "radar", "Scanner"], [2, 0, 1, 1, "engranaje", "Gear Train"], [3, 0, 2, 1, "cinta", "Rotor Loader"],
+  [5, 0, 1, 1, "aguja", "Pressure"], [2, 1, 1, 1, "visor", "Flip Display"], [3, 1, 1, 1, "cabezal", "Print Head"],
+  [4, 1, 1, 1, "ciguenal", "Hand Crank"], [5, 1, 1, 1, "ventilador", "Cooling"], [0, 2, 1, 1, "leds", "Matrix"],
+  [1, 2, 2, 1, "barras", "Levels"], [3, 2, 1, 1, "contador", "Counter"], [4, 2, 2, 1, "onda", "Signal"],
+];
+const etiquetas = VINETAS.map(() => ({ valor: Math.random() * 40, obj: Math.random() * 40 }));
+
+function medir() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  W = lienzo.width = copia.width = Math.floor(innerWidth * dpr);
+  H = lienzo.height = copia.height = Math.floor(innerHeight * dpr);
+  barra = Math.round(H * 0.035);
+  celda = Math.min(W / 6, (H - barra) / 3);
+  ox = (W - celda * 6) / 2; oy = (H - barra - celda * 3) / 2;
+}
+addEventListener("resize", medir);
+
+// ---------- utilidades de tinta ----------
+const L = () => Math.max(1.5, celda * 0.008); // grosor base de línea
+function linea(w = 1) { ctx.lineWidth = L() * w; ctx.strokeStyle = P[1]; }
+function circ(x, y, r, relleno, trazo = true) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); if (relleno) { ctx.fillStyle = relleno; ctx.fill(); } if (trazo) ctx.stroke(); }
+function rect(x, y, w, h, relleno, trazo = true) { if (relleno) { ctx.fillStyle = relleno; ctx.fillRect(x, y, w, h); } if (trazo) ctx.strokeRect(x, y, w, h); }
+function texto(s, x, y, tam, color = P[1], alin = "left", peso = "600") {
+  ctx.font = `${peso} ${tam}px "DejaVu Sans Mono", "Noto Sans Mono", "Noto Sans CJK JP", monospace`;
+  ctx.fillStyle = color; ctx.textAlign = alin; ctx.textBaseline = "middle"; ctx.fillText(s, x, y);
+}
+function trama(x, y, w, h, paso) { // rayado de sombra estilo manga
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); ctx.strokeStyle = P[1]; ctx.lineWidth = L() * 0.5;
+  ctx.beginPath(); for (let i = -h; i < w; i += paso) { ctx.moveTo(x + i, y + h); ctx.lineTo(x + i + h, y); } ctx.stroke(); ctx.restore();
+}
+function engr(x, y, r, dientes, ang, relleno) {
+  ctx.beginPath();
+  for (let i = 0; i < dientes * 2; i++) {
+    const a0 = ang + i / (dientes * 2) * Math.PI * 2, a1 = ang + (i + 1) / (dientes * 2) * Math.PI * 2;
+    const rr = i % 2 ? r * 0.86 : r;
+    ctx.lineTo(x + Math.cos(a0) * rr, y + Math.sin(a0) * rr); ctx.lineTo(x + Math.cos(a1) * rr, y + Math.sin(a1) * rr);
+  }
+  ctx.closePath(); ctx.fillStyle = relleno; ctx.fill(); ctx.stroke();
+  circ(x, y, r * 0.55, P[0]); circ(x, y, r * 0.15, P[1]);
+  for (let k = 0; k < 4; k++) { const a = ang + k * Math.PI / 2; ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r * 0.15, y + Math.sin(a) * r * 0.15); ctx.lineTo(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55); ctx.stroke(); }
+}
+
+// ---------- dibujos (coordenadas locales de la viñeta) ----------
+const KANA = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん";
+const D = {
+  radar(w, h, t) {
+    const cx = w / 2, cy = h * 0.52, r = Math.min(w, h) * 0.38;
+    linea(1.5); circ(cx, cy, r * 1.08, P[4]); circ(cx, cy, r, P[0]);
+    linea(0.6); for (const f of [0.33, 0.66]) circ(cx, cy, r * f, null);
+    ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
+    const a = t * 1.4;
+    ctx.save(); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a - 0.7, a); ctx.closePath();
+    ctx.globalAlpha = 0.35; ctx.fillStyle = P[2]; ctx.fill(); ctx.restore();
+    linea(1.4); ctx.strokeStyle = P[2]; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); ctx.stroke();
+    for (let i = 0; i < 6; i++) { // ecos que se encienden al pasar el barrido
+      const ea = i * 1.7 + 0.4, er = r * (0.25 + (i * 0.13) % 0.7);
+      const edad = ((a - ea) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      if (edad < 2.5) { ctx.globalAlpha = 1 - edad / 2.5; circ(cx + Math.cos(ea) * er, cy + Math.sin(ea) * er, r * 0.035, P[2], false); ctx.globalAlpha = 1; }
+    }
+    // marco de remaches y tubos
+    linea(1); for (let i = 0; i < 16; i++) { const b = i / 16 * Math.PI * 2; circ(cx + Math.cos(b) * r * 1.04, cy + Math.sin(b) * r * 1.04, r * 0.018, P[1], false); }
+    rect(w * 0.06, h * 0.86, w * 0.3, h * 0.07, P[1]); texto("TARGET " + String(Math.floor(t * 7) % 100).padStart(2, "0"), w * 0.21, h * 0.895, h * 0.035, P[0], "center");
+  },
+  engranaje(w, h, t) {
+    linea(1);
+    const r = Math.min(w, h) * 0.3;
+    engr(w * 0.38, h * 0.56, r, 14, t * 0.6, P[4]);
+    engr(w * 0.38 + r * 1.45, h * 0.56 - r * 0.95, r * 0.6, 9, -t * 0.6 * 14 / 9 + 0.2, P[2]);
+    ctx.save(); ctx.translate(w * 0.38, h * 0.56); ctx.rotate(t * 0.6);
+    for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); texto(KANA[(i * 5) % KANA.length], 0, -r * 0.36, r * 0.16, P[1], "center"); }
+    ctx.restore();
+  },
+  cinta(w, h, t) {
+    linea(1);
+    const r = h * 0.28, y = h * 0.5, x1 = w * 0.22, x2 = w * 0.78;
+    rect(w * 0.08, h * 0.15, w * 0.84, h * 0.7, P[4]);
+    // cinta entre carretes
+    ctx.fillStyle = P[1]; ctx.fillRect(x1, y + r * 0.85, x2 - x1, r * 0.12);
+    for (const [x, s] of [[x1, 1], [x2, 1.3]]) {
+      circ(x, y, r, P[0]); circ(x, y, r * (0.55 + 0.25 * Math.sin(t * 0.2 * s)), P[1]);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(t * 2 * s);
+      for (let k = 0; k < 3; k++) { ctx.rotate(Math.PI * 2 / 3); ctx.beginPath(); ctx.arc(0, -r * 0.28, r * 0.13, 0, 7); ctx.fillStyle = P[0]; ctx.fill(); }
+      ctx.restore(); circ(x, y, r * 0.1, P[2]);
+    }
+    // ventana con letras que pasan
+    rect(w * 0.4, h * 0.3, w * 0.2, h * 0.4, P[0]);
+    ctx.save(); ctx.beginPath(); ctx.rect(w * 0.4, h * 0.3, w * 0.2, h * 0.4); ctx.clip();
+    const paso = w * 0.1, des = (t * paso * 1.5) % paso;
+    for (let i = -1; i < 4; i++) texto(KANA[(Math.floor(t * 1.5) + i) % KANA.length], w * 0.4 + i * paso + des, h * 0.5, h * 0.22, P[1], "center", "700");
+    ctx.restore();
+  },
+  aguja(w, h, t) {
+    const cx = w / 2, cy = h * 0.62, r = Math.min(w, h) * 0.38;
+    linea(1.2); ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, 0); ctx.closePath(); ctx.fillStyle = P[0]; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.82, Math.PI * 1.75, Math.PI * 2); ctx.lineWidth = r * 0.1; ctx.strokeStyle = P[2]; ctx.stroke();
+    linea(0.7);
+    for (let i = 0; i <= 10; i++) { const a = Math.PI + i / 10 * Math.PI; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9); ctx.lineTo(cx + Math.cos(a) * r * (i % 5 ? 0.82 : 0.74), cy + Math.sin(a) * r * (i % 5 ? 0.82 : 0.74)); ctx.stroke(); }
+    const v = 0.5 + 0.3 * Math.sin(t * 0.9) + 0.12 * Math.sin(t * 5.3);
+    const a = Math.PI + v * Math.PI;
+    linea(2); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r * 0.85, cy + Math.sin(a) * r * 0.85); ctx.stroke();
+    linea(1); circ(cx, cy, r * 0.08, P[1]);
+    texto(`${(v * 10).toFixed(1)} bar`, cx, cy + r * 0.25, r * 0.16);
+  },
+  visor(w, h, t) {
+    const txt = [...(conf.texto || "WALLUX")];
+    const per = 1.6, i = Math.floor(t / per), f = (t % per) / per;
+    const ahora = txt[i % txt.length], antes = txt[(i + txt.length - 1) % txt.length];
+    const x = w * 0.2, y = h * 0.16, bw = w * 0.6, bh = h * 0.58;
+    linea(1.2); rect(x - w * 0.05, y - h * 0.04, bw + w * 0.1, bh + h * 0.08, P[1]);
+    rect(x, y, bw, bh, P[0], false);
+    const tam = bh * 0.8;
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, bw, bh / 2); ctx.clip(); texto(ahora, x + bw / 2, y + bh / 2, tam, P[1], "center", "700"); ctx.restore();
+    if (f < 0.15) { // la hoja de arriba cae y tapa la mitad de abajo
+      const k = f / 0.15;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y + bh / 2, bw, bh / 2); ctx.clip(); texto(antes, x + bw / 2, y + bh / 2, tam, P[1], "center", "700"); ctx.restore();
+      ctx.save(); ctx.translate(0, y + bh / 2); ctx.scale(1, Math.cos(k * Math.PI)); ctx.translate(0, -(y + bh / 2));
+      ctx.fillStyle = P[0]; ctx.fillRect(x, y, bw, bh / 2);
+      ctx.beginPath(); ctx.rect(x, y, bw, bh / 2); ctx.clip(); texto(k < 0.5 ? antes : ahora, x + bw / 2, y + bh / 2, tam, P[1], "center", "700");
+      ctx.restore();
+    } else { ctx.save(); ctx.beginPath(); ctx.rect(x, y + bh / 2, bw, bh / 2); ctx.clip(); texto(ahora, x + bw / 2, y + bh / 2, tam, P[1], "center", "700"); ctx.restore(); }
+    linea(1); ctx.beginPath(); ctx.moveTo(x, y + bh / 2); ctx.lineTo(x + bw, y + bh / 2); ctx.stroke();
+    rect(x + bw * 0.1, y + bh + h * 0.06, bw * 0.8, h * 0.04, P[2]);
+  },
+  cabezal(w, h, t) {
+    linea(1);
+    const y = h * 0.45, x0 = w * 0.1, x1 = w * 0.9;
+    rect(x0, y - h * 0.03, x1 - x0, h * 0.06, P[4]);
+    const f = (Math.sin(t * 1.3) + 1) / 2, x = x0 + (x1 - x0 - w * 0.2) * f;
+    rect(x, y - h * 0.15, w * 0.2, h * 0.3, P[0]); trama(x, y - h * 0.15, w * 0.2, h * 0.08, L() * 4);
+    rect(x + w * 0.08, y + h * 0.15, w * 0.04, h * 0.06, P[1]);
+    // papel con los puntos "impresos"
+    rect(x0, h * 0.7, x1 - x0, h * 0.2, P[0]);
+    for (let i = 0; i < 24; i++) {
+      const px = x0 + (i + 0.5) / 24 * (x1 - x0);
+      if (((i * 7 + Math.floor(t * 0.5)) % 5) < 3) circ(px, h * 0.8 + Math.sin(i) * h * 0.04, L() * 1.3, i % 4 ? P[1] : P[2], false);
+    }
+  },
+  ciguenal(w, h, t) {
+    linea(1);
+    const cx = w * 0.32, cy = h * 0.55, r = Math.min(w, h) * 0.17, a = t * 2;
+    circ(cx, cy, r * 1.5, P[4]);
+    const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+    const bx = cx + r * 3.2 + Math.cos(a) * r * 0.5; // pistón horizontal
+    rect(cx + r * 2.6, cy - r * 0.6, r * 2, r * 1.2, P[0]);
+    rect(bx, cy - r * 0.5, r * 0.6, r, P[2]);
+    linea(2.2); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, cy); ctx.stroke();
+    linea(1); circ(cx, cy, r * 0.25, P[1]); circ(px, py, r * 0.18, P[0]);
+    // manivela
+    linea(2); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a + Math.PI) * r * 1.3, cy + Math.sin(a + Math.PI) * r * 1.3); ctx.stroke();
+    linea(1); circ(cx + Math.cos(a + Math.PI) * r * 1.3, cy + Math.sin(a + Math.PI) * r * 1.3, r * 0.2, P[2]);
+  },
+  ventilador(w, h, t) {
+    linea(1);
+    const cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.36;
+    rect(cx - r * 1.1, cy - r * 1.1, r * 2.2, r * 2.2, P[4]);
+    circ(cx, cy, r, P[0]);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 6);
+    for (let k = 0; k < 5; k++) {
+      ctx.rotate(Math.PI * 2 / 5);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(r * 0.6, -r * 0.35, r * 0.9, 0); ctx.quadraticCurveTo(r * 0.5, r * 0.1, 0, 0);
+      ctx.fillStyle = k % 2 ? P[1] : P[2]; ctx.fill(); ctx.stroke();
+    }
+    ctx.restore(); circ(cx, cy, r * 0.14, P[0]);
+    linea(0.5); for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(cx - r, cy + i * r * 0.28); ctx.lineTo(cx + r, cy + i * r * 0.28); ctx.stroke(); }
+  },
+  leds(w, h, t) {
+    const n = 7, m = 12, x0 = w * 0.08, y0 = h * 0.18, s = Math.min((w * 0.84) / m, (h * 0.6) / n);
+    linea(1); rect(x0 - s * 0.3, y0 - s * 0.3, s * m + s * 0.6, s * n + s * 0.6, P[1]);
+    const des = Math.floor(t * 6);
+    for (let y = 0; y < n; y++) for (let x = 0; x < m; x++) {
+      const on = Math.sin((x + des) * 0.9 + y * 1.3) + Math.sin((x + des) * 0.37 - y) > 0.6;
+      circ(x0 + (x + 0.5) * s, y0 + (y + 0.5) * s, s * 0.32, on ? P[2] : P[4], false);
+    }
+  },
+  barras(w, h, t) {
+    linea(1);
+    const n = 16, x0 = w * 0.06, bw = (w * 0.88) / n;
+    for (let i = 0; i < n; i++) {
+      const v = 0.15 + 0.85 * Math.abs(Math.sin(t * (1.1 + i * 0.13) + i * 0.7) * Math.cos(t * 0.7 + i));
+      const bh = h * 0.6 * v;
+      rect(x0 + i * bw + bw * 0.15, h * 0.82 - bh, bw * 0.7, bh, i % 5 === 0 ? P[2] : P[1], false);
+    }
+    linea(1); ctx.beginPath(); ctx.moveTo(x0, h * 0.82); ctx.lineTo(w * 0.94, h * 0.82); ctx.stroke();
+    for (let i = 0; i < 5; i++) texto(`${i * 25}`, x0 + i * (w * 0.88) / 4, h * 0.9, h * 0.05, P[1], "center", "400");
+  },
+  contador(w, h, t) {
+    const n = Math.floor(t * 13.7) % 100000;
+    const s = String(n).padStart(5, "0");
+    linea(1); rect(w * 0.08, h * 0.32, w * 0.84, h * 0.36, P[1]);
+    for (let i = 0; i < 5; i++) {
+      rect(w * 0.12 + i * w * 0.156, h * 0.36, w * 0.14, h * 0.28, i === 4 ? P[2] : P[0], false);
+      texto(s[i], w * 0.19 + i * w * 0.156, h * 0.5, h * 0.22, P[1], "center", "700");
+    }
+    texto("UNITS", w * 0.5, h * 0.78, h * 0.06);
+  },
+  onda(w, h, t) {
+    linea(0.5);
+    for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.moveTo(w * i / 8, h * 0.12); ctx.lineTo(w * i / 8, h * 0.88); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+    for (const [col, fase, amp, grosor] of [[P[2], 0, 0.28, 2], [P[1], 1.7, 0.18, 1.2]]) {
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 3) {
+        const u = x / w;
+        const y = h / 2 + h * amp * Math.sin(u * 14 + t * 3 + fase) * Math.sin(u * 3.1 - t * 0.7 + fase) * (0.6 + 0.4 * Math.sin(t * 1.3));
+        x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.lineWidth = L() * grosor; ctx.strokeStyle = col; ctx.stroke();
+    }
+  },
+};
+
+// ---------- composición ----------
+function pintar(t) {
+  ctx.fillStyle = conf.paleta === "noche" ? "#050508" : P[1]; ctx.fillRect(0, 0, W, H);
+  const m = celda * 0.03;
+  VINETAS.forEach(([c, f, an, al, dib, rot], i) => {
+    const x = ox + c * celda + m, y = oy + f * celda + m, w = an * celda - m * 2, h = al * celda - m * 2;
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = P[0]; ctx.fillRect(0, 0, w, h);
+    ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
+    D[dib](w, h, t + i * 0.37);
+    ctx.restore();
+    ctx.save(); ctx.translate(x, y);
+    linea(2); ctx.strokeRect(0, 0, w, h);
+    texto(String(i + 1).padStart(2, "0"), celda * 0.03, celda * 0.06, celda * 0.07, P[1], "left", "400");
+    texto(rot, w - celda * 0.03, h - celda * 0.05, celda * 0.05, P[1], "right", "700");
+    // etiqueta de porcentaje que se mueve sola
+    const e = etiquetas[i]; if (Math.random() < 0.01) e.obj = Math.random() * 40;
+    e.valor += (e.obj - e.valor) * 0.05;
+    const tx = w * 0.12, ty = celda * 0.035, tw = celda * 0.26, th = celda * 0.06;
+    linea(1); rect(tx + w * 0.05, ty, tw, th, P[0]);
+    texto(`${e.valor.toFixed(4)}%`, tx + w * 0.05 + tw / 2, ty + th / 2, th * 0.7, P[1], "center", "400");
+    ctx.restore();
+  });
+  // barra de estado
+  const by = H - barra;
+  ctx.fillStyle = P[1]; ctx.fillRect(0, by, W, barra);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, by, W, barra); ctx.clip();
+  const d = new Date();
+  const hora = conf.reloj ? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}` : "";
+  const msj = `STATUS ▸ CONNECTED ▸ ${hora} ▸ ROTOR ${(t * 31 % 360).toFixed(0)}° ▸ ${conf.texto} ▸ TEMP ${(40 + 6 * Math.sin(t * 0.3)).toFixed(1)}°C ▸ `;
+  ctx.font = `600 ${barra * 0.55}px "DejaVu Sans Mono", "Noto Sans CJK JP", monospace`;
+  const ancho = ctx.measureText(msj).width;
+  const des = (t * barra * 2) % ancho;
+  for (let x = -des; x < W; x += ancho) texto(msj, x, by + barra / 2, barra * 0.55, P[2]);
+  ctx.restore();
+}
+
+// ---------- fallos ----------
+let glitchHasta = 0;
+function glitch(t) {
+  if (!conf.glitch) return;
+  if (t > glitchHasta + 3 && Math.random() < 0.004) glitchHasta = t + 0.15 + Math.random() * 0.35;
+  if (t > glitchHasta) return;
+  const c = copia.getContext("2d");
+  c.drawImage(lienzo, 0, 0);
+  for (let i = 0; i < 8; i++) {
+    const y = Math.random() * H, h = H * (0.01 + Math.random() * 0.08), d = (Math.random() - 0.5) * W * 0.12;
+    ctx.drawImage(copia, 0, y, W, h, d, y, W, h);
+  }
+  ctx.save(); ctx.globalCompositeOperation = "difference"; ctx.globalAlpha = 0.5;
+  ctx.drawImage(copia, W * 0.006, 0); ctx.restore();
+  // un bloque de ruido tipo código QR
+  const qx = Math.random() * W, qy = Math.random() * H, qs = celda * 0.02;
+  for (let y = 0; y < 14; y++) for (let x = 0; x < 14; x++) if (Math.random() < 0.5) { ctx.fillStyle = P[1]; ctx.fillRect(qx + x * qs, qy + y * qs, qs, qs); }
+}
+
+let tiempo = 0, ultimo = performance.now(), acum = 0;
+function cuadro(ahora) {
+  requestAnimationFrame(cuadro);
+  const dt = Math.min(0.1, (ahora - ultimo) / 1000); ultimo = ahora; acum += dt;
+  if (acum < 1 / Math.max(5, conf.fps)) return;
+  tiempo += acum; acum = 0;
+  pintar(tiempo);
+  glitch(tiempo);
+}
+
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    if (p.paleta) { conf.paleta = p.paleta.value; }
+    if (p.texto) conf.texto = p.texto.value || "WALLUX";
+    for (const k of ["glitch", "reloj"]) if (p[k]) conf[k] = !!p[k].value;
+    if (p.fps) conf.fps = Number(p.fps.value);
+    P = PALETAS[conf.paleta] ?? PALETAS.naranja;
+    medir();
+  },
+};
+
+P = PALETAS[conf.paleta] ?? PALETAS.naranja;
+medir();
+requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>

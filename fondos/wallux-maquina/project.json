@@ -1,0 +1,20 @@
+{
+  "title": "Wallux Máquina",
+  "description": "Doce viñetas de un manual de máquinas imposible en tinta, papel y un color de acento: engranajes, cintas, agujas, radar, visor de letras que voltea y fallos de vez en cuando. Original de Wallux.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.gif",
+  "tags": ["Abstract", "Technology"],
+  "contentrating": "Everyone",
+  "general": {
+    "properties": {
+      "paleta": { "order": 0, "text": "Colores", "type": "combo", "value": "naranja", "options": [
+        { "label": "Naranja", "value": "naranja" }, { "label": "Cian", "value": "cian" },
+        { "label": "Rojo", "value": "rojo" }, { "label": "Noche", "value": "noche" } ] },
+      "texto": { "order": 1, "text": "Texto del visor", "type": "textinput", "value": "ワルックス" },
+      "glitch": { "order": 2, "text": "Fallos (glitch)", "type": "bool", "value": true },
+      "reloj": { "order": 3, "text": "Hora en la barra", "type": "bool", "value": true },
+      "fps": { "order": 4, "text": "Cuadros por segundo", "type": "slider", "min": 10, "max": 60, "value": 30, "editable": true }
+    }
+  }
+}

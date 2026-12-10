@@ -91,11 +91,19 @@ wallux restaurar
 
 ## Fondos incluidos
 
-`fondos/wallux-ascii/`: fondo web animado hecho de caracteres (flujo de humo, planeta con anillo,
-lluvia de símbolos u ondas), con reloj opcional y ondas al mover el ratón. Es un único
-`index.html` sin subrecursos. Se agrega con `wallux agregar fondos/wallux-ascii` o «Agregar fondo…»;
-en Wallpaper Engine se abre con «Abrir desde archivo» y sus opciones salen en las propiedades.
-En un navegador se prueba con `index.html?modo=planeta&paleta=hielo`.
+Fondos web originales en `fondos/`, cada uno un único `index.html` sin subrecursos (no depende de
+`file://`). Se agregan con `wallux agregar fondos/<carpeta>` o «Agregar fondo…»; en Wallpaper Engine
+se abren con «Abrir desde archivo» y sus opciones salen en las propiedades. En un navegador se
+prueban con parámetros, por ejemplo `index.html?paleta=rojo`.
+
+- `wallux-ascii`: caracteres animados (flujo de humo, planeta con anillo, lluvia de símbolos u
+  ondas), reloj opcional y ondas con el ratón.
+- `wallux-ojo-ascii`: un ojo de caracteres que parpadea, mira al cursor y tiene iris en espiral.
+- `wallux-imagen-ascii`: cualquier imagen como ASCII a color, con barrido, fallos y reloj grande.
+  `python3 incrustar.py foto.jpg` mete la imagen dentro del `index.html`.
+- `wallux-grieta`: cortes de luz que abren grietas con una galaxia dentro (solos o arrastrando
+  el ratón).
+- `wallux-maquina`: doce viñetas de máquinas en tinta y un color de acento, con fallos.
 
 ## Problemas frecuentes
 
