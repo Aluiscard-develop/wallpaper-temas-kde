@@ -647,8 +647,14 @@ impl Analizador {
         self.devuelve = devuelve;
         self.ambitos.push(ambito);
         self.escribir(" {\n");
+        let mut vuelve = tipo == "void";
         while !self.comer("}") {
+            vuelve |= self.ver() == "return";
             self.sentencia()?;
+        }
+        // HLSL perdona que falte el `return`.
+        if !vuelve && self.devuelve.tam().is_some() {
+            self.escribir(&format!("return {tipo}(0);\n"));
         }
         self.ambitos.pop();
         self.escribir("}\n");
