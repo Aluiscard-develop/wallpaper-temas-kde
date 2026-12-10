@@ -191,6 +191,39 @@ fn interfaz() {
     i_slint_backend_testing::init_integration_test_with_mock_time();
     recorrido_por_la_ventana();
     selector_con_teclado();
+    en_ingles();
+}
+
+/// Con el sistema en inglés, la ventana sale en inglés: lo de Slint y lo que pone Rust.
+fn en_ingles() {
+    use wallux_ventana::idioma::{self, Idioma};
+    idioma::fijar(Idioma::Ingles);
+    let e = Entorno::nuevo();
+    let (ui, _temporizador) = montar(Opciones {
+        rutas: e.rutas.clone(),
+        shell: e.shell(),
+        miniaturas: false,
+        sistema: Rc::new(SistemaFalso::default()),
+        atajos: Rc::new(AtajosFalsos::default()),
+    })
+    .unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+    ui.show().unwrap();
+    assert_eq!(ui.get_vista_titulo(), "Library");
+    assert_eq!(ui.get_pantallas().row_data(0).unwrap(), "All screens");
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Create")
+            .next()
+            .is_some(),
+        "el botón «Crear» no sale traducido"
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Crear")
+            .next()
+            .is_none()
+    );
+    ui.hide().unwrap();
+    idioma::fijar(Idioma::Espanol);
 }
 
 #[allow(clippy::too_many_lines)] // un recorrido de punta a punta se lee mejor de corrido

@@ -1,0 +1,194 @@
+# Traducción al inglés de la ventana y el selector de Wallux.
+# Los textos originales están en español en ui/*.slint (@tr). Si cambias uno allí, cámbialo aquí.
+msgid ""
+msgstr ""
+"Project-Id-Version: wallux-ventana\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+# --- Pantallas ---------------------------------------------------------------------------
+
+msgid "Encaje"
+msgstr "Scaling"
+
+msgid "Ajustar"
+msgstr "Fit"
+
+msgid "Rellenar (recorta)"
+msgstr "Fill (crop)"
+
+msgid "Estirar"
+msgstr "Stretch"
+
+msgid "{} encaje"
+msgstr "{} scaling"
+
+msgid "Sin sonido"
+msgstr "Mute"
+
+msgid "Volumen"
+msgstr "Volume"
+
+msgid "Pantallas"
+msgstr "Screens"
+
+msgid "{} con el plugin · encaje, FPS, sonido"
+msgstr "{} with the plugin · scaling, FPS, sound"
+
+msgid "Encaje, FPS, sonido"
+msgstr "Scaling, FPS, sound"
+
+msgid "Cómo se ve el fondo en cada monitor. Los cambios se aplican al momento y «Restaurar escritorio» los deshace."
+msgstr "How the wallpaper looks on each monitor. Changes apply right away, and “Restore desktop” undoes them."
+
+msgid "Atajo del selector"
+msgstr "Picker shortcut"
+
+msgid "Sin atajo (p. ej. Meta+F9)"
+msgstr "No shortcut (e.g. Meta+F9)"
+
+msgid "Guardar atajo"
+msgstr "Save shortcut"
+
+msgid "Extender un mismo fondo por todas las pantallas"
+msgstr "Span one wallpaper across all screens"
+
+# --- Biblioteca y tarjetas ---------------------------------------------------------------
+
+msgid "Biblioteca"
+msgstr "Library"
+
+msgid "{n} fondo instalado"
+msgid_plural "{n} fondos instalados"
+msgstr[0] "{n} wallpaper installed"
+msgstr[1] "{n} wallpapers installed"
+
+msgid "En pantalla"
+msgstr "On screen"
+
+msgid "Poner en el escritorio"
+msgstr "Set as wallpaper"
+
+msgid "Quitar de esta playlist"
+msgstr "Remove from this playlist"
+
+msgid "Desinstalar…"
+msgstr "Uninstall…"
+
+msgid "Agregar fondo…"
+msgstr "Add wallpaper…"
+
+msgid "Agregar fondo"
+msgstr "Add wallpaper"
+
+msgid "Abrir el Workshop"
+msgstr "Open the Workshop"
+
+msgid "Buscar por título o id"
+msgstr "Search by title or id"
+
+msgid "Todos"
+msgstr "All"
+
+msgid "Escena"
+msgstr "Scene"
+
+msgid "Vídeo"
+msgstr "Video"
+
+msgid "{} de la playlist"
+msgstr "{} in the playlist"
+
+msgid "{} de {} fondos"
+msgstr "{} of {} wallpapers"
+
+msgid " · nada coincide con el filtro"
+msgstr " · nothing matches the filter"
+
+msgid "Doble clic en un fondo para ponerlo"
+msgstr "Double-click a wallpaper to set it"
+
+msgid "Poner"
+msgstr "Set"
+
+msgid "Añadir a la playlist"
+msgstr "Add to playlist"
+
+msgid "Quitar"
+msgstr "Remove"
+
+msgid "¿Seguro? Desinstalar"
+msgstr "Sure? Uninstall"
+
+msgid "Desinstalar"
+msgstr "Uninstall"
+
+# --- Playlists y rotador -----------------------------------------------------------------
+
+msgid "Nueva playlist"
+msgstr "New playlist"
+
+msgid "Crear"
+msgstr "Create"
+
+msgid "Fondo anterior"
+msgstr "Previous wallpaper"
+
+msgid "Fondo siguiente"
+msgstr "Next wallpaper"
+
+msgid "Detener"
+msgstr "Stop"
+
+msgid "Iniciar rotador"
+msgstr "Start rotator"
+
+msgid "Restaurar escritorio"
+msgstr "Restore desktop"
+
+msgid "Reproduciendo"
+msgstr "Playing"
+
+msgid "Reproducir"
+msgstr "Play"
+
+msgid "Cada fondo dura"
+msgstr "Each wallpaper lasts"
+
+msgid "Aleatorio"
+msgstr "Random"
+
+msgid "Secuencial"
+msgstr "In order"
+
+msgid "Usar el de Wallpaper Engine"
+msgstr "Use Wallpaper Engine's"
+
+msgid "Nuevo nombre"
+msgstr "New name"
+
+msgid "Renombrar"
+msgstr "Rename"
+
+msgid "¿Seguro? Borrar"
+msgstr "Sure? Delete"
+
+msgid "Borrar playlist"
+msgstr "Delete playlist"
+
+# --- Selector ----------------------------------------------------------------------------
+
+msgid "No hay fondos con estos filtros"
+msgstr "No wallpapers match these filters"
+
+msgid "Escribe título o etiqueta; -palabra excluye   ·   Enter: listo   ·   Esc: borrar"
+msgstr "Type a title or tag; -word excludes   ·   Enter: done   ·   Esc: clear"
+
+msgid "← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo   ·   T colores (Mayús+T: claros)"
+msgstr "← → ↑ ↓ choose   ·   Ctrl+↑ ↓ list   ·   Enter: this screen   ·   Shift+Enter: all   ·   Esc: close\n/ search   ·   Tab type   ·   Alt+← → sort   ·   R random   ·   F favorite   ·   Shift+F favorites only   ·   Space details   ·   M mode   ·   T colors (Shift+T: light)"
+
+msgid "Buscar:"
+msgstr "Search:"

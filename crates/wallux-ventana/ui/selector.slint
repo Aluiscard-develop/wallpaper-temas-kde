@@ -69,7 +69,7 @@ export component Selector inherits Window {
     in property <int> actual;
     in property <image> fondo;
     in property <image> carta-grande;
-    in property <string> lista: "Biblioteca";
+    in property <string> lista: @tr("Biblioteca");
     in property <string> pantalla;
     in property <string> mensaje;
     // false: carrusel de tarjetas inclinadas; true: rejilla de miniaturas.
@@ -314,7 +314,7 @@ export component Selector inherits Window {
         x: (root.width - self.width) / 2;
         y: root.pie;
         tamano: 16px;
-        texto: root.cartas.length == 0 ? "No hay fondos con estos filtros"
+        texto: root.cartas.length == 0 ? @tr("No hay fondos con estos filtros")
             : root.cartas[root.actual].titulo + "  ·  " + root.cartas[root.actual].tipo
               + "  ·  " + (root.actual + 1) + " / " + root.cartas.length;
     }
@@ -323,9 +323,8 @@ export component Selector inherits Window {
         y: root.pie + (root.buscando || campo.text != "" ? 96px : 48px);
         tamano: 12px;
         texto: root.mensaje != "" ? root.mensaje
-            : root.buscando ? "Escribe título o etiqueta; -palabra excluye   ·   Enter: listo   ·   Esc: borrar"
-            : "← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n"
-              + "/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo   ·   T colores (Mayús+T: claros)";
+            : root.buscando ? @tr("Escribe título o etiqueta; -palabra excluye   ·   Enter: listo   ·   Esc: borrar")
+            : @tr("← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo   ·   T colores (Mayús+T: claros)");
     }
 
     // El foco del teclado vive en la caja de búsqueda para que el campo, al estar dentro, le
@@ -345,7 +344,7 @@ export component Selector inherits Window {
                 padding-right: 16px;
                 spacing: 8px;
                 Text {
-                    text: "Buscar:";
+                    text: @tr("Buscar:");
                     vertical-alignment: center;
                     color: root.buscando ? #0b0d12 : white;
                     font-size: 14px;

@@ -78,11 +78,11 @@ component TarjetaPantalla inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { text: "Encaje"; vertical-alignment: center; width: 70px; color: Palette.foreground; }
+                Text { text: @tr("Encaje"); vertical-alignment: center; width: 70px; color: Palette.foreground; }
                 ComboBox {
-                    model: ["Ajustar", "Rellenar (recorta)", "Estirar"];
+                    model: [@tr("Ajustar"), @tr("Rellenar (recorta)"), @tr("Estirar")];
                     current-index: root.datos.encaje;
-                    accessible-label: root.datos.titulo + " encaje";
+                    accessible-label: @tr("{} encaje", root.datos.titulo);
                     selected => { root.cambiar(self.current-index, root.datos.fps, root.datos.silencio, root.datos.volumen); }
                 }
             }
@@ -100,11 +100,11 @@ component TarjetaPantalla inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 CheckBox {
-                    text: "Sin sonido";
+                    text: @tr("Sin sonido");
                     checked: root.datos.silencio;
                     toggled => { root.cambiar(root.datos.encaje, root.datos.fps, self.checked, root.datos.volumen); }
                 }
-                Text { text: "Volumen"; vertical-alignment: center; color: Palette.foreground; }
+                Text { text: @tr("Volumen"); vertical-alignment: center; color: Palette.foreground; }
                 SpinBox {
                     minimum: 0;
                     maximum: 100;
@@ -177,7 +177,7 @@ component TarjetaFondo inherits Rectangle {
             if root.datos.actual: Insignia {
                 x: parent.width - self.width - 6px;
                 y: 6px;
-                texto: "En pantalla";
+                texto: @tr("En pantalla");
                 background: Palette.accent-background;
             }
         }
@@ -194,16 +194,16 @@ component TarjetaFondo inherits Rectangle {
         height: parent.height;
         Menu {
             MenuItem {
-                title: "Poner en el escritorio";
+                title: @tr("Poner en el escritorio");
                 activated => { root.poner(); }
             }
             MenuItem {
-                title: "Quitar de esta playlist";
+                title: @tr("Quitar de esta playlist");
                 enabled: root.se-puede-quitar;
                 activated => { root.quitar(); }
             }
             MenuItem {
-                title: "Desinstalar…";
+                title: @tr("Desinstalar…");
                 activated => { root.desinstalar(); }
             }
         }
@@ -275,7 +275,7 @@ export component Ventana inherits Window {
     in property <[string]> propias;
     in property <int> total;
     in-out property <int> vista: -1;
-    in property <string> vista-titulo: "Biblioteca";
+    in property <string> vista-titulo: @tr("Biblioteca");
     in property <string> vista-detalle;
     in property <bool> vista-propia;
     // Playlist de Wallpaper Engine con intervalo u orden cambiados en Wallux.
@@ -349,28 +349,28 @@ export component Ventana inherits Window {
                     color: Palette.foreground;
                 }
                 EntradaLateral {
-                    titulo: "Biblioteca";
-                    detalle: root.total + " fondos instalados";
+                    titulo: @tr("Biblioteca");
+                    detalle: @tr("{n} fondo instalado" | "{n} fondos instalados" % root.total);
                     activa: root.vista == -1;
                     pulsada => { root.abrir-vista(-1); }
                 }
                 EntradaLateral {
-                    titulo: "Pantallas";
-                    detalle: root.pantallas.length > 1 ? (root.pantallas.length - 1) + " con el plugin · encaje, FPS, sonido" : "Encaje, FPS, sonido";
+                    titulo: @tr("Pantallas");
+                    detalle: root.pantallas.length > 1 ? @tr("{} con el plugin · encaje, FPS, sonido", root.pantallas.length - 1) : @tr("Encaje, FPS, sonido");
                     activa: root.vista == -2;
                     pulsada => { root.abrir-pantallas(); }
                 }
                 HorizontalLayout {
                     spacing: 6px;
                     Button {
-                        text: "Agregar fondo…";
-                        accessible-label: "Agregar fondo";
+                        text: @tr("Agregar fondo…");
+                        accessible-label: @tr("Agregar fondo");
                         horizontal-stretch: 1;
                         clicked => { root.agregar-fondo(); }
                     }
                     Button {
                         text: "Workshop";
-                        accessible-label: "Abrir el Workshop";
+                        accessible-label: @tr("Abrir el Workshop");
                         clicked => { root.abrir-workshop(); }
                     }
                 }
@@ -393,14 +393,14 @@ export component Ventana inherits Window {
                 HorizontalLayout {
                     spacing: 6px;
                     nueva := LineEdit {
-                        placeholder-text: "Nueva playlist";
+                        placeholder-text: @tr("Nueva playlist");
                         accepted(texto) => {
                             root.crear-playlist(texto);
                             self.text = "";
                         }
                     }
                     Button {
-                        text: "Crear";
+                        text: @tr("Crear");
                         enabled: nueva.text != "";
                         clicked => {
                             root.crear-playlist(nueva.text);
@@ -431,25 +431,25 @@ export component Ventana inherits Window {
                             spacing: 6px;
                             Button {
                                 text: "⏮";
-                                accessible-label: "Fondo anterior";
+                                accessible-label: @tr("Fondo anterior");
                                 clicked => { root.anterior(); }
                             }
                             Button {
                                 text: "⏭";
-                                accessible-label: "Fondo siguiente";
+                                accessible-label: @tr("Fondo siguiente");
                                 clicked => { root.siguiente(); }
                             }
                             Button {
-                                text: "Detener";
+                                text: @tr("Detener");
                                 clicked => { root.detener(); }
                             }
                         }
                         if !root.rotador-activo: Button {
-                            text: "Iniciar rotador";
+                            text: @tr("Iniciar rotador");
                             clicked => { root.iniciar-rotador(); }
                         }
                         if root.hay-respaldo: Button {
-                            text: "Restaurar escritorio";
+                            text: @tr("Restaurar escritorio");
                             clicked => { root.restaurar(); }
                         }
                     }
@@ -463,36 +463,36 @@ export component Ventana inherits Window {
             spacing: 10px;
             horizontal-stretch: 1;
             Text {
-                text: "Pantallas";
+                text: @tr("Pantallas");
                 font-size: 20px;
                 font-weight: 700;
                 color: Palette.foreground;
             }
             Text {
-                text: "Cómo se ve el fondo en cada monitor. Los cambios se aplican al momento y «Restaurar escritorio» los deshace.";
+                text: @tr("Cómo se ve el fondo en cada monitor. Los cambios se aplican al momento y «Restaurar escritorio» los deshace.");
                 wrap: word-wrap;
                 color: Palette.foreground.transparentize(0.35);
             }
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "Atajo del selector";
+                    text: @tr("Atajo del selector");
                     vertical-alignment: center;
                     color: Palette.foreground;
                 }
                 teclas := LineEdit {
                     width: 220px;
                     text <=> root.atajo-escrito;
-                    placeholder-text: "Sin atajo (p. ej. Meta+F9)";
+                    placeholder-text: @tr("Sin atajo (p. ej. Meta+F9)");
                     accepted(texto) => { root.cambiar-atajo(texto); }
                 }
                 Button {
-                    text: "Guardar atajo";
+                    text: @tr("Guardar atajo");
                     enabled: root.atajo-escrito != "" && root.atajo-escrito != root.atajo;
                     clicked => { root.cambiar-atajo(root.atajo-escrito); }
                 }
                 if root.atajo != "": Button {
-                    text: "Quitar";
+                    text: @tr("Quitar");
                     clicked => { root.quitar-atajo(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -500,7 +500,7 @@ export component Ventana inherits Window {
             HorizontalLayout {
                 spacing: 10px;
                 Switch {
-                    text: "Extender un mismo fondo por todas las pantallas";
+                    text: @tr("Extender un mismo fondo por todas las pantallas");
                     checked: root.extendido;
                     toggled => { root.extender(self.checked); }
                 }
@@ -550,7 +550,7 @@ export component Ventana inherits Window {
                     }
                 }
                 if root.vista >= 0: Button {
-                    text: root.vista-sonando ? "Reproduciendo" : "Reproducir";
+                    text: root.vista-sonando ? @tr("Reproduciendo") : @tr("Reproducir");
                     primary: true;
                     enabled: !root.vista-sonando;
                     clicked => { root.reproducir(); }
@@ -560,7 +560,7 @@ export component Ventana inherits Window {
             if root.vista >= 0: HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "Cada fondo dura";
+                    text: @tr("Cada fondo dura");
                     vertical-alignment: center;
                     color: Palette.foreground;
                 }
@@ -578,12 +578,12 @@ export component Ventana inherits Window {
                 }
                 ComboBox {
                     width: 140px;
-                    model: ["Aleatorio", "Secuencial"];
+                    model: [@tr("Aleatorio"), @tr("Secuencial")];
                     current-index <=> root.vista-orden;
                     selected => { root.ajustar-playlist(root.vista-intervalo, self.current-index); }
                 }
                 if root.vista-ajustada: Button {
-                    text: "Usar el de Wallpaper Engine";
+                    text: @tr("Usar el de Wallpaper Engine");
                     clicked => { root.intervalo-original(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -592,17 +592,17 @@ export component Ventana inherits Window {
             if root.vista-propia: HorizontalLayout {
                 spacing: 8px;
                 nombre := LineEdit {
-                    placeholder-text: "Nuevo nombre";
+                    placeholder-text: @tr("Nuevo nombre");
                     horizontal-stretch: 1;
                     accepted(texto) => { root.renombrar-playlist(texto); }
                 }
                 Button {
-                    text: "Renombrar";
+                    text: @tr("Renombrar");
                     enabled: nombre.text != "";
                     clicked => { root.renombrar-playlist(nombre.text); }
                 }
                 Button {
-                    text: root.confirmar-borrado ? "¿Seguro? Borrar" : "Borrar playlist";
+                    text: root.confirmar-borrado ? @tr("¿Seguro? Borrar") : @tr("Borrar playlist");
                     clicked => {
                         if root.confirmar-borrado {
                             root.confirmar-borrado = false;
@@ -617,13 +617,13 @@ export component Ventana inherits Window {
             HorizontalLayout {
                 spacing: 8px;
                 LineEdit {
-                    placeholder-text: "Buscar por título o id";
+                    placeholder-text: @tr("Buscar por título o id");
                     horizontal-stretch: 1;
                     edited(texto) => { root.buscar(texto); }
                 }
                 ComboBox {
                     width: 120px;
-                    model: ["Todos", "Escena", "Vídeo", "Web"];
+                    model: [@tr("Todos"), @tr("Escena"), @tr("Vídeo"), "Web"];
                     selected => { root.filtrar-tipo(self.current-index); }
                 }
                 ComboBox {
@@ -639,8 +639,8 @@ export component Ventana inherits Window {
             }
 
             Text {
-                text: root.tarjetas.length + " de " + (root.vista >= 0 ? "la playlist" : root.total + " fondos")
-                    + (root.tarjetas.length == 0 ? " · nada coincide con el filtro" : "");
+                text: (root.vista >= 0 ? @tr("{} de la playlist", root.tarjetas.length) : @tr("{} de {} fondos", root.tarjetas.length, root.total))
+                    + (root.tarjetas.length == 0 ? @tr(" · nada coincide con el filtro") : "");
                 font-size: 12px;
                 color: Palette.foreground.transparentize(0.35);
             }
@@ -682,14 +682,14 @@ export component Ventana inherits Window {
                 height: 36px;
                 Text {
                     text: root.mensaje != "" ? root.mensaje
-                        : root.seleccion != "" ? root.seleccion-titulo : "Doble clic en un fondo para ponerlo";
+                        : root.seleccion != "" ? root.seleccion-titulo : @tr("Doble clic en un fondo para ponerlo");
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
                     color: root.mensaje-error ? #e5484d : Palette.foreground;
                 }
                 if root.seleccion != "": Button {
-                    text: "Poner";
+                    text: @tr("Poner");
                     primary: true;
                     clicked => { root.poner(root.seleccion); }
                 }
@@ -699,16 +699,16 @@ export component Ventana inherits Window {
                     current-index <=> root.destino-anadir;
                 }
                 if root.seleccion != "" && root.propias.length > 0: Button {
-                    text: "Añadir a la playlist";
+                    text: @tr("Añadir a la playlist");
                     clicked => { root.anadir-a(root.destino-anadir, root.seleccion); }
                 }
                 if root.seleccion != "" && root.vista-propia: Button {
-                    text: "Quitar";
+                    text: @tr("Quitar");
                     clicked => { root.quitar(root.seleccion); }
                 }
                 if root.seleccion != "": Button {
-                    text: root.confirmar-desinstalar ? "¿Seguro? Desinstalar" : "Desinstalar";
-                    accessible-label: "Desinstalar";
+                    text: root.confirmar-desinstalar ? @tr("¿Seguro? Desinstalar") : @tr("Desinstalar");
+                    accessible-label: @tr("Desinstalar");
                     clicked => {
                         if root.confirmar-desinstalar {
                             root.confirmar-desinstalar = false;
