@@ -105,3 +105,6 @@ echo "Para quitarlo: $RAIZ/empaquetado/desinstalar.sh"
 if [ "$RENDER" = si ]; then
   echo "Para usar el renderizador propio en vez del plugin: wallux motor wallux (y «wallux motor plugin» para volver)"
 fi
+echo "Transiciones al cambiar de fondo (motor Wallux): «Configurar escritorio y fondo…» → Transición."
+echo "Si ya tenías el fondo «Wallux» puesto, Plasma guarda su QML viejo: reinicia plasmashell con"
+echo "  systemctl --user restart plasma-plasmashell"
