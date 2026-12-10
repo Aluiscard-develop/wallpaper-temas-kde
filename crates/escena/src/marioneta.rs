@@ -498,7 +498,7 @@ fn pistas<T>(
     let mut salida = Vec::new();
     while l.quedan() >= 8 {
         let antes = l.pos();
-        if l.u32()? != 0 || l.u32()? as usize != cuadros * bytes {
+        if l.u32()? != 0 || Some(l.u32()? as usize) != cuadros.checked_mul(bytes) {
             l.volver(antes);
             break;
         }

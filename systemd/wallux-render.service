@@ -7,6 +7,15 @@ After=plasma-plasmashell.service pipewire.service
 ExecStart=%h/.local/bin/wallux-render servir
 Restart=on-failure
 RestartSec=5
+# Permisos mínimos: no puede ganar privilegios (setuid), crear espacios de nombres ni cambiar de
+# arquitectura, y si algo se desboca (un fondo roto, una fuga) systemd lo corta antes que al equipo.
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=3G
 
 [Install]
 WantedBy=graphical-session.target

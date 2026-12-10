@@ -24,6 +24,7 @@ const MODULOS: [(&str, &str); 3] = [
 /// Tiempo máximo de JavaScript por cuadro antes de cortar el guion que esté corriendo.
 const LIMITE: Duration = Duration::from_millis(100);
 const MEMORIA: usize = 64 << 20;
+const PILA: usize = 256 << 10;
 
 /// Valor nuevo de una propiedad.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +105,8 @@ impl Guiones {
         }
         let runtime = Runtime::new().ok()?;
         runtime.set_memory_limit(MEMORIA);
+        // Un guion con recursión sin fin se corta con un error de JavaScript, no tumbando el hilo.
+        runtime.set_max_stack_size(PILA);
         let mut resolver = BuiltinResolver::default();
         let mut cargador = BuiltinLoader::default();
         for (nombre, codigo) in MODULOS {
@@ -545,6 +548,23 @@ mod pruebas {
         let antes = Instant::now();
         let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
         assert!(antes.elapsed() < Duration::from_secs(2));
+        assert_eq!(cambios, Vec::new());
+        assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);
+    }
+
+    #[test]
+    fn corta_un_guion_con_recursion_sin_fin() {
+        let capas = vec![capa(
+            "pozo",
+            vec![guion(
+                Propiedad::Alfa,
+                "function f(n) { return f(n + 1) + 1; }
+                 export function update(v) { return f(0); }",
+                json!(null),
+            )],
+        )];
+        let mut g = Guiones::nuevos(&escena(&capas)).unwrap();
+        let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
         assert_eq!(cambios, Vec::new());
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);
     }

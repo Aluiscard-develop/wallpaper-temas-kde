@@ -7,6 +7,15 @@ After=plasma-plasmashell.service
 ExecStart=%h/.local/bin/wallux rotador
 Restart=on-failure
 RestartSec=5
+# Permisos mínimos: no puede ganar privilegios (setuid), crear espacios de nombres ni cambiar de
+# arquitectura, y si algo se desboca (un fondo roto, una fuga) systemd lo corta antes que al equipo.
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=256M
 
 [Install]
 WantedBy=graphical-session.target

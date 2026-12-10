@@ -10,6 +10,9 @@ use ab_glyph::{Font, FontRef, GlyphId, PxScale, PxScaleFont, ScaleFont};
 use crate::tex::{Formato, Textura};
 use crate::{Error, Resultado};
 
+/// Lado máximo, en píxeles, de la textura de un texto.
+const LADO_MAXIMO: f32 = 8192.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Alineacion {
     Inicio,
@@ -195,9 +198,13 @@ pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
     let [ancho, alto] = a
         .caja
         .unwrap_or([ancho_texto + 2.0 * a.relleno, alto_texto + 2.0 * a.relleno]);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // tamaños positivos
-    let (ancho_px, alto_px) = (ancho.ceil().max(1.0) as u32, alto.ceil().max(1.0) as u32);
-    let mut rgba = [255u8, 255, 255, 0].repeat((ancho_px * alto_px) as usize);
+    // El tamaño de letra y el relleno salen de la escena: se acota para no reservar gigas.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positivos y acotados
+    let (ancho_px, alto_px) = (
+        ancho.ceil().clamp(1.0, LADO_MAXIMO) as u32,
+        alto.ceil().clamp(1.0, LADO_MAXIMO) as u32,
+    );
+    let mut rgba = [255u8, 255, 255, 0].repeat(ancho_px as usize * alto_px as usize);
     let arriba = a.vertical.desplazamiento(alto - alto_texto);
     for (n, (letras, ancho_linea)) in lineas.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]

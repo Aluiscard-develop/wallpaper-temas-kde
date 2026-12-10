@@ -1,0 +1,22 @@
+# cargo-deny: revisa las dependencias de Rust en la CI (.github/workflows/dependencias.yml).
+# Probar en local: cargo deny check advisories bans sources
+
+[advisories]
+# Fallos de seguridad publicados en RustSec. «Sin mantener» solo cuenta en dependencias directas:
+# las de las dependencias no las elegimos nosotros.
+unmaintained = "workspace"
+yanked = "warn"
+# Un aviso se ignora solo con su id y el porqué, p. ej.:
+# { id = "RUSTSEC-0000-0000", reason = "no se usa la función afectada" },
+ignore = []
+
+[bans]
+# Dos versiones del mismo crate no son un riesgo de seguridad, solo peso.
+multiple-versions = "allow"
+# Los crates del propio workspace se enlazan por ruta, sin versión.
+wildcards = "allow"
+
+[sources]
+# Solo crates.io: nada de repositorios git ni registros desconocidos.
+unknown-registry = "deny"
+unknown-git = "deny"
