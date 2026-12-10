@@ -5,9 +5,10 @@ struct Vista {
     medio: vec2<f32>,
     origen: vec2<f32>,
     escala: vec2<f32>,
-    // seno y coseno del giro del objeto, y la parte de la textura que ocupa la imagen.
+    // seno y coseno del giro del objeto.
     giro: vec2<f32>,
-    uv: vec2<f32>,
+    // x = 1 si la textura solo trae el alfa (formato R8); y = brillo.
+    textura: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> vista: Vista;
@@ -18,6 +19,8 @@ struct Salida {
     @builtin(position) posicion: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
+    // 1 = multiplicar el color por el alfa, para la mezcla que tiñe lo de detrás.
+    @location(2) tinte: f32,
 };
 
 fn girar(p: vec2<f32>, s: f32, c: f32) -> vec2<f32> {
@@ -27,24 +30,30 @@ fn girar(p: vec2<f32>, s: f32, c: f32) -> vec2<f32> {
 @vertex
 fn vertice(
     @builtin(vertex_index) i: u32,
-    @location(0) pos_tam: vec4<f32>,
-    @location(1) color: vec4<f32>,
+    // Centro y vector a lo ancho; vector a lo alto; rectángulo de textura; color.
+    @location(0) sitio: vec4<f32>,
+    @location(1) alto: vec4<f32>,
+    @location(2) uv: vec4<f32>,
+    @location(3) color: vec4<f32>,
 ) -> Salida {
     var esquinas = array<vec2<f32>, 6>(
         vec2<f32>(-0.5, 0.5), vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, 0.5),
         vec2<f32>(0.5, 0.5), vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, -0.5),
     );
     let e = esquinas[i];
-    let local = girar(e * pos_tam.z, sin(pos_tam.w), cos(pos_tam.w)) + pos_tam.xy;
+    let local = sitio.xy + sitio.zw * e.x + alto.xy * e.y;
     let escena = girar(local * vista.escala, vista.giro.x, vista.giro.y) + vista.origen;
     var s: Salida;
     s.posicion = vec4<f32>((escena - vista.centro) / vista.medio, 0.0, 1.0);
-    s.uv = vec2<f32>(e.x + 0.5, 0.5 - e.y) * vista.uv;
+    s.uv = mix(uv.xy, uv.zw, vec2<f32>(e.x + 0.5, 0.5 - e.y));
     s.color = color;
+    s.tinte = alto.z;
     return s;
 }
 
 @fragment
 fn fragmento(entrada: Salida) -> @location(0) vec4<f32> {
-    return textureSample(textura, muestreo, entrada.uv) * entrada.color;
+    let t = textureSample(textura, muestreo, entrada.uv);
+    let c = mix(t, vec4<f32>(1.0, 1.0, 1.0, t.r), vista.textura.x) * entrada.color;
+    return vec4<f32>(c.rgb * vista.textura.y * mix(1.0, c.a, entrada.tinte), c.a);
 }
