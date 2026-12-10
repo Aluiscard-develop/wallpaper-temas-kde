@@ -145,8 +145,9 @@ pub trait GlobalAccel {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KGlobalAccelDbus;
 
-/// `KGlobalAccel::SetPresent`: la acción existe ahora (como hace el instalador).
-const PRESENTE: u32 = 2;
+/// `SetPresent` (2: la acción existe) más `NoAutoloading` (4): sin este último, kglobalaccel ignora
+/// las teclas pedidas y devuelve las que ya tenía guardadas la acción.
+const PRESENTE: u32 = 2 | 4;
 
 fn llamar<R>(
     metodo: &str,
