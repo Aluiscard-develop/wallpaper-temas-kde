@@ -1,8 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Wallux: selector
-GenericName=Selector de fondos
-Comment=Elegir con el teclado el fondo de la pantalla activa
+Name=Wallux: picker
+Name[es]=Wallux: selector
+GenericName=Wallpaper picker
+GenericName[es]=Selector de fondos
+Comment=Pick the active screen's wallpaper with the keyboard
+Comment[es]=Elegir con el teclado el fondo de la pantalla activa
 Exec=@BIN@/wallux-ventana --selector
 Icon=@ICONO@
 Terminal=false
