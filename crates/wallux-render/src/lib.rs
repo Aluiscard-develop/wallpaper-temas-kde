@@ -14,3 +14,4 @@ pub mod particulas;
 pub mod raton;
 pub mod salida;
 pub mod servidor;
+pub mod video;

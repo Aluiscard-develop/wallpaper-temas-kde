@@ -1,7 +1,7 @@
 //! Cuentas de colocación: de coordenadas de escena (origen abajo a la izquierda, `y` arriba) a
 //! espacio de recorte de Vulkan/wgpu, con el encaje elegido para la pantalla. Sin GPU, se prueba.
 
-use escena::escena::Capa;
+use escena::escena::Colocacion;
 use nucleo::estado::Encaje;
 
 /// Rectángulo visible de la escena: centro y semiancho/semialto en unidades de escena.
@@ -46,13 +46,13 @@ impl Vista {
 /// Las cuatro esquinas de una capa: `[x, y, u, v]` en recorte y UV, en el orden del shader
 /// (arriba-izq, arriba-der, abajo-izq, abajo-der). `uv` es el rectángulo de textura
 /// `[u0, v0, u1, v1]` que toca (cambia con los fotogramas de un GIF).
-pub fn esquinas(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> [[f32; 4]; 4] {
+pub fn esquinas(tam: [f32; 2], sitio: &Colocacion, vista: &Vista, uv: [f32; 4]) -> [[f32; 4]; 4] {
     let [u0, v0, u1, v1] = uv;
     let medio = [
-        capa.tam[0] * capa.escala[0] / 2.0,
-        capa.tam[1] * capa.escala[1] / 2.0,
+        tam[0] * sitio.escala[0] / 2.0,
+        tam[1] * sitio.escala[1] / 2.0,
     ];
-    let (seno, coseno) = capa.angulo.sin_cos();
+    let (seno, coseno) = sitio.angulo.sin_cos();
     let local = [
         ([-medio[0], medio[1]], [u0, v0]),
         ([medio[0], medio[1]], [u1, v0]),
@@ -61,8 +61,8 @@ pub fn esquinas(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> [[f32; 4]; 4] {
     ];
     local.map(|([x, y], [u, v])| {
         let p = [
-            capa.centro[0] + x * coseno - y * seno,
-            capa.centro[1] + x * seno + y * coseno,
+            sitio.centro[0] + x * coseno - y * seno,
+            sitio.centro[1] + x * seno + y * coseno,
         ];
         let [cx, cy] = vista.a_recorte(p);
         [cx, cy, u, v]
@@ -72,9 +72,6 @@ pub fn esquinas(capa: &Capa, vista: &Vista, uv: [f32; 4]) -> [[f32; 4]; 4] {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use escena::escena::Mezcla;
-    use escena::tex::{Formato, Textura};
-    use std::sync::Arc;
 
     fn cerca(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4
@@ -95,47 +92,23 @@ mod pruebas {
 
     #[test]
     fn una_capa_a_pantalla_completa_cubre_el_recorte() {
-        let textura = Arc::new(Textura {
-            formato: Formato::Rgba8888,
-            banderas: 0,
-            ancho: 4,
-            alto: 4,
-            ancho_imagen: 2,
-            alto_imagen: 4,
-            rgba: vec![0; 64],
-            otras_imagenes: Vec::new(),
-            bloques: None,
-            fotogramas: Vec::new(),
-        });
-        let mut capa = Capa {
-            nombre: String::new(),
-            textura,
+        let mut sitio = Colocacion {
             centro: [960.0, 540.0],
-            tam: [1920.0, 1080.0],
             escala: [1.0, 1.0],
             angulo: 0.0,
-            color: [1.0; 3],
-            alfa: 1.0,
-            mezcla: Mezcla::Alfa,
-            efectos: Vec::new(),
             visible: true,
-            guiones: Vec::new(),
-            texto: None,
             profundidad: [0.0, 0.0],
-            marioneta: None,
-            animaciones: Vec::new(),
         };
         let vista = Vista::nueva([1920.0, 1080.0], [1920, 1080], Encaje::Recortar);
-        let e = esquinas(&capa, &vista, [0.0, 0.0, 0.5, 1.0]);
+        let e = esquinas([1920.0, 1080.0], &sitio, &vista, [0.0, 0.0, 0.5, 1.0]);
         assert!(cerca([e[0][0], e[0][1]], [-1.0, 1.0]));
         assert!(cerca([e[3][0], e[3][1]], [1.0, -1.0]));
         // La imagen ocupa media textura en ancho.
         assert!(cerca([e[3][2], e[3][3]], [0.5, 1.0]));
 
         // Girada 90°: la esquina de arriba a la izquierda pasa abajo a la izquierda.
-        capa.tam = [1080.0, 1080.0];
-        capa.angulo = std::f32::consts::FRAC_PI_2;
-        let e = esquinas(&capa, &vista, [0.0, 0.0, 0.5, 1.0]);
+        sitio.angulo = std::f32::consts::FRAC_PI_2;
+        let e = esquinas([1080.0, 1080.0], &sitio, &vista, [0.0, 0.0, 0.5, 1.0]);
         assert!(cerca([e[0][0], e[0][1]], [-0.5625, -1.0]));
     }
 }

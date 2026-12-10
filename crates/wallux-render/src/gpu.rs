@@ -3,22 +3,25 @@
 //! Un solo dispositivo para todas las pantallas; las texturas de la escena se suben una vez y se
 //! comparten entre capas. Cada capa es un cuadrilátero con su propio uniforme.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use escena::escena::{Capa, Escena, Mezcla};
+use escena::escena::{Capa, Clase, Colocacion, Escena, Mezcla};
 use escena::marioneta::Marioneta;
+use escena::particulas::Definicion;
 use escena::tex::Textura;
 use nucleo::estado::Encaje;
 use wgpu::util::DeviceExt as _;
 
 use crate::audio::{Audio, Espectro};
-use crate::efectos::{EfectosGpu, Entorno};
+use crate::efectos::{self, EfectosGpu, Entorno, Salidas};
 use crate::geometria::{Vista, esquinas};
 use crate::guiones::{Guiones, Marco};
 use crate::mips::{self, Mipmaps};
 use crate::particulas::ParticulasGpu;
 use crate::raton::Raton;
+use crate::video::Video;
 use escena::guion::Propiedad;
 
 /// Formato del lienzo: RGBA de 8 bits sin sRGB, porque WE mezcla en espacio gamma.
@@ -48,10 +51,17 @@ pub struct Gpu {
     pub(crate) disposicion: wgpu::BindGroupLayout,
     alfa: wgpu::RenderPipeline,
     aditiva: wgpu::RenderPipeline,
-    particulas_alfa: wgpu::RenderPipeline,
-    particulas_aditiva: wgpu::RenderPipeline,
+    pub(crate) particulas_alfa: wgpu::RenderPipeline,
+    pub(crate) particulas_aditiva: wgpu::RenderPipeline,
+    pub(crate) particulas_refractan: wgpu::RenderPipeline,
     malla_alfa: wgpu::RenderPipeline,
     malla_aditiva: wgpu::RenderPipeline,
+    /// Mezclas de `colorBlendMode`: leen una copia de lo que hay debajo (grupo 1).
+    fondo: wgpu::RenderPipeline,
+    malla_fondo: wgpu::RenderPipeline,
+    disposicion_fondo: wgpu::BindGroupLayout,
+    /// Tuberías de efectos ya compiladas, por su código de vértice y fragmento.
+    pub(crate) tuberias_efectos: RefCell<HashMap<(String, String), efectos::Tuberia>>,
     mipmaps: Mipmaps,
     /// La GPU admite texturas BC (DXT): las `.tex` comprimidas se suben tal cual.
     pub bc: bool,
@@ -62,6 +72,8 @@ pub struct Gpu {
 struct Uniforme {
     esquinas: [[f32; 4]; 4],
     color: [f32; 4],
+    /// `colorBlendMode` en la primera.
+    extra: [f32; 4],
 }
 
 impl Gpu {
@@ -82,6 +94,11 @@ impl Gpu {
         let bc = adaptador
             .features()
             .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        // Algunos efectos pasan más variables del vértice al fragmento que lo garantizado.
+        let limites = wgpu::Limits {
+            max_inter_stage_shader_variables: adaptador.limits().max_inter_stage_shader_variables,
+            ..wgpu::Limits::default()
+        };
         let (dispositivo, cola) =
             pollster::block_on(adaptador.request_device(&wgpu::DeviceDescriptor {
                 label: Some("wallux"),
@@ -91,6 +108,7 @@ impl Gpu {
                 } else {
                     wgpu::Features::empty()
                 },
+                required_limits: limites,
                 ..Default::default()
             }))
             .map_err(|e| Error(format!("no se pudo abrir la GPU: {e}")))?;
@@ -99,14 +117,31 @@ impl Gpu {
         // proceso: se avisa y cada sitio que puede fallar lo comprueba con un alcance de errores.
         dispositivo.on_uncaptured_error(Arc::new(|e| eprintln!("wallux-render: GPU: {e}")));
         let disposicion = disposicion_de_capa(&dispositivo);
+        let disposicion_fondo =
+            dispositivo.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("fondo"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                }],
+            });
         let [
             alfa,
             aditiva,
             particulas_alfa,
             particulas_aditiva,
+            particulas_refractan,
             malla_alfa,
             malla_aditiva,
-        ] = tuberias(&dispositivo, &disposicion);
+            fondo,
+            malla_fondo,
+        ] = tuberias(&dispositivo, &disposicion, &disposicion_fondo);
         let (muestreo_repetido, muestreo_sujeto, cuadrado) = recursos_comunes(&dispositivo);
         let blanco = textura_rgba(&dispositivo, &cola, 1, 1, &[255; 4], None);
         let mipmaps = Mipmaps::nuevos(&dispositivo);
@@ -123,8 +158,13 @@ impl Gpu {
             aditiva,
             particulas_alfa,
             particulas_aditiva,
+            particulas_refractan,
             malla_alfa,
             malla_aditiva,
+            fondo,
+            malla_fondo,
+            disposicion_fondo,
+            tuberias_efectos: RefCell::default(),
             mipmaps,
             bc,
         })
@@ -140,10 +180,58 @@ impl Gpu {
         {
             return vec![vista];
         }
+        if t.video.is_some() {
+            // Sin mipmaps: los cuadros del vídeo solo escriben el nivel 0.
+            return vec![textura_rgba(
+                &self.dispositivo,
+                &self.cola,
+                t.ancho,
+                t.alto,
+                &t.rgba,
+                None,
+            )];
+        }
         std::iter::once(&t.rgba)
-            .chain(&t.otras_imagenes)
-            .map(|rgba| self.subir_rgba(t.ancho, t.alto, rgba))
+            .map(|rgba| ([t.ancho, t.alto], rgba))
+            .chain(t.otras_imagenes.iter().map(|(tam, rgba)| (*tam, rgba)))
+            .map(|([ancho, alto], rgba)| self.subir_rgba(ancho, alto, rgba))
             .collect()
+    }
+
+    fn uniforme_de_capa(&self) -> wgpu::Buffer {
+        self.dispositivo.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("capa"),
+            size: std::mem::size_of::<Uniforme>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    pub(crate) fn grupo_de_capa(
+        &self,
+        uniforme: &wgpu::Buffer,
+        vista: &wgpu::TextureView,
+        muestreo: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        self.dispositivo
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("capa"),
+                layout: &self.disposicion,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforme.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(vista),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(muestreo),
+                    },
+                ],
+            })
     }
 
     pub(crate) fn subir_rgba(&self, ancho: u32, alto: u32, rgba: &[u8]) -> wgpu::TextureView {
@@ -278,10 +366,12 @@ fn textura_bc(
 }
 
 /// Tuberías de capas y de partículas, con mezcla por alfa y aditiva.
+#[allow(clippy::too_many_lines)] // una tubería tras otra
 fn tuberias(
     dispositivo: &wgpu::Device,
     disposicion: &wgpu::BindGroupLayout,
-) -> [wgpu::RenderPipeline; 6] {
+    disposicion_fondo: &wgpu::BindGroupLayout,
+) -> [wgpu::RenderPipeline; 9] {
     let modulo = dispositivo.create_shader_module(wgpu::include_wgsl!("capa.wgsl"));
     let modulo_malla = dispositivo.create_shader_module(wgpu::include_wgsl!("malla.wgsl"));
     let vertices_malla = [Some(wgpu::VertexBufferLayout {
@@ -299,14 +389,28 @@ fn tuberias(
     let instancias = [Some(wgpu::VertexBufferLayout {
         array_stride: crate::particulas::TAM_INSTANCIA,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4
+        ],
     })];
+    let layout_fondo = dispositivo.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("fondo"),
+        bind_group_layouts: &[Some(disposicion), Some(disposicion_fondo)],
+        immediate_size: 0,
+    });
+    let modulo_fondo = dispositivo.create_shader_module(wgpu::include_wgsl!("fondo.wgsl"));
+    // Sin `mezcla`, la tubería de `colorBlendMode`: el shader ya devuelve el color mezclado.
     let tuberia_de = |modulo: &wgpu::ShaderModule,
                       bufers: &[Option<wgpu::VertexBufferLayout<'_>>],
-                      mezcla: wgpu::BlendState| {
+                      mezcla: Option<wgpu::BlendState>| {
+        let (layout, fragmento) = if mezcla.is_some() {
+            (&layout, modulo)
+        } else {
+            (&layout_fondo, &modulo_fondo)
+        };
         dispositivo.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("capa"),
-            layout: Some(&layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: modulo,
                 entry_point: Some("vertice"),
@@ -317,12 +421,12 @@ fn tuberias(
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: modulo,
+                module: fragmento,
                 entry_point: Some("fragmento"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: FORMATO,
-                    blend: Some(mezcla),
+                    blend: mezcla,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -336,7 +440,7 @@ fn tuberias(
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
         operation: wgpu::BlendOperation::Add,
     };
-    let tuberia = |mezcla| tuberia_de(&modulo, &[], mezcla);
+    let tuberia = |mezcla| tuberia_de(&modulo, &[], Some(mezcla));
     let mezcla_alfa = wgpu::BlendState {
         color: wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -359,17 +463,29 @@ fn tuberias(
     };
     let alfa = tuberia(mezcla_alfa);
     let aditiva = tuberia(mezcla_aditiva);
-    let particulas_alfa = tuberia_de(&modulo_particulas, &instancias, mezcla_alfa);
-    let particulas_aditiva = tuberia_de(&modulo_particulas, &instancias, mezcla_aditiva);
-    let malla_alfa = tuberia_de(&modulo_malla, &vertices_malla, mezcla_alfa);
-    let malla_aditiva = tuberia_de(&modulo_malla, &vertices_malla, mezcla_aditiva);
+    // Tiñe lo que tiene detrás: color · fondo · alfa + fondo · (1 − alfa).
+    let mezcla_refraccion = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Dst,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent::OVER,
+    };
+    let particulas_alfa = tuberia_de(&modulo_particulas, &instancias, Some(mezcla_alfa));
+    let particulas_aditiva = tuberia_de(&modulo_particulas, &instancias, Some(mezcla_aditiva));
+    let malla_alfa = tuberia_de(&modulo_malla, &vertices_malla, Some(mezcla_alfa));
+    let malla_aditiva = tuberia_de(&modulo_malla, &vertices_malla, Some(mezcla_aditiva));
     [
         alfa,
         aditiva,
         particulas_alfa,
         particulas_aditiva,
+        tuberia_de(&modulo_particulas, &instancias, Some(mezcla_refraccion)),
         malla_alfa,
         malla_aditiva,
+        tuberia_de(&modulo, &[], None),
+        tuberia_de(&modulo_malla, &vertices_malla, None),
     ]
 }
 
@@ -446,6 +562,88 @@ struct CapaGpu {
     efectos: Option<EfectosGpu>,
     /// Si es una marioneta: su malla, que se rehace en cada cuadro.
     malla: Option<MallaGpu>,
+    /// Copia previa a los efectos: el fotograma que toca de un GIF, o lo ya pintado.
+    previo: Option<Previo>,
+    video: Option<(Video, wgpu::TextureView)>,
+    /// Lo que pinta, por si otra capa lo usa.
+    salida: wgpu::TextureView,
+}
+
+/// Textura que se rellena antes de los efectos de una capa.
+struct Previo {
+    destino: wgpu::TextureView,
+    uniforme: wgpu::Buffer,
+    /// Un grupo por imagen del GIF; vacío si copia lo ya pintado.
+    grupos: Vec<wgpu::BindGroup>,
+}
+
+impl Previo {
+    fn nuevo(gpu: &Gpu, tam: [u32; 2], imagenes: &[wgpu::TextureView]) -> Self {
+        let uniforme = gpu.uniforme_de_capa();
+        let grupos = imagenes
+            .iter()
+            .map(|v| gpu.grupo_de_capa(&uniforme, v, &gpu.muestreo_sujeto))
+            .collect();
+        Self {
+            destino: efectos::textura_destino(gpu, tam),
+            uniforme,
+            grupos,
+        }
+    }
+
+    /// Pinta en `destino` el cuadrilátero de UV `esquinas` de la textura del grupo.
+    fn pintar(
+        &self,
+        gpu: &Gpu,
+        codificador: &mut wgpu::CommandEncoder,
+        grupo: &wgpu::BindGroup,
+        uv: [[f32; 2]; 4],
+    ) {
+        let [a, b, c, d] = uv;
+        let datos = Uniforme {
+            esquinas: [
+                [-1.0, 1.0, a[0], a[1]],
+                [1.0, 1.0, b[0], b[1]],
+                [-1.0, -1.0, c[0], c[1]],
+                [1.0, -1.0, d[0], d[1]],
+            ],
+            color: [1.0; 4],
+            extra: [0.0; 4],
+        };
+        gpu.cola
+            .write_buffer(&self.uniforme, 0, bytemuck::bytes_of(&datos));
+        let mut pase = pase_sobre(
+            codificador,
+            &self.destino,
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+        );
+        pase.set_pipeline(&gpu.alfa);
+        pase.set_bind_group(0, grupo, &[]);
+        pase.draw(0..6, 0..1);
+    }
+}
+
+fn pase_sobre<'a>(
+    codificador: &'a mut wgpu::CommandEncoder,
+    destino: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
+    codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("escena"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: destino,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
 }
 
 /// Vértices (`[x, y, u, v]` en recorte) e índices de una marioneta.
@@ -484,18 +682,18 @@ impl MallaGpu {
     }
 
     /// Deforma la malla por sus huesos en el segundo `t` y la sube en coordenadas de recorte.
-    fn preparar(&self, gpu: &Gpu, capa: &Capa, desplazamiento: [f32; 2], vista: &Vista, t: f32) {
+    fn preparar(&self, gpu: &Gpu, capa: &Capa, sitio: &Colocacion, vista: &Vista, t: f32) {
         let Some(m) = &capa.marioneta else { return };
         let puntos = m.deformar(&m.piel(&capa.animaciones, t));
-        let (seno, coseno) = capa.angulo.sin_cos();
+        let (seno, coseno) = sitio.angulo.sin_cos();
         let datos: Vec<[f32; 4]> = puntos
             .iter()
             .zip(&m.vertices)
             .map(|(p, v)| {
-                let (x, y) = (p.x * capa.escala[0], p.y * capa.escala[1]);
+                let (x, y) = (p.x * sitio.escala[0], p.y * sitio.escala[1]);
                 let [cx, cy] = vista.a_recorte([
-                    capa.centro[0] + desplazamiento[0] + x * coseno - y * seno,
-                    capa.centro[1] + desplazamiento[1] + x * seno + y * coseno,
+                    sitio.centro[0] + x * coseno - y * seno,
+                    sitio.centro[1] + x * seno + y * coseno,
                 ]);
                 [cx, cy, v.uv.x, v.uv.y]
             })
@@ -510,11 +708,33 @@ fn capa_gpu(
     gpu: &Gpu,
     capa: &Capa,
     vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
+    salidas: &Salidas,
 ) -> CapaGpu {
-    let mut vista = vistas
-        .entry(Arc::as_ptr(&capa.textura))
-        .or_insert_with(|| gpu.subir_imagenes(&capa.textura))
-        .clone();
+    let mut vista = if capa.clase == Clase::Captura {
+        Vec::new()
+    } else {
+        vistas
+            .entry(Arc::as_ptr(&capa.textura))
+            .or_insert_with(|| gpu.subir_imagenes(&capa.textura))
+            .clone()
+    };
+    let mut previo = None;
+    // De un GIF con efectos se pinta antes el fotograma que toca; los efectos ven solo ese.
+    if vista.is_empty() || (capa.textura.animada() && !capa.efectos.is_empty()) {
+        let t = &capa.textura;
+        let p = Previo::nuevo(gpu, [t.ancho_imagen, t.alto_imagen], &vista);
+        vista = vec![p.destino.clone()];
+        previo = Some(p);
+    }
+    let video = capa.textura.video.as_ref().and_then(|datos| {
+        match Video::nuevo(datos, [capa.textura.ancho, capa.textura.alto]) {
+            Ok(v) => Some((v, vista[0].clone())),
+            Err(e) => {
+                eprintln!("wallux-render: vídeo de «{}»: {e}", capa.nombre);
+                None
+            }
+        }
+    });
     let efectos = if capa.efectos.is_empty() {
         None
     } else {
@@ -526,19 +746,22 @@ fn capa_gpu(
             let t = &capa.textura;
             gpu.subir_rgba(t.ancho, t.alto, &t.rgba)
         };
-        match EfectosGpu::nuevos(gpu, &capa.textura, &base, &capa.efectos, vistas) {
-            Ok(e) => {
-                vista = vec![e.salida().clone()];
-                Some(e)
-            }
-            Err(e) => {
-                eprintln!(
-                    "wallux-render: capa «{}»: {e}; se pinta sin efectos",
-                    capa.nombre
-                );
-                None
-            }
-        }
+        let fotograma;
+        let textura = if previo.is_some() {
+            fotograma = Textura {
+                ancho: capa.textura.ancho_imagen,
+                alto: capa.textura.alto_imagen,
+                ancho_imagen: capa.textura.ancho_imagen,
+                alto_imagen: capa.textura.alto_imagen,
+                ..Textura::default()
+            };
+            &fotograma
+        } else {
+            &*capa.textura
+        };
+        let e = EfectosGpu::nuevos(gpu, textura, &base, &capa.efectos, vistas, salidas);
+        vista = vec![e.salida().clone()];
+        Some(e)
     };
     let filtro = if capa.textura.sin_interpolar() {
         wgpu::FilterMode::Nearest
@@ -565,35 +788,10 @@ fn capa_gpu(
         lod_max_clamp,
         ..Default::default()
     });
-    let uniforme = gpu.dispositivo.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("capa"),
-        size: std::mem::size_of::<Uniforme>() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let uniforme = gpu.uniforme_de_capa();
     let grupos = vista
         .iter()
-        .map(|vista| {
-            gpu.dispositivo
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("capa"),
-                    layout: &gpu.disposicion,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: uniforme.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(vista),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&muestreo),
-                        },
-                    ],
-                })
-        })
+        .map(|vista| gpu.grupo_de_capa(&uniforme, vista, &muestreo))
         .collect();
     CapaGpu {
         uniforme,
@@ -604,13 +802,71 @@ fn capa_gpu(
             .marioneta
             .as_ref()
             .and_then(|m| MallaGpu::nueva(gpu, m)),
+        previo,
+        video,
+        salida: vista[0].clone(),
     }
+}
+
+/// Modos de mezcla que se hacen con la tubería aditiva: sumar no necesita leer lo de debajo.
+const MODOS_ADITIVOS: [u32; 2] = [9, 31];
+
+/// Capas que usan los efectos de una, por `id`.
+fn dependencias(capa: &Capa) -> impl Iterator<Item = i64> + '_ {
+    use escena::efecto::{Origen, Paso};
+    capa.efectos
+        .iter()
+        .flat_map(|e| &e.pases)
+        .filter_map(|p| match p {
+            Paso::Shader(p) => Some(p),
+            Paso::Copia { .. } => None,
+        })
+        .flat_map(|p| p.texturas.values())
+        .filter_map(|o| match o {
+            Origen::Capa(id) => Some(*id),
+            _ => None,
+        })
+}
+
+/// Orden en que preparar las capas: cada una después de las que usan sus efectos.
+fn orden_de_capas(capas: &[Capa]) -> Vec<usize> {
+    fn visitar(
+        i: usize,
+        capas: &[Capa],
+        indices: &HashMap<i64, usize>,
+        vistas: &mut [bool],
+        orden: &mut Vec<usize>,
+    ) {
+        if std::mem::replace(&mut vistas[i], true) {
+            return;
+        }
+        for id in dependencias(&capas[i]) {
+            if let Some(&d) = indices.get(&id) {
+                visitar(d, capas, indices, vistas, orden);
+            }
+        }
+        orden.push(i);
+    }
+    let indices = capas.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    let mut vistas = vec![false; capas.len()];
+    let mut orden = Vec::with_capacity(capas.len());
+    for i in 0..capas.len() {
+        visitar(i, capas, &indices, &mut vistas, &mut orden);
+    }
+    orden
 }
 
 /// Una escena ya subida a la GPU.
 pub struct EscenaGpu {
     pub escena: Escena,
     capas: Vec<CapaGpu>,
+    /// Orden en que se pintan sus efectos.
+    orden: Vec<usize>,
+    /// Ids de capas que otras usan: sus efectos se pintan aunque estén ocultas.
+    usadas: BTreeSet<i64>,
+    salidas: Salidas,
+    /// Copia de lo pintado, para `colorBlendMode`: textura y grupo.
+    copia: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     particulas: Vec<ParticulasGpu>,
     /// Se crea al pintar, cuando se sabe el tamaño de la salida.
     bloom: Option<crate::bloom::BloomGpu>,
@@ -633,23 +889,38 @@ pub struct EscenaGpu {
 impl EscenaGpu {
     pub fn subir(gpu: &Gpu, escena: Escena) -> Self {
         let mut vistas: HashMap<*const Textura, Vec<wgpu::TextureView>> = HashMap::new();
-        let capas = escena
-            .capas
-            .iter()
-            .map(|capa| capa_gpu(gpu, capa, &mut vistas))
-            .collect();
+        let orden = orden_de_capas(&escena.capas);
+        let usadas: BTreeSet<i64> = escena.capas.iter().flat_map(dependencias).collect();
+        let mut salidas = Salidas::new();
+        let mut capas: Vec<Option<CapaGpu>> = escena.capas.iter().map(|_| None).collect();
+        for &i in &orden {
+            let capa = &escena.capas[i];
+            let g = capa_gpu(gpu, capa, &mut vistas, &salidas);
+            if usadas.contains(&capa.id) {
+                salidas.insert(
+                    capa.id,
+                    (g.salida.clone(), efectos::resolucion(&capa.textura)),
+                );
+            }
+            capas[i] = Some(g);
+        }
+        let capas = capas.into_iter().flatten().collect();
         let particulas = escena
             .particulas
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let vista = vistas
-                    .entry(Arc::as_ptr(&p.definicion.textura))
-                    .or_insert_with(|| gpu.subir_imagenes(&p.definicion.textura));
+                let mut subir = |d: &Definicion| {
+                    let t = &d.material.textura;
+                    vistas
+                        .entry(Arc::as_ptr(t))
+                        .or_insert_with(|| gpu.subir_imagenes(t))[0]
+                        .clone()
+                };
                 ParticulasGpu::nuevas(
                     gpu,
                     p.clone(),
-                    &vista[0],
+                    &mut subir,
                     0x9E37_79B9 ^ u32::try_from(i).unwrap_or(0),
                 )
             })
@@ -663,6 +934,10 @@ impl EscenaGpu {
         Self {
             escena,
             capas,
+            orden,
+            usadas,
+            salidas,
+            copia: None,
             particulas,
             bloom: None,
             guiones,
@@ -692,6 +967,7 @@ impl EscenaGpu {
             .capas
             .iter()
             .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::animados))
+            || self.capas.iter().any(|c| c.video.is_some())
             || !self.particulas.is_empty()
             || self.escena.temblor.is_some()
     }
@@ -723,6 +999,7 @@ impl EscenaGpu {
                 .iter()
                 .any(|c| c.efectos.as_ref().is_some_and(EfectosGpu::usa_raton))
             || self.guiones.is_some()
+            || self.particulas.iter().any(ParticulasGpu::usa_raton)
     }
 
     /// Acerca el puntero suavizado al ratón. Devuelve `true` si se movió.
@@ -746,31 +1023,93 @@ impl EscenaGpu {
         (self.puntero[0] - a).abs() > 1e-4 || (self.puntero[1] - b).abs() > 1e-4
     }
 
-    /// Sube la posición, el color y (si es marioneta) la malla de cada capa. Devuelve qué imagen
-    /// de su textura toca pintar en cada una.
-    fn preparar_capas(&self, gpu: &Gpu, vista: &Vista, segundos: f32) -> Vec<usize> {
-        let mut imagenes = Vec::with_capacity(self.capas.len());
-        for (capa, g) in self.escena.capas.iter().zip(&self.capas) {
-            let (imagen, uv) = capa.textura.uv_en(segundos);
-            imagenes.push(imagen.min(g.grupos.len().saturating_sub(1)));
-            let mut desplazamiento = self.parallax(capa);
-            if let Some(t) = self.escena.temblor {
-                let [x, y] = t.en(segundos);
-                desplazamiento[0] += x * self.escena.ancho;
-                desplazamiento[1] += y * self.escena.alto;
-            }
-            let datos = uniforme(capa, desplazamiento, vista, uv);
+    /// Sitio de la capa `i` con el parallax y el temblor de la cámara.
+    fn colocar(&self, i: usize, segundos: f32) -> Colocacion {
+        let mut sitio = self.escena.colocacion(i);
+        let [x, y] = self.movimiento(sitio.profundidad, segundos);
+        sitio.centro[0] += x;
+        sitio.centro[1] += y;
+        sitio
+    }
+
+    /// Cuánto mueven el parallax y el temblor a algo con esa profundidad.
+    fn movimiento(&self, profundidad: [f32; 2], segundos: f32) -> [f32; 2] {
+        let mut d = self.parallax(profundidad);
+        if let Some(t) = self.escena.temblor {
+            let [x, y] = t.en(segundos);
+            d[0] += x * self.escena.ancho;
+            d[1] += y * self.escena.alto;
+        }
+        d
+    }
+
+    /// Sube la posición, el color y (si es marioneta) la malla de cada capa.
+    fn preparar_capas(&self, gpu: &Gpu, vista: &Vista, segundos: f32) -> Vec<CapaLista> {
+        let mut listas = Vec::with_capacity(self.capas.len());
+        for (i, (capa, g)) in self.escena.capas.iter().zip(&self.capas).enumerate() {
+            let sitio = self.colocar(i, segundos);
+            let (imagen, uv_imagen) = capa.textura.uv_en(segundos);
+            // Con copia previa, la capa pinta esa copia entera.
+            let uv = if g.previo.is_some() {
+                [0.0, 0.0, 1.0, 1.0]
+            } else {
+                uv_imagen
+            };
+            let esquinas = esquinas(capa.tam, &sitio, vista, uv);
+            let [r, v, a] = capa.color;
+            #[allow(clippy::cast_precision_loss)] // opción pequeña
+            let datos = Uniforme {
+                esquinas,
+                color: [r, v, a, capa.alfa],
+                extra: [capa.modo_mezcla as f32, 0.0, 0.0, 0.0],
+            };
             gpu.cola
                 .write_buffer(&g.uniforme, 0, bytemuck::bytes_of(&datos));
             if let Some(malla) = &g.malla {
-                malla.preparar(gpu, capa, desplazamiento, vista, segundos);
+                malla.preparar(gpu, capa, &sitio, vista, segundos);
+            }
+            listas.push(CapaLista {
+                imagen,
+                uv_imagen,
+                esquinas,
+                visible: sitio.visible && capa.alfa > 0.0 && capa.clase != Clase::Grupo,
+            });
+        }
+        listas
+    }
+
+    /// Copia previa, vídeo y efectos de la capa `i`.
+    fn efectos_de_capa(
+        &self,
+        gpu: &Gpu,
+        codificador: &mut wgpu::CommandEncoder,
+        i: usize,
+        lista: &CapaLista,
+        entorno: &Entorno<'_>,
+        lienzo: Option<&wgpu::TextureView>,
+    ) {
+        let g = &self.capas[i];
+        if let Some(p) = &g.previo {
+            if let Some(lienzo) = lienzo {
+                let grupo = gpu.grupo_de_capa(&p.uniforme, lienzo, &gpu.muestreo_sujeto);
+                // De recorte a UV del lienzo.
+                let uv = lista
+                    .esquinas
+                    .map(|[x, y, ..]| [x * 0.5 + 0.5, 0.5 - y * 0.5]);
+                p.pintar(gpu, codificador, &grupo, uv);
+            } else if let Some(grupo) = p.grupos.get(lista.imagen) {
+                let [u0, v0, u1, v1] = lista.uv_imagen;
+                let uv = [[u0, v0], [u1, v0], [u0, v1], [u1, v1]];
+                p.pintar(gpu, codificador, grupo, uv);
             }
         }
-        imagenes
+        if let Some(e) = &g.efectos {
+            e.pintar(gpu, codificador, entorno);
+        }
     }
 
     /// Desplazamiento de una capa por el parallax, en unidades de escena.
-    fn parallax(&self, capa: &Capa) -> [f32; 2] {
+    fn parallax(&self, profundidad: [f32; 2]) -> [f32; 2] {
         let Some(p) = self.escena.parallax else {
             return [0.0, 0.0];
         };
@@ -778,8 +1117,8 @@ impl EscenaGpu {
         // del tamaño de la escena hacia el lado contrario.
         let k = p.cantidad * p.influencia * 0.1;
         [
-            -(self.puntero[0] - 0.5) * capa.profundidad[0] * k * self.escena.ancho,
-            (self.puntero[1] - 0.5) * capa.profundidad[1] * k * self.escena.alto,
+            -(self.puntero[0] - 0.5) * profundidad[0] * k * self.escena.ancho,
+            (self.puntero[1] - 0.5) * profundidad[1] * k * self.escena.alto,
         ]
     }
 
@@ -832,7 +1171,7 @@ impl EscenaGpu {
                     let tam_texto = [t.ancho as f32, t.alto as f32];
                     capa.tam = tam_texto;
                     capa.textura = Arc::new(t);
-                    self.capas[i] = capa_gpu(gpu, capa, &mut HashMap::new());
+                    self.capas[i] = capa_gpu(gpu, capa, &mut HashMap::new(), &self.salidas);
                 }
                 Err(e) => eprintln!("wallux-render: texto de «{}»: {e}", capa.nombre),
             }
@@ -842,6 +1181,7 @@ impl EscenaGpu {
 
     /// Pinta la escena en `destino` (de tamaño `tam`) en el segundo `t`. No espera a la GPU.
     /// Devuelve `false` si no hizo falta pintar porque nada cambió desde el último cuadro.
+    #[allow(clippy::too_many_lines)] // los pasos de un cuadro, en orden
     pub fn pintar(
         &mut self,
         gpu: &Gpu,
@@ -859,15 +1199,36 @@ impl EscenaGpu {
         self.pintada = Some(tam);
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
-        let imagenes = self.preparar_capas(gpu, &vista, segundos);
+        let listas = self.preparar_capas(gpu, &vista, segundos);
         let mut codificador =
             gpu.dispositivo
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("cuadro"),
                 });
-        for p in &mut self.particulas {
-            p.preparar(gpu, &vista, segundos);
+        let sitios: Vec<Colocacion> = self
+            .particulas
+            .iter()
+            .map(|p| {
+                let mut c = e.en_padre(p.objeto.padre, p.objeto.colocacion());
+                let [x, y] = self.movimiento(c.profundidad, segundos);
+                c.centro[0] += x;
+                c.centro[1] += y;
+                c
+            })
+            .collect();
+        let raton = [
+            vista.centro[0] + (self.puntero[0] * 2.0 - 1.0) * vista.medio[0],
+            vista.centro[1] - (self.puntero[1] * 2.0 - 1.0) * vista.medio[1],
+        ];
+        for (p, sitio) in self.particulas.iter_mut().zip(&sitios) {
+            p.preparar(gpu, &vista, segundos, sitio, raton);
         }
+        for g in &mut self.capas {
+            if let Some((video, destino)) = &mut g.video {
+                video.subir(gpu, destino);
+            }
+        }
+        let e = &self.escena;
         let entorno = Entorno {
             segundos,
             dia: hora_del_dia(),
@@ -875,9 +1236,11 @@ impl EscenaGpu {
             puntero: self.puntero,
             puntero_anterior: self.puntero_anterior,
         };
-        for g in &self.capas {
-            if let Some(efectos) = &g.efectos {
-                efectos.pintar(gpu, &mut codificador, &entorno);
+        for &i in &self.orden {
+            let capa = &e.capas[i];
+            if capa.clase != Clase::Captura && (listas[i].visible || self.usadas.contains(&capa.id))
+            {
+                self.efectos_de_capa(gpu, &mut codificador, i, &listas[i], &entorno, None);
             }
         }
         if let Some(ajustes) = e.bloom
@@ -885,69 +1248,145 @@ impl EscenaGpu {
         {
             self.bloom = Some(crate::bloom::BloomGpu::nuevo(gpu, ajustes, tam));
         }
-        let lienzo = self.bloom.as_ref().map_or(destino, |b| b.escena());
+        if e.capas.iter().any(lee_lo_de_debajo)
+            && self.copia.as_ref().is_none_or(|(v, _)| {
+                let t = v.texture();
+                [t.width(), t.height()] != tam
+            })
         {
-            let [r, g, b] = e.fondo.map(f64::from);
-            let mut pase = codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("escena"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: lienzo,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let particulas = |pase: &mut wgpu::RenderPass<'_>, despues_de: usize| {
-                for p in self
-                    .particulas
-                    .iter()
-                    .filter(|p| p.despues_de == despues_de)
-                {
-                    pase.set_pipeline(match p.mezcla() {
-                        Mezcla::Alfa => &gpu.particulas_alfa,
-                        Mezcla::Aditiva => &gpu.particulas_aditiva,
-                    });
-                    p.dibujar(pase);
-                }
-            };
-            particulas(&mut pase, 0);
-            for (i, (g, imagen)) in self.capas.iter().zip(imagenes).enumerate() {
-                if !e.capas[i].visible {
-                    particulas(&mut pase, i + 1);
-                    continue;
-                }
-                pase.set_bind_group(0, &g.grupos[imagen], &[]);
-                if let Some(malla) = &g.malla {
-                    pase.set_pipeline(match g.mezcla {
-                        Mezcla::Alfa => &gpu.malla_alfa,
-                        Mezcla::Aditiva => &gpu.malla_aditiva,
-                    });
-                    pase.set_vertex_buffer(0, malla.vertices.slice(..));
-                    pase.set_index_buffer(malla.indices.slice(..), wgpu::IndexFormat::Uint16);
-                    pase.draw_indexed(0..malla.cuantos, 0, 0..1);
-                } else {
-                    pase.set_pipeline(match g.mezcla {
-                        Mezcla::Alfa => &gpu.alfa,
-                        Mezcla::Aditiva => &gpu.aditiva,
-                    });
-                    pase.draw(0..6, 0..1);
-                }
-                particulas(&mut pase, i + 1);
+            self.copia = Some(copia_de_lienzo(gpu, tam));
+        }
+        let lienzo = self.bloom.as_ref().map_or(destino, |b| b.escena());
+        let [r, g, b] = e.fondo.map(f64::from);
+        let mut load = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+        // La escena se pinta por tramos: una capa que lee lo de debajo obliga a cerrar el pase.
+        let mut desde = 0;
+        for i in 0..e.capas.len() {
+            let captura = e.capas[i].clase == Clase::Captura;
+            let usada = self.usadas.contains(&e.capas[i].id);
+            if !(listas[i].visible && lee_lo_de_debajo(&e.capas[i]) || captura && usada) {
+                continue;
+            }
+            self.tramo(gpu, &mut codificador, lienzo, load, &listas, desde..i);
+            load = wgpu::LoadOp::Load;
+            desde = i;
+            if captura {
+                self.efectos_de_capa(gpu, &mut codificador, i, &listas[i], &entorno, Some(lienzo));
+            }
+            if con_mezcla(&e.capas[i])
+                && let Some((copia, _)) = &self.copia
+            {
+                codificador.copy_texture_to_texture(
+                    lienzo.texture().as_image_copy(),
+                    copia.texture().as_image_copy(),
+                    copia.texture().size(),
+                );
             }
         }
+        self.tramo(
+            gpu,
+            &mut codificador,
+            lienzo,
+            load,
+            &listas,
+            desde..e.capas.len(),
+        );
         if let Some(b) = &self.bloom {
             b.pintar(&mut codificador, destino);
         }
         gpu.cola.submit([codificador.finish()]);
         true
     }
+
+    /// Pinta las capas de `rango` y las partículas que van tras cada una (y, en el primer tramo,
+    /// las que van antes de todas).
+    fn tramo(
+        &self,
+        gpu: &Gpu,
+        codificador: &mut wgpu::CommandEncoder,
+        lienzo: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        listas: &[CapaLista],
+        rango: std::ops::Range<usize>,
+    ) {
+        let primero = matches!(load, wgpu::LoadOp::Clear(_));
+        let mut pase = pase_sobre(codificador, lienzo, load);
+        let particulas = |pase: &mut wgpu::RenderPass<'_>, despues_de: usize| {
+            for p in self
+                .particulas
+                .iter()
+                .filter(|p| p.despues_de == despues_de)
+            {
+                p.dibujar(gpu, pase);
+            }
+        };
+        if primero {
+            particulas(&mut pase, 0);
+        }
+        for i in rango {
+            let (capa, g) = (&self.escena.capas[i], &self.capas[i]);
+            if listas[i].visible {
+                let imagen = listas[i].imagen.min(g.grupos.len().saturating_sub(1));
+                pase.set_bind_group(0, &g.grupos[imagen], &[]);
+                let fondo = self.copia.as_ref().filter(|_| con_mezcla(capa));
+                if let Some((_, grupo)) = fondo {
+                    pase.set_bind_group(1, grupo, &[]);
+                }
+                let aditiva =
+                    g.mezcla == Mezcla::Aditiva || MODOS_ADITIVOS.contains(&capa.modo_mezcla);
+                pase.set_pipeline(match (fondo.is_some(), g.malla.is_some(), aditiva) {
+                    (true, false, _) => &gpu.fondo,
+                    (true, true, _) => &gpu.malla_fondo,
+                    (false, false, false) => &gpu.alfa,
+                    (false, false, true) => &gpu.aditiva,
+                    (false, true, false) => &gpu.malla_alfa,
+                    (false, true, true) => &gpu.malla_aditiva,
+                });
+                if let Some(malla) = &g.malla {
+                    pase.set_vertex_buffer(0, malla.vertices.slice(..));
+                    pase.set_index_buffer(malla.indices.slice(..), wgpu::IndexFormat::Uint16);
+                    pase.draw_indexed(0..malla.cuantos, 0, 0..1);
+                } else {
+                    pase.draw(0..6, 0..1);
+                }
+            }
+            particulas(&mut pase, i + 1);
+        }
+    }
+}
+
+/// Lo que hace falta para pintar una capa en este cuadro.
+struct CapaLista {
+    /// Imagen de su textura (GIF de varias hojas) y la parte que toca.
+    imagen: usize,
+    uv_imagen: [f32; 4],
+    esquinas: [[f32; 4]; 4],
+    visible: bool,
+}
+
+/// Si se mezcla con lo de debajo de una forma que la GPU no hace sola.
+fn con_mezcla(capa: &Capa) -> bool {
+    capa.modo_mezcla != 0 && !MODOS_ADITIVOS.contains(&capa.modo_mezcla)
+}
+
+fn lee_lo_de_debajo(capa: &Capa) -> bool {
+    capa.clase == Clase::Captura || con_mezcla(capa)
+}
+
+/// Textura del tamaño del lienzo y su grupo para las mezclas.
+fn copia_de_lienzo(gpu: &Gpu, tam: [u32; 2]) -> (wgpu::TextureView, wgpu::BindGroup) {
+    let vista = efectos::textura_destino(gpu, tam);
+    let grupo = gpu
+        .dispositivo
+        .create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fondo"),
+            layout: &gpu.disposicion_fondo,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&vista),
+            }],
+        });
+    (vista, grupo)
 }
 
 /// Fracción del día (0 a medianoche, 0.5 a mediodía) en UTC: los fondos que la usan la toman
@@ -959,27 +1398,6 @@ fn hora_del_dia() -> f32 {
     #[allow(clippy::cast_precision_loss)] // menos de 86 400
     let fraccion = segundos as f32 / 86_400.0;
     fraccion
-}
-
-fn uniforme(capa: &Capa, desplazamiento: [f32; 2], vista: &Vista, uv: [f32; 4]) -> Uniforme {
-    let [r, g, b] = capa.color;
-    let mut esquinas = esquinas(capa, vista, uv);
-    if desplazamiento != [0.0, 0.0] {
-        // La vista es afín: mover el centro es sumar lo mismo a cada esquina en recorte.
-        let [x0, y0] = vista.a_recorte(capa.centro);
-        let [x1, y1] = vista.a_recorte([
-            capa.centro[0] + desplazamiento[0],
-            capa.centro[1] + desplazamiento[1],
-        ]);
-        for e in &mut esquinas {
-            e[0] += x1 - x0;
-            e[1] += y1 - y0;
-        }
-    }
-    Uniforme {
-        esquinas,
-        color: [r, g, b, capa.alfa],
-    }
 }
 
 /// Textura de destino que además se puede copiar a la CPU.
@@ -1005,7 +1423,10 @@ impl Lienzo {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMATO,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            // Las capas de composición leen lo ya pintado.
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });

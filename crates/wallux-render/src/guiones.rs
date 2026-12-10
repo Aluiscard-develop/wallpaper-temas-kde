@@ -329,6 +329,7 @@ mod pruebas {
                 otras_imagenes: Vec::new(),
                 bloques: None,
                 fotogramas: Vec::new(),
+                ..Textura::default()
             }),
             centro: [10.0, 20.0],
             tam: [1.0, 1.0],
@@ -354,6 +355,7 @@ mod pruebas {
             profundidad: [0.0, 0.0],
             marioneta: None,
             animaciones: Vec::new(),
+            ..Capa::default()
         }
     }
 

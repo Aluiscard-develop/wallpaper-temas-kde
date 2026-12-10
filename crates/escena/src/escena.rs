@@ -6,7 +6,7 @@
 //! Capas de imagen y de texto, efectos y partículas. Lo que aún no se pinta (sonido,
 //! luces, modelos 3D, marionetas) se anota en [`Escena::omitido`] para medir cuánto falta.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -15,15 +15,16 @@ use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
 use crate::guion::{self, Guion, Propiedad};
 use crate::marioneta::{CapaAnimacion, Marioneta};
-use crate::particulas::Definicion;
+use crate::particulas::{Definicion, Hijo, Material, TipoHijo};
 use crate::tex::{self, Textura};
 use crate::texto;
 use crate::valores::{booleano, crudo, numero, vector_n};
 use crate::{Error, Resultado};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mezcla {
     /// Mezcla por alfa (`translucent`, `normal`).
+    #[default]
     Alfa,
     /// Suma (`additive`).
     Aditiva,
@@ -39,7 +40,31 @@ impl Mezcla {
     }
 }
 
-#[derive(Debug, Clone)]
+/// De dónde sale lo que pinta una capa.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Clase {
+    /// Su textura.
+    #[default]
+    Imagen,
+    /// Nada: solo mueve a sus hijas.
+    Grupo,
+    /// Lo que ya hay pintado debajo (capas de composición y a pantalla completa).
+    Captura,
+}
+
+/// Sitio de una capa en la escena, ya sumado el de sus padres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Colocacion {
+    pub centro: [f32; 2],
+    pub escala: [f32; 2],
+    pub angulo: f32,
+    /// Falso si ella o algún padre está oculto.
+    pub visible: bool,
+    /// Parallax: el del padre más alto manda sobre sus hijas.
+    pub profundidad: [f32; 2],
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Capa {
     pub nombre: String,
     pub textura: Arc<Textura>,
@@ -66,6 +91,14 @@ pub struct Capa {
     /// Malla con huesos (`puppet` del modelo) y sus capas de animación; `None` = cuadro simple.
     pub marioneta: Option<Arc<Marioneta>>,
     pub animaciones: Vec<CapaAnimacion>,
+    pub id: i64,
+    /// Índice de la capa padre en [`Escena::capas`]: `centro`, `escala` y `angulo` son relativos.
+    pub padre: Option<usize>,
+    pub clase: Clase,
+    /// `colorBlendMode` de WE: cómo se mezcla con lo de debajo (0 = normal).
+    pub modo_mezcla: u32,
+    /// Del origen al centro, antes de escalar (texto alineado a un lado).
+    pub ancla: [f32; 2],
 }
 
 /// Lo necesario para volver a rasterizar una capa de texto.
@@ -82,10 +115,28 @@ pub struct ObjetoParticulas {
     pub nombre: String,
     /// Se pinta tras las primeras `despues_de` capas de imagen.
     pub despues_de: usize,
+    /// Índice de la capa padre.
+    pub padre: Option<usize>,
     pub origen: [f32; 2],
     pub escala: [f32; 2],
     pub angulo: f32,
+    /// `parallaxDepth`.
+    pub profundidad: [f32; 2],
     pub definicion: Definicion,
+}
+
+impl ObjetoParticulas {
+    /// Sitio relativo a su padre.
+    #[must_use]
+    pub fn colocacion(&self) -> Colocacion {
+        Colocacion {
+            centro: self.origen,
+            escala: self.escala,
+            angulo: self.angulo,
+            visible: true,
+            profundidad: self.profundidad,
+        }
+    }
 }
 
 /// Resplandor de la escena entera (`general.bloom`): lo que pasa de `umbral` se difumina y se suma
@@ -146,6 +197,113 @@ pub struct Escena {
     pub avisos: Vec<String>,
 }
 
+impl Escena {
+    /// Sitio de la capa `i` en la escena.
+    #[must_use]
+    pub fn colocacion(&self, i: usize) -> Colocacion {
+        let c = &self.capas[i];
+        self.en_padre(
+            c.padre,
+            Colocacion {
+                centro: c.centro,
+                escala: c.escala,
+                angulo: c.angulo,
+                visible: c.visible,
+                profundidad: c.profundidad,
+            },
+        )
+        .con_ancla(c.ancla)
+    }
+
+    /// Pasa una colocación relativa al padre a coordenadas de escena.
+    #[must_use]
+    pub fn en_padre(&self, padre: Option<usize>, mut l: Colocacion) -> Colocacion {
+        let mut siguiente = padre;
+        // El tope corta los ciclos de un archivo mal hecho.
+        for _ in 0..32 {
+            let Some(p) = siguiente.and_then(|i| self.capas.get(i)) else {
+                break;
+            };
+            let (seno, coseno) = p.angulo.sin_cos();
+            let [x, y] = [l.centro[0] * p.escala[0], l.centro[1] * p.escala[1]];
+            l.centro = [
+                p.centro[0] + x * coseno - y * seno,
+                p.centro[1] + x * seno + y * coseno,
+            ];
+            l.escala = [l.escala[0] * p.escala[0], l.escala[1] * p.escala[1]];
+            l.angulo += p.angulo;
+            l.visible &= p.visible;
+            l.profundidad = p.profundidad;
+            siguiente = p.padre;
+        }
+        l
+    }
+}
+
+impl Colocacion {
+    fn con_ancla(mut self, ancla: [f32; 2]) -> Self {
+        let (seno, coseno) = self.angulo.sin_cos();
+        let [x, y] = [ancla[0] * self.escala[0], ancla[1] * self.escala[1]];
+        self.centro[0] += x * coseno - y * seno;
+        self.centro[1] += x * seno + y * coseno;
+        self
+    }
+}
+
+/// Ids de capas que otras necesitan aunque estén ocultas: padres, `dependencies` y texturas
+/// `_rt_imageLayerComposite_…`. `None` = todas (un guion las busca por nombre).
+fn capas_necesarias(objetos: &[Value]) -> Option<BTreeSet<i64>> {
+    fn recorrer(v: &Value, ids: &mut BTreeSet<i64>, todas: &mut bool) {
+        match v {
+            Value::Object(o) => {
+                for (k, v) in o {
+                    if k == "script" && v.as_str().is_some_and(|s| s.contains("thisScene.")) {
+                        *todas = true;
+                    }
+                    recorrer(v, ids, todas);
+                }
+            }
+            Value::Array(l) => l.iter().for_each(|v| recorrer(v, ids, todas)),
+            Value::String(s) => ids.extend(efecto::capa_compuesta(s)),
+            _ => {}
+        }
+    }
+    let mut ids = BTreeSet::new();
+    let mut todas = false;
+    for o in objetos {
+        ids.extend(o.get("parent").and_then(Value::as_i64));
+        if let Some(d) = o.get("dependencies").and_then(Value::as_array) {
+            ids.extend(d.iter().filter_map(Value::as_i64));
+        }
+        recorrer(o, &mut ids, &mut todas);
+    }
+    (!todas).then_some(ids)
+}
+
+/// Textura lisa de `tam` píxeles.
+fn lisa(tam: [u32; 2], color: [u8; 4]) -> Arc<Textura> {
+    let [ancho, alto] = tam;
+    Arc::new(Textura {
+        banderas: tex::banderas::SUJETAR_UV,
+        ancho,
+        alto,
+        ancho_imagen: ancho,
+        alto_imagen: alto,
+        rgba: color.repeat(ancho as usize * alto as usize),
+        ..Textura::default()
+    })
+}
+
+/// Lado mayor de las texturas de las capas de composición y de color liso.
+const LADO_MAXIMO: f32 = 2048.0;
+
+/// Tamaño en píxeles para una capa de `tam` unidades, sin pasar de [`LADO_MAXIMO`].
+fn en_pixeles(tam: [f32; 2]) -> [u32; 2] {
+    let k = (LADO_MAXIMO / tam[0].max(tam[1]).max(1.0)).min(1.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positivo y acotado
+    tam.map(|t| (t * k).round().max(1.0) as u32)
+}
+
 /// Carga la escena `archivo` (normalmente `scene.json`) de una fuente.
 pub fn cargar(fuente: &Fuente, archivo: &str) -> Resultado<Escena> {
     Cargador {
@@ -201,59 +359,57 @@ impl Cargador<'_> {
             .map_or(&[][..], Vec::as_slice);
 
         let mut capas = Vec::new();
-        let mut particulas = Vec::new();
+        let mut particulas: Vec<ObjetoParticulas> = Vec::new();
+        let necesarias = capas_necesarias(objetos);
+        let mut padres_capas: Vec<Option<i64>> = Vec::new();
+        let mut padres_particulas: Vec<Option<i64>> = Vec::new();
         for objeto in objetos {
             let con_guion = objeto
                 .get("visible")
                 .and_then(|v| v.get("script"))
                 .is_some();
-            if !con_guion && !booleano(objeto.get("visible"), true) {
+            let id = objeto.get("id").and_then(Value::as_i64).unwrap_or(-1);
+            let padre = objeto.get("parent").and_then(Value::as_i64);
+            let oculta = !con_guion && !booleano(objeto.get("visible"), true);
+            if oculta && necesarias.as_ref().is_some_and(|n| !n.contains(&id)) {
                 continue;
             }
-            if let Some(archivo) = objeto.get("particle").and_then(Value::as_str) {
-                match self.particulas(objeto, archivo, capas.len()) {
-                    Ok(p) => particulas.push(p),
-                    Err(Error::Falta(que)) => self.omitir(&format!("falta {que}")),
-                    Err(e) => {
-                        self.omitir("partículas");
-                        self.avisos.push(format!("partículas {archivo}: {e}"));
-                    }
+            // Las capas de esta vuelta heredan el id y el padre del objeto.
+            padres_capas.resize(capas.len(), None);
+            padres_particulas.resize(particulas.len(), None);
+            let antes = (capas.len(), particulas.len());
+            self.objeto(objeto, [ancho, alto], &mut capas, &mut particulas);
+            if capas.len() > antes.0 {
+                let c = &mut capas[antes.0];
+                c.id = id;
+                c.visible &= !oculta;
+                padres_capas.push(padre);
+            } else if particulas.len() > antes.1 {
+                if oculta {
+                    particulas.pop();
+                } else {
+                    padres_particulas.push(padre);
                 }
-                continue;
             }
-            if objeto.get("text").is_some() {
-                match self.texto(objeto, [ancho, alto]) {
-                    Ok(capa) => capas.push(capa),
-                    Err(e) => {
-                        self.omitir("texto");
-                        self.avisos.push(format!("texto: {e}"));
-                    }
-                }
-                continue;
-            }
-            // Los modelos 3D («model») son mallas .mdl como las marionetas: se pintan de frente.
-            let imagen = ["image", "model"]
-                .into_iter()
-                .find_map(|k| objeto.get(k).and_then(Value::as_str))
-                .filter(|s| !s.is_empty());
-            let Some(imagen) = imagen else {
-                let tipo = ["sound", "light"]
-                    .into_iter()
-                    .find(|k| objeto.get(*k).is_some())
-                    .map_or("objeto desconocido", |k| {
-                        if k == "sound" { "sonido" } else { "luces" }
-                    });
-                self.omitir(tipo);
-                continue;
-            };
-            match self.capa(objeto, imagen, [ancho, alto]) {
-                Ok(Some(capa)) => capas.push(capa),
-                Ok(None) => {}
-                Err(Error::Falta(que)) => self.omitir(&format!("falta {que}")),
-                Err(e) => return Err(e),
+            // Un objeto que no pinta nada también puede mover a sus hijas.
+            let es_padre = objetos
+                .iter()
+                .any(|o| o.get("parent").and_then(Value::as_i64) == Some(id));
+            if es_padre && capas.len() == antes.0 {
+                capas.push(grupo(objeto, id, !oculta));
+                padres_capas.push(padre);
             }
         }
-
+        let capas_por_id: HashMap<i64, usize> =
+            capas.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+        let indice = |id: Option<i64>| capas_por_id.get(&id?).copied();
+        let padres_capas: Vec<Option<usize>> = padres_capas.into_iter().map(indice).collect();
+        for (c, p) in capas.iter_mut().zip(padres_capas) {
+            c.padre = p;
+        }
+        for (x, p) in particulas.iter_mut().zip(padres_particulas) {
+            x.padre = indice(p);
+        }
         if ancho <= 0.0 || alto <= 0.0 {
             // Proyección automática: el tamaño de la primera capa, o 1920×1080.
             [ancho, alto] = capas.first().map_or([1920.0, 1080.0], |c| {
@@ -274,8 +430,63 @@ impl Cargador<'_> {
         })
     }
 
+    /// Añade a `capas` o `particulas` lo que pinte un objeto de la escena (como mucho una cosa).
+    fn objeto(
+        &mut self,
+        objeto: &Value,
+        escena: [f32; 2],
+        capas: &mut Vec<Capa>,
+        particulas: &mut Vec<ObjetoParticulas>,
+    ) {
+        if let Some(archivo) = objeto.get("particle").and_then(Value::as_str) {
+            match self.particulas(objeto, archivo, capas.len()) {
+                Ok(p) => particulas.push(p),
+                Err(Error::Falta(que)) => self.omitir(&format!("falta {que}")),
+                Err(e) => {
+                    self.omitir("partículas");
+                    self.avisos.push(format!("partículas {archivo}: {e}"));
+                }
+            }
+            return;
+        }
+        if objeto.get("text").is_some() {
+            match self.texto(objeto) {
+                Ok(capa) => capas.push(capa),
+                Err(e) => {
+                    self.omitir("texto");
+                    self.avisos.push(format!("texto: {e}"));
+                }
+            }
+            return;
+        }
+        // Los modelos 3D («model») son mallas .mdl como las marionetas: se pintan de frente.
+        let imagen = ["image", "model"]
+            .into_iter()
+            .find_map(|k| objeto.get(k).and_then(Value::as_str))
+            .filter(|s| !s.is_empty());
+        let Some(imagen) = imagen else {
+            let tipo = ["sound", "light"]
+                .into_iter()
+                .find(|k| objeto.get(*k).is_some())
+                .map_or("objeto desconocido", |k| {
+                    if k == "sound" { "sonido" } else { "luces" }
+                });
+            self.omitir(tipo);
+            return;
+        };
+        match self.capa(objeto, imagen, escena) {
+            Ok(Some(capa)) => capas.push(capa),
+            Ok(None) => {}
+            Err(Error::Falta(que)) => self.omitir(&format!("falta {que}")),
+            Err(e) => {
+                self.omitir("capas que no se pudieron leer");
+                self.avisos.push(format!("{imagen}: {e}"));
+            }
+        }
+    }
+
     /// Una capa de texto: la textura sale de rasterizar el texto.
-    fn texto(&mut self, objeto: &Value, escena: [f32; 2]) -> Resultado<Capa> {
+    fn texto(&mut self, objeto: &Value) -> Resultado<Capa> {
         let campo = objeto.get("text").unwrap_or(&Value::Null);
         let texto = crudo(campo).as_str().unwrap_or("").to_owned();
         let ttf = match objeto.get("font").and_then(Value::as_str) {
@@ -284,10 +495,6 @@ impl Cargador<'_> {
         }
         .or_else(texto::fuente_del_sistema)
         .ok_or_else(|| Error::Falta("una fuente para el texto".into()))?;
-        let caja = objeto
-            .get("size")
-            .map(|v| vector_n(Some(v), [0.0, 0.0]))
-            .filter(|[w, h]| *w > 0.0 && *h > 0.0);
         let ajustes = texto::Ajustes {
             puntos: numero(objeto.get("pointsize"), 32.0),
             horizontal: texto::Alineacion::desde(
@@ -301,7 +508,8 @@ impl Cargador<'_> {
                     .unwrap_or("center"),
             ),
             relleno: numero(objeto.get("padding"), 0.0),
-            caja,
+            // `size` es lo que medía el texto al guardar la escena: si cambia, no vale.
+            caja: None,
         };
         let textura = Arc::new(texto::rasterizar(&ttf, &texto, &ajustes)?);
         let vivo = TextoVivo {
@@ -311,10 +519,7 @@ impl Cargador<'_> {
         };
         #[allow(clippy::cast_precision_loss)] // tamaños de textura
         let tam = [textura.ancho as f32, textura.alto as f32];
-        let origen = vector_n(
-            objeto.get("origin"),
-            [escena[0] / 2.0, escena[1] / 2.0, 0.0],
-        );
+        let origen = vector_n(objeto.get("origin"), [0.0; 3]);
         let escala = vector_n(objeto.get("scale"), [1.0, 1.0, 1.0]);
         let angulos = vector_n(objeto.get("angles"), [0.0, 0.0, 0.0]);
         let brillo = numero(objeto.get("brightness"), 1.0);
@@ -336,12 +541,14 @@ impl Cargador<'_> {
             visible: booleano(objeto.get("visible"), true),
             guiones: guion::de_objeto(objeto),
             texto: Some(vivo),
-            profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
-            marioneta: None,
-            animaciones: Vec::new(),
+            profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
+            modo_mezcla: modo_mezcla(objeto),
+            ancla: ajustes.ancla(tam),
+            ..Capa::default()
         })
     }
 
+    #[allow(clippy::too_many_lines)] // una rama por clase de capa
     fn capa(&mut self, objeto: &Value, imagen: &str, escena: [f32; 2]) -> Resultado<Option<Capa>> {
         let modelo = self.fuente.leer_json(imagen)?;
         let marioneta = match modelo.get("puppet").and_then(Value::as_str) {
@@ -367,33 +574,79 @@ impl Cargador<'_> {
             .and_then(Value::as_array)
             .and_then(|p| p.first())
             .ok_or_else(|| Error::formato(format!("{material_ruta} sin pases")))?;
-        let Some(nombre_tex) = pase
+        let nombre_tex = pase
             .get("textures")
             .and_then(Value::as_array)
             .and_then(|t| t.first())
-            .and_then(Value::as_str)
-        else {
-            self.omitir("capas sin textura (solo shader)");
-            return Ok(None);
+            .and_then(Value::as_str);
+        let shader = pase.get("shader").and_then(Value::as_str).unwrap_or("");
+        let tam_objeto = objeto
+            .get("size")
+            .map(|v| vector_n(Some(v), [0.0, 0.0]))
+            .filter(|t| t[0] > 0.0 && t[1] > 0.0);
+        let completa = booleano(modelo.get("fullscreen"), false);
+        // «passthrough»: pinta lo que ya hay debajo, pasado por sus efectos.
+        let captura = booleano(modelo.get("passthrough"), false)
+            || nombre_tex.is_some_and(|n| n.starts_with("_rt_"));
+        let clase = if captura {
+            Clase::Captura
+        } else {
+            Clase::Imagen
         };
-        if nombre_tex.starts_with("_rt_") {
-            self.omitir("texturas de render (efectos)");
-            return Ok(None);
+        let mut efectos = efectos;
+        let textura = if captura {
+            if efectos.is_empty() && modo_mezcla(objeto) == 0 {
+                // Sin efectos dejaría lo de debajo igual.
+                return Ok(None);
+            }
+            let t = if completa {
+                escena
+            } else {
+                tam_objeto.unwrap_or(escena)
+            };
+            let [ancho, alto] = en_pixeles(t);
+            Arc::new(Textura {
+                banderas: tex::banderas::SUJETAR_UV,
+                ancho,
+                alto,
+                ancho_imagen: ancho,
+                alto_imagen: alto,
+                ..Textura::default()
+            })
+        } else if let Some(n) = nombre_tex {
+            self.textura(n)?
+        } else if efectos.is_empty() && shader == "flat" {
+            lisa([1, 1], [255; 4])
+        } else {
+            lisa(en_pixeles(tam_objeto.unwrap_or(escena)), [255; 4])
+        };
+        // Un material con shader propio se pinta como un efecto más, el primero.
+        if !captura && !shader.starts_with("genericimage") && !shader.is_empty() && shader != "flat"
+        {
+            match self.cargador_de_efectos(|c| c.material(material_ruta)) {
+                Ok(e) => efectos.insert(0, e),
+                Err(e) => {
+                    self.omitir(&format!("shader {shader}"));
+                    self.avisos.push(format!("shader {shader}: {e}"));
+                }
+            }
         }
-        let textura = self.textura(nombre_tex)?;
         let mezcla = Mezcla::desde(pase.get("blending").and_then(Value::as_str).unwrap_or(""));
 
         #[allow(clippy::cast_precision_loss)] // tamaños de textura
         let tam_textura = [textura.ancho_imagen as f32, textura.alto_imagen as f32];
-        let pantalla_completa =
-            booleano(modelo.get("fullscreen"), false) || booleano(modelo.get("autosize"), false);
-        let (centro, tam) = if pantalla_completa {
+        let (centro, tam) = if completa {
             ([escena[0] / 2.0, escena[1] / 2.0], escena)
         } else {
-            let tam_modelo = [
-                numero(modelo.get("width"), tam_textura[0]),
-                numero(modelo.get("height"), tam_textura[1]),
-            ];
+            // «autosize»: el tamaño del modelo es el de su textura.
+            let tam_modelo = if booleano(modelo.get("autosize"), false) {
+                tam_textura
+            } else {
+                [
+                    numero(modelo.get("width"), tam_textura[0]),
+                    numero(modelo.get("height"), tam_textura[1]),
+                ]
+            };
             let origen = vector_n(
                 objeto.get("origin"),
                 [escena[0] / 2.0, escena[1] / 2.0, 0.0],
@@ -428,10 +681,32 @@ impl Cargador<'_> {
                 .filter(|g| g.propiedad != Propiedad::Texto)
                 .collect(),
             texto: None,
-            profundidad: vector_n(objeto.get("parallaxDepth"), [0.0, 0.0]),
+            profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
             marioneta,
             animaciones,
+            modo_mezcla: modo_mezcla(objeto),
+            ancla: alineacion(objeto, tam),
+            clase,
+            ..Capa::default()
         }))
+    }
+
+    /// Llama a `hacer` con un cargador de efectos que comparte las texturas de la escena.
+    fn cargador_de_efectos<R>(&mut self, hacer: impl FnOnce(&mut efecto::Cargador<'_>) -> R) -> R {
+        let fuente = self.fuente;
+        let texturas = &mut self.texturas;
+        let mut cargar_textura = |n: &str| -> Resultado<Arc<Textura>> {
+            if let Some(t) = texturas.get(n) {
+                return Ok(Arc::clone(t));
+            }
+            let t = Arc::new(efecto::leer_textura(fuente, n)?);
+            texturas.insert(n.to_owned(), Arc::clone(&t));
+            Ok(t)
+        };
+        hacer(&mut efecto::Cargador {
+            fuente,
+            texturas: &mut cargar_textura,
+        })
     }
 
     /// Efectos del objeto; los que no cargan se anotan como omitidos.
@@ -451,22 +726,7 @@ impl Cargador<'_> {
                 .filter(|n| !n.is_empty())
                 .unwrap_or("?")
                 .to_owned();
-            let fuente = self.fuente;
-            let texturas = &mut self.texturas;
-            let mut cargar_textura = |n: &str| -> Resultado<Arc<Textura>> {
-                if let Some(t) = texturas.get(n) {
-                    return Ok(Arc::clone(t));
-                }
-                let t = Arc::new(efecto::leer_textura(fuente, n)?);
-                texturas.insert(n.to_owned(), Arc::clone(&t));
-                Ok(t)
-            };
-            match (efecto::Cargador {
-                fuente,
-                texturas: &mut cargar_textura,
-            })
-            .cargar(efecto)
-            {
+            match self.cargador_de_efectos(|c| c.cargar(efecto)) {
                 Ok(Some(e)) => efectos.push(e),
                 Ok(None) => {}
                 Err(e) => {
@@ -484,6 +744,35 @@ impl Cargador<'_> {
         archivo: &str,
         despues_de: usize,
     ) -> Resultado<ObjetoParticulas> {
+        let definicion = self
+            .definicion_de_particulas(archivo, 0)?
+            .con_ajustes(objeto.get("instanceoverride"));
+        for (que, n) in &definicion.omitido {
+            *self
+                .omitido
+                .entry(format!("partículas: {que}"))
+                .or_default() += n;
+        }
+        let origen = vector_n(objeto.get("origin"), [0.0; 3]);
+        let escala = vector_n(objeto.get("scale"), [1.0; 3]);
+        Ok(ObjetoParticulas {
+            nombre: objeto
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            despues_de,
+            padre: None,
+            origen: [origen[0], origen[1]],
+            escala: [escala[0], escala[1]],
+            angulo: vector_n(objeto.get("angles"), [0.0; 3])[2],
+            profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
+            definicion,
+        })
+    }
+
+    /// Lee un sistema de partículas con su material y sus hijos.
+    fn definicion_de_particulas(&mut self, archivo: &str, nivel: usize) -> Resultado<Definicion> {
         let json = self.fuente.leer_json(archivo)?;
         let ruta_material = json
             .get("material")
@@ -503,28 +792,47 @@ impl Cargador<'_> {
             .ok_or_else(|| Error::formato(format!("{ruta_material} sin textura")))?;
         let textura = self.textura(nombre_tex)?;
         let mezcla = Mezcla::desde(pase.get("blending").and_then(Value::as_str).unwrap_or(""));
-        let definicion =
-            Definicion::leer(&json, textura, mezcla).con_ajustes(objeto.get("instanceoverride"));
-        for (que, n) in &definicion.omitido {
-            *self
-                .omitido
-                .entry(format!("partículas: {que}"))
-                .or_default() += n;
+        let constante = |clave: &str, defecto: f32| {
+            numero(
+                pase.get("constantshadervalues").and_then(|c| c.get(clave)),
+                defecto,
+            )
+        };
+        let material = Material {
+            textura,
+            mezcla,
+            brillo: constante("ui_editor_properties_overbright", 1.0),
+            refracta: numero(pase.get("combos").and_then(|c| c.get("REFRACT")), 0.0) != 0.0,
+        };
+        let mut definicion = Definicion::leer(&json, material);
+        // Los hijos pueden tener hijos; con tope por si se llaman en círculo.
+        let hijos = json.get("children").and_then(Value::as_array);
+        for h in hijos.into_iter().flatten().filter(|_| nivel < 4) {
+            let Some(archivo) = h.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            match self.definicion_de_particulas(archivo, nivel + 1) {
+                Ok(d) => definicion.hijos.push(Hijo {
+                    tipo: match h.get("type").and_then(Value::as_str) {
+                        Some("eventfollow") => TipoHijo::Sigue,
+                        Some("eventspawn") => TipoHijo::AlNacer,
+                        Some("eventdeath") => TipoHijo::AlMorir,
+                        _ => TipoHijo::Fijo,
+                    },
+                    origen: vector_n(h.get("origin"), [0.0; 3]),
+                    escala: vector_n(h.get("scale"), [1.0; 3])[0],
+                    probabilidad: numero(h.get("probability"), 1.0),
+                    definicion: d,
+                }),
+                Err(e) => {
+                    *self
+                        .omitido
+                        .entry(format!("partículas hijas: {e}"))
+                        .or_default() += 1;
+                }
+            }
         }
-        let origen = vector_n(objeto.get("origin"), [0.0; 3]);
-        let escala = vector_n(objeto.get("scale"), [1.0; 3]);
-        Ok(ObjetoParticulas {
-            nombre: objeto
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-            despues_de,
-            origen: [origen[0], origen[1]],
-            escala: [escala[0], escala[1]],
-            angulo: vector_n(objeto.get("angles"), [0.0; 3])[2],
-            definicion,
-        })
+        Ok(definicion)
     }
 
     fn textura(&mut self, nombre: &str) -> Resultado<Arc<Textura>> {
@@ -536,6 +844,49 @@ impl Cargador<'_> {
         self.texturas
             .insert(nombre.to_owned(), Arc::clone(&textura));
         Ok(textura)
+    }
+}
+
+/// `colorBlendMode` de un objeto.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // opción pequeña
+fn modo_mezcla(objeto: &Value) -> u32 {
+    numero(objeto.get("colorBlendMode"), 0.0).max(0.0) as u32
+}
+
+/// `alignment` de una imagen: qué punto suyo cae en el origen, como desplazamiento al centro.
+fn alineacion(objeto: &Value, tam: [f32; 2]) -> [f32; 2] {
+    let a = objeto
+        .get("alignment")
+        .and_then(Value::as_str)
+        .unwrap_or("center");
+    let x = f32::from(a.contains("left")) - f32::from(a.contains("right"));
+    let y = f32::from(a.contains("bottom")) - f32::from(a.contains("top"));
+    [x * tam[0] / 2.0, y * tam[1] / 2.0]
+}
+
+/// Capa que no pinta nada y solo coloca a sus hijas.
+fn grupo(objeto: &Value, id: i64, visible: bool) -> Capa {
+    let origen = vector_n(objeto.get("origin"), [0.0; 3]);
+    let escala = vector_n(objeto.get("scale"), [1.0; 3]);
+    Capa {
+        nombre: objeto
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        textura: lisa([1, 1], [0; 4]),
+        centro: [origen[0], origen[1]],
+        tam: [1.0, 1.0],
+        escala: [escala[0], escala[1]],
+        angulo: vector_n(objeto.get("angles"), [0.0; 3])[2],
+        color: [1.0; 3],
+        alfa: 1.0,
+        visible,
+        guiones: guion::de_objeto(objeto),
+        profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
+        id,
+        clase: Clase::Grupo,
+        ..Capa::default()
     }
 }
 
@@ -689,8 +1040,7 @@ mod pruebas {
                 "efecto shake",
                 "falta models/nada.json",
                 "falta particles/nieve.json",
-                "sonido",
-                "texturas de render (efectos)"
+                "sonido"
             ]
         );
     }

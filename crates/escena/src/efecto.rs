@@ -21,6 +21,8 @@ pub enum Origen {
     /// Una textura intermedia del efecto.
     Intermedia(String),
     Archivo(Arc<Textura>),
+    /// Lo que pinta otra capa de la escena (su `id`), con sus efectos.
+    Capa(i64),
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +89,12 @@ fn es_del_sistema(nombre: &str) -> bool {
 pub struct Cargador<'a> {
     pub fuente: &'a Fuente,
     pub texturas: &'a mut dyn FnMut(&str) -> Resultado<Arc<Textura>>,
+}
+
+/// Id de la capa en `_rt_imageLayerComposite_<id>_a` (o `_b`).
+pub fn capa_compuesta(nombre: &str) -> Option<i64> {
+    let resto = nombre.strip_prefix("_rt_imageLayerComposite_")?;
+    resto.split('_').next()?.parse().ok()
 }
 
 /// Un pase `command`: hoy solo `copy` (el único que usan los efectos de WE).
@@ -170,6 +178,17 @@ impl Cargador<'_> {
         }))
     }
 
+    /// El material de una capa como si fuera un efecto de un pase, para los materiales que traen
+    /// su propio shader.
+    pub fn material(&mut self, ruta: &str) -> Resultado<Efecto> {
+        let pase = self.pase(&serde_json::json!({ "material": ruta }), None)?;
+        Ok(Efecto {
+            nombre: ruta.to_owned(),
+            pases: vec![Paso::Shader(pase)],
+            intermedias: Vec::new(),
+        })
+    }
+
     fn pase(&mut self, pase: &Value, ajustes: Option<&Value>) -> Resultado<Pase> {
         let ruta_material = pase
             .get("material")
@@ -217,6 +236,9 @@ impl Cargador<'_> {
             });
             let origen = match nombre.as_deref() {
                 None | Some("previous" | "_rt_FullFrameBuffer") => Origen::Anterior,
+                Some(n) if capa_compuesta(n).is_some() => {
+                    capa_compuesta(n).map_or(Origen::Anterior, Origen::Capa)
+                }
                 Some(n) if n.starts_with("_rt_") => Origen::Intermedia(n.to_owned()),
                 Some(n) => Origen::Archivo((self.texturas)(n)?),
             };

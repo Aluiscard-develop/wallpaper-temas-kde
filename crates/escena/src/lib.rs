@@ -17,9 +17,11 @@ mod lector;
 pub mod marioneta;
 pub mod particulas;
 pub mod pkg;
+pub mod preproceso;
 pub mod shader;
 pub mod tex;
 pub mod texto;
+mod tipado;
 pub mod valores;
 
 use std::fmt;

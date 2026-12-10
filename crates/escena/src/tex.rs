@@ -16,8 +16,9 @@ use crate::lector::Lector;
 use crate::{Error, Resultado};
 
 /// Formato de los píxeles crudos.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Formato {
+    #[default]
     Rgba8888,
     Dxt5,
     Dxt3,
@@ -47,10 +48,12 @@ pub mod banderas {
     pub const SUJETAR_UV: u32 = 2;
     /// Hoja de fotogramas de un GIF (`TEXS`).
     pub const GIF: u32 = 4;
+    /// Los datos son un vídeo MP4 en vez de píxeles.
+    pub const VIDEO: u32 = 32;
 }
 
 /// Textura decodificada a RGBA8 (solo el mipmap 0 de la primera imagen).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Textura {
     pub formato: Formato,
     pub banderas: u32,
@@ -59,13 +62,16 @@ pub struct Textura {
     pub ancho_imagen: u32,
     pub alto_imagen: u32,
     pub rgba: Vec<u8>,
-    /// Imágenes 2.ª en adelante (hojas de fotogramas de un GIF largo), mismo formato que `rgba`.
-    pub otras_imagenes: Vec<Vec<u8>>,
+    /// Imágenes 2.ª en adelante (hojas de fotogramas de un GIF largo) con su tamaño, que puede
+    /// no ser el de la primera.
+    pub otras_imagenes: Vec<([u32; 2], Vec<u8>)>,
     /// Fotogramas de un GIF; vacío si la textura es fija.
     pub fotogramas: Vec<Fotograma>,
     /// Bloques BC tal como vienen en el archivo (DXT1/3/5 crudo, una sola imagen), para subirlos
     /// comprimidos a la GPU sin pasar por RGBA. `None` si el formato no es de bloques.
     pub bloques: Option<Bloques>,
+    /// Vídeo MP4 (la imagen fija queda en negro hasta que se decodifica).
+    pub video: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 /// Mipmaps comprimidos por bloques de 4×4 tal como están en el archivo.
@@ -182,11 +188,13 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
     }
     let imagenes = l.tam()?;
     let formato_archivo = if version >= 3 { l.i32()? } else { -1 };
-    if version >= 4 && l.i32()? != 0 {
-        return Err(Error::formato("textura de vídeo MP4 (aún no se admite)"));
-    }
+    let mp4 = version >= 4 && l.i32()? != 0;
+    let es_video = mp4 || banderas & banderas::VIDEO != 0;
     if imagenes == 0 {
         return Err(Error::formato("textura sin imágenes"));
+    }
+    if es_video {
+        return leer_video(&mut l, version, banderas, [ancho, alto]);
     }
     let mut leidas = Vec::with_capacity(imagenes);
     let mut bloques = None;
@@ -201,7 +209,8 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
     }
     let (ancho_mip, alto_mip) = (leidas[0].0, leidas[0].1);
     let fotogramas = if banderas & banderas::GIF != 0 {
-        leer_fotogramas(&mut l, [ancho_mip, alto_mip])?
+        let tamanos: Vec<[u32; 2]> = leidas.iter().map(|(w, h, _)| [*w, *h]).collect();
+        leer_fotogramas(&mut l, &tamanos)?
     } else {
         Vec::new()
     };
@@ -212,11 +221,11 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
     };
     let mut rgba = Vec::new();
     let mut otras = Vec::new();
-    for (i, (_, _, datos)) in leidas.into_iter().enumerate() {
+    for (i, (w, h, datos)) in leidas.into_iter().enumerate() {
         if i == 0 {
             rgba = datos;
         } else {
-            otras.push(datos);
+            otras.push(([w, h], datos));
         }
     }
     Ok(Textura {
@@ -230,6 +239,48 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
         otras_imagenes: otras,
         bloques: bloques.filter(|_| fotogramas.is_empty()),
         fotogramas,
+        video: None,
+    })
+}
+
+/// Textura de vídeo: el primer «mipmap» es el archivo MP4 entero.
+fn leer_video(
+    l: &mut Lector,
+    version: u32,
+    banderas: u32,
+    [ancho, alto]: [u32; 2],
+) -> Resultado<Textura> {
+    l.tam()?; // mipmaps
+    if version >= 4 {
+        // Dos números, una condición en JSON y otro número que no hacen falta.
+        l.saltar(8);
+        l.cadena_larga()?;
+        l.saltar(4);
+    }
+    let (w, h) = (dimension(l.i32()?)?, dimension(l.i32()?)?);
+    let (lz4, descomprimido) = if version >= 2 {
+        (l.i32()? != 0, l.tam()?)
+    } else {
+        (false, 0)
+    };
+    let tam = l.tam()?;
+    let crudo = l.bytes(tam)?;
+    let datos = if lz4 {
+        lz4_flex::block::decompress(crudo, descomprimido)
+            .map_err(|e| Error::formato(format!("LZ4: {e}")))?
+    } else {
+        crudo.to_vec()
+    };
+    let (w, h) = (w.min(ancho), h.min(alto));
+    Ok(Textura {
+        banderas,
+        ancho: w,
+        alto: h,
+        ancho_imagen: w,
+        alto_imagen: h,
+        rgba: [0u8, 0, 0, 255].repeat(w as usize * h as usize),
+        video: Some(std::sync::Arc::new(datos)),
+        ..Textura::default()
     })
 }
 
@@ -298,7 +349,7 @@ fn leer_imagen(
 }
 
 /// Fotogramas de un GIF (`TEXS000N`): imagen, duración y rectángulo dentro de la textura.
-fn leer_fotogramas(l: &mut Lector, tam_textura: [u32; 2]) -> Resultado<Vec<Fotograma>> {
+fn leer_fotogramas(l: &mut Lector, tamanos: &[[u32; 2]]) -> Resultado<Vec<Fotograma>> {
     let version = etiqueta(l, "TEXS")?;
     if !(1..=3).contains(&version) {
         return Err(Error::formato(format!("TEXS{version:04}")));
@@ -326,6 +377,7 @@ fn leer_fotogramas(l: &mut Lector, tam_textura: [u32; 2]) -> Resultado<Vec<Fotog
         // x, y, ancho, (ancho en y), (alto en x), alto: los cruzados indican giro; se ignoran.
         let [x, y, ancho, _, _, alto] = valores;
         let (ancho, alto) = (ancho.abs(), alto.abs());
+        let tam_textura = tamanos.get(imagen).unwrap_or(&tamanos[0]);
         #[allow(clippy::cast_precision_loss)]
         let [tw, th] = [tam_textura[0] as f32, tam_textura[1] as f32];
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

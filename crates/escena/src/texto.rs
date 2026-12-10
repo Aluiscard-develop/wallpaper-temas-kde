@@ -46,6 +46,24 @@ pub struct Ajustes {
     pub caja: Option<[f32; 2]>,
 }
 
+impl Ajustes {
+    /// Del origen de la capa al centro de su textura de `tam`: el texto alineado a la izquierda
+    /// empieza en el origen.
+    #[must_use]
+    pub fn ancla(&self, tam: [f32; 2]) -> [f32; 2] {
+        let lado = |a: Alineacion, medida: f32| {
+            let medio = medida / 2.0 - self.relleno;
+            match a {
+                Alineacion::Inicio => medio,
+                Alineacion::Centro => 0.0,
+                Alineacion::Fin => -medio,
+            }
+        };
+        // En la escena la «y» va hacia arriba: alinear arriba baja el centro.
+        [lado(self.horizontal, tam[0]), -lado(self.vertical, tam[1])]
+    }
+}
+
 /// Fuentes del sistema que se prueban si el fondo no trae la suya, en orden.
 pub const DEL_SISTEMA: [&str; 6] = [
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
@@ -67,8 +85,13 @@ pub fn fuente_del_sistema() -> Option<Vec<u8>> {
 pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
     let fuente =
         FontRef::try_from_slice(ttf).map_err(|e| Error::formato(format!("fuente: {e}")))?;
-    // Puntos → píxeles a 96 ppp.
-    let escalada = fuente.as_scaled(PxScale::from(a.puntos.max(1.0) * 96.0 / 72.0));
+    // Puntos → píxeles a 300 ppp, como Wallpaper Engine. `PxScale` mide de la línea más alta a la
+    // más baja de la fuente, no el «em».
+    let em = a.puntos.max(1.0) * 300.0 / 72.0;
+    let por_em = fuente
+        .units_per_em()
+        .map_or(1.0, |u| fuente.height_unscaled() / u);
+    let escalada = fuente.as_scaled(PxScale::from(em * por_em));
     let alto_linea = escalada.height() + escalada.line_gap();
     let lineas: Vec<&str> = texto.lines().collect();
     let ancho_de = |linea: &str| {
@@ -137,6 +160,7 @@ pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
         otras_imagenes: Vec::new(),
         bloques: None,
         fotogramas: Vec::new(),
+        video: None,
     })
 }
 

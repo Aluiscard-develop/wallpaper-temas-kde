@@ -17,11 +17,14 @@ pub struct Fuente {
 impl Fuente {
     /// `carpeta` es la del fondo; `assets`, la de WE si se conoce.
     pub fn abrir(carpeta: &Path, assets: Option<&Path>) -> Resultado<Self> {
-        let ruta_pkg = carpeta.join("scene.pkg");
-        let paquete = if ruta_pkg.is_file() {
-            Some(Paquete::leer(std::fs::read(&ruta_pkg)?)?)
-        } else {
-            None
+        // Los fondos hechos de un GIF se llaman `gifscene.pkg`.
+        let paquete = match ["scene.pkg", "gifscene.pkg"]
+            .iter()
+            .map(|n| carpeta.join(n))
+            .find(|r| r.is_file())
+        {
+            Some(ruta) => Some(Paquete::leer(std::fs::read(ruta)?)?),
+            None => None,
         };
         Ok(Self {
             paquete,

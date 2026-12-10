@@ -14,6 +14,12 @@ use escena::tex::Textura;
 use crate::audio::Espectro;
 use crate::gpu::{FORMATO, Gpu};
 
+/// Tubería de un pase y su disposición de enlaces, o por qué no se pudo compilar.
+pub type Tuberia = Result<(wgpu::RenderPipeline, wgpu::BindGroupLayout), String>;
+
+/// Lo que pinta cada capa (por `id`), para los efectos de otras que la usan.
+pub type Salidas = HashMap<i64, (wgpu::TextureView, [f32; 4])>;
+
 /// Uniformes que cambian en cada cuadro.
 #[derive(Debug, Clone, Copy)]
 enum Dinamico {
@@ -74,7 +80,7 @@ struct Objetivo {
     resolucion: [f32; 4],
 }
 
-fn textura_destino(gpu: &Gpu, tam: [u32; 2]) -> wgpu::TextureView {
+pub(crate) fn textura_destino(gpu: &Gpu, tam: [u32; 2]) -> wgpu::TextureView {
     gpu.dispositivo
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("efecto"),
@@ -98,7 +104,7 @@ fn textura_destino(gpu: &Gpu, tam: [u32; 2]) -> wgpu::TextureView {
 }
 
 #[allow(clippy::cast_precision_loss)] // tamaños de textura
-fn resolucion(t: &Textura) -> [f32; 4] {
+pub(crate) fn resolucion(t: &Textura) -> [f32; 4] {
     [
         t.ancho as f32,
         t.alto as f32,
@@ -203,7 +209,54 @@ fn disposicion_de_pase(gpu: &Gpu, t: &shader::Traducido) -> wgpu::BindGroupLayou
 }
 
 /// Tubería y disposición de enlaces de un pase de efecto.
-fn tuberia(gpu: &Gpu, t: &shader::Traducido) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+/// Se guarda en la caché de la GPU: compilar es lento y los efectos se repiten.
+fn tuberia(gpu: &Gpu, t: &shader::Traducido) -> Tuberia {
+    let clave = (t.vertice.clone(), t.fragmento.clone());
+    if let Some(hecha) = gpu.tuberias_efectos.borrow().get(&clave) {
+        return hecha.clone();
+    }
+    let alcance = gpu
+        .dispositivo
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let nueva = tuberia_nueva(gpu, t);
+    let error = pollster::block_on(alcance.pop());
+    let hecha = match error {
+        None => nueva,
+        Some(e) => Err(nueva.err().unwrap_or_else(|| e.to_string())),
+    };
+    gpu.tuberias_efectos
+        .borrow_mut()
+        .insert(clave, hecha.clone());
+    hecha
+}
+
+/// Mensajes de error de un shader, si los tiene.
+fn error_de_shader(modulo: &wgpu::ShaderModule, codigo: &str) -> Result<(), String> {
+    let mensajes: Vec<String> = pollster::block_on(modulo.get_compilation_info())
+        .messages
+        .into_iter()
+        .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
+        .map(|m| {
+            let linea = m
+                .location
+                .and_then(|l| codigo.lines().nth(l.line_number.saturating_sub(1) as usize))
+                .unwrap_or_default();
+            let mensaje = m
+                .message
+                .lines()
+                .find(|l| !l.is_empty())
+                .unwrap_or_default();
+            format!("{mensaje} en «{}»", linea.trim())
+        })
+        .collect();
+    if mensajes.is_empty() {
+        Ok(())
+    } else {
+        Err(mensajes.join("; "))
+    }
+}
+
+fn tuberia_nueva(gpu: &Gpu, t: &shader::Traducido) -> Tuberia {
     let modulo = |codigo: &str, etapa: wgpu::naga::ShaderStage| {
         gpu.dispositivo
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -217,6 +270,8 @@ fn tuberia(gpu: &Gpu, t: &shader::Traducido) -> (wgpu::RenderPipeline, wgpu::Bin
     };
     let vertice = modulo(&t.vertice, wgpu::naga::ShaderStage::Vertex);
     let fragmento = modulo(&t.fragmento, wgpu::naga::ShaderStage::Fragment);
+    error_de_shader(&vertice, &t.vertice)?;
+    error_de_shader(&fragmento, &t.fragmento)?;
     let disposicion = disposicion_de_pase(gpu, t);
     let layout = gpu
         .dispositivo
@@ -274,7 +329,7 @@ fn tuberia(gpu: &Gpu, t: &shader::Traducido) -> (wgpu::RenderPipeline, wgpu::Bin
             multiview_mask: None,
             cache: None,
         });
-    (tuberia, disposicion)
+    Ok((tuberia, disposicion))
 }
 
 /// Textura, resolución y si se repite, para la entrada `origen` de un pase.
@@ -285,7 +340,7 @@ fn entrada(
     intermedias: &HashMap<&str, usize>,
     actual: usize,
     vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
-    efecto: &str,
+    salidas: &Salidas,
 ) -> Result<(wgpu::TextureView, [f32; 4], bool), String> {
     Ok(match origen {
         Origen::Anterior => (
@@ -296,9 +351,14 @@ fn entrada(
         Origen::Intermedia(n) => {
             let i = *intermedias
                 .get(n.as_str())
-                .ok_or_else(|| format!("efecto {efecto}: textura {n} sin declarar"))?;
+                .ok_or_else(|| format!("textura {n} sin declarar"))?;
             (objetivos[i].vista.clone(), objetivos[i].resolucion, false)
         }
+        Origen::Capa(id) => match salidas.get(id) {
+            Some((vista, res)) => (vista.clone(), *res, false),
+            // Ella misma, u otra que no se pudo cargar.
+            None => (objetivos[0].vista.clone(), objetivos[0].resolucion, false),
+        },
         Origen::Archivo(t) => {
             let v = vistas
                 .entry(Arc::as_ptr(t))
@@ -310,7 +370,6 @@ fn entrada(
 
 /// Un pase «copy»: de `origen` (`None` = lo actual) a la intermedia `destino`.
 fn copia(
-    efecto: &str,
     objetivos: &[Objetivo],
     intermedias: &HashMap<&str, usize>,
     actual: usize,
@@ -321,14 +380,12 @@ fn copia(
         intermedias
             .get(n)
             .copied()
-            .ok_or_else(|| format!("efecto {efecto}: textura {n} sin declarar"))
+            .ok_or_else(|| format!("textura {n} sin declarar"))
     };
     let origen = origen.map_or(Ok(actual), buscar)?;
     let destino = buscar(destino)?;
     if objetivos[origen].vista.texture().size() != objetivos[destino].vista.texture().size() {
-        return Err(format!(
-            "efecto {efecto}: copia entre texturas de tamaño distinto"
-        ));
+        return Err("copia entre texturas de tamaño distinto".to_owned());
     }
     Ok(PasoGpu::Copia { origen, destino })
 }
@@ -342,7 +399,8 @@ impl EfectosGpu {
         vista_base: &wgpu::TextureView,
         efectos: &[Efecto],
         vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
-    ) -> Result<Self, String> {
+        salidas: &Salidas,
+    ) -> Self {
         let tam = [base.ancho, base.alto];
         let res_base = resolucion(base);
         // 0 = imagen de la capa; 1 y 2 = ida y vuelta.
@@ -363,85 +421,111 @@ impl EfectosGpu {
         let mut actual = 0usize;
         let mut pases = Vec::new();
         for efecto in efectos {
-            let mut intermedias: HashMap<&str, usize> = HashMap::new();
-            for i in &efecto.intermedias {
-                let t = [tam[0] / i.escala, tam[1] / i.escala];
-                #[allow(clippy::cast_precision_loss)]
-                let resolucion = [t[0] as f32, t[1] as f32, t[0] as f32, t[1] as f32];
-                objetivos.push(Objetivo {
-                    vista: textura_destino(gpu, t),
-                    resolucion,
-                });
-                intermedias.insert(i.nombre.as_str(), objetivos.len() - 1);
-            }
-            for paso in &efecto.pases {
-                let pase = match paso {
-                    Paso::Shader(p) => p,
-                    Paso::Copia { origen, destino } => {
-                        pases.push(copia(
-                            &efecto.nombre,
-                            &objetivos,
-                            &intermedias,
-                            actual,
-                            origen.as_deref(),
-                            destino,
-                        )?);
-                        continue;
-                    }
-                };
-                let destino = match &pase.destino {
-                    Some(n) => *intermedias.get(n.as_str()).ok_or_else(|| {
-                        format!("efecto {}: destino {n} sin declarar", efecto.nombre)
-                    })?,
-                    None => {
-                        if actual == 1 {
-                            2
-                        } else {
-                            1
-                        }
-                    }
-                };
-                let mut entradas: Vec<(usize, wgpu::TextureView, [f32; 4], bool)> = Vec::new();
-                for (ranura, origen) in &pase.texturas {
-                    let (vista, res, repetir) = entrada(
-                        gpu,
-                        origen,
-                        &objetivos,
-                        &intermedias,
-                        actual,
-                        vistas,
-                        &efecto.nombre,
-                    )?;
-                    if vista == objetivos[destino].vista {
-                        return Err(format!(
-                            "efecto {}: un pase lee y escribe la misma textura",
-                            efecto.nombre
-                        ));
-                    }
-                    entradas.push((*ranura, vista, res, repetir));
-                }
-                let destino_res = objetivos[destino].resolucion;
-                pases.push(PasoGpu::Shader(
-                    Self::pase(
-                        gpu,
-                        &pase.shader,
-                        &pase.constantes,
-                        &entradas,
-                        [destino_res[0], destino_res[1]],
-                        destino,
-                    )
-                    .map_err(|e| format!("efecto {}: {e}", efecto.nombre))?,
-                ));
-                if pase.destino.is_none() {
-                    actual = destino;
+            let hasta = pases.len();
+            let previos = objetivos.len();
+            match Self::efecto(
+                gpu,
+                efecto,
+                &mut objetivos,
+                &mut pases,
+                actual,
+                vistas,
+                salidas,
+            ) {
+                Ok(salida) => actual = salida,
+                // Un efecto que no se puede pintar se salta; los demás siguen.
+                Err(e) => {
+                    eprintln!("wallux-render: efecto {}: {e}; se salta", efecto.nombre);
+                    pases.truncate(hasta);
+                    objetivos.truncate(previos);
                 }
             }
         }
-        Ok(Self {
+        Self {
             pases,
             objetivos: objetivos.into_iter().map(|o| o.vista).collect(),
             salida: actual,
-        })
+        }
+    }
+
+    /// Prepara los pases de un efecto; devuelve qué textura tiene el resultado.
+    fn efecto(
+        gpu: &Gpu,
+        efecto: &Efecto,
+        objetivos: &mut Vec<Objetivo>,
+        pases: &mut Vec<PasoGpu>,
+        mut actual: usize,
+        vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
+        salidas: &Salidas,
+    ) -> Result<usize, String> {
+        let tam = objetivos[1].vista.texture().size();
+        let mut intermedias: HashMap<&str, usize> = HashMap::new();
+        for i in &efecto.intermedias {
+            let t = [tam.width / i.escala, tam.height / i.escala];
+            #[allow(clippy::cast_precision_loss)]
+            let resolucion = [t[0] as f32, t[1] as f32, t[0] as f32, t[1] as f32];
+            objetivos.push(Objetivo {
+                vista: textura_destino(gpu, t),
+                resolucion,
+            });
+            intermedias.insert(i.nombre.as_str(), objetivos.len() - 1);
+        }
+        for paso in &efecto.pases {
+            let pase = match paso {
+                Paso::Shader(p) => p,
+                Paso::Copia { origen, destino } => {
+                    pases.push(copia(
+                        objetivos,
+                        &intermedias,
+                        actual,
+                        origen.as_deref(),
+                        destino,
+                    )?);
+                    continue;
+                }
+            };
+            let destino = match &pase.destino {
+                Some(n) => *intermedias
+                    .get(n.as_str())
+                    .ok_or_else(|| format!("destino {n} sin declarar"))?,
+                None => {
+                    if actual == 1 {
+                        2
+                    } else {
+                        1
+                    }
+                }
+            };
+            let mut entradas: Vec<(usize, wgpu::TextureView, [f32; 4], bool)> = Vec::new();
+            for (ranura, origen) in &pase.texturas {
+                let (vista, res, repetir) = entrada(
+                    gpu,
+                    origen,
+                    objetivos,
+                    &intermedias,
+                    actual,
+                    vistas,
+                    salidas,
+                )?;
+                if vista == objetivos[destino].vista {
+                    return Err("un pase lee y escribe la misma textura".to_owned());
+                }
+                entradas.push((*ranura, vista, res, repetir));
+            }
+            let destino_res = objetivos[destino].resolucion;
+            pases.push(PasoGpu::Shader(Self::pase(
+                gpu,
+                &pase.shader,
+                &pase.constantes,
+                &entradas,
+                [destino_res[0], destino_res[1]],
+                destino,
+            )?));
+            if pase.destino.is_none() {
+                actual = destino;
+            }
+        }
+        Ok(actual)
     }
 
     fn pase(
@@ -467,10 +551,10 @@ impl EfectosGpu {
             shader::escribir(&mut bloque, &t.uniformes[*i], valor);
         }
 
+        let (tuberia, disposicion) = tuberia(gpu, t)?;
         let alcance = gpu
             .dispositivo
             .push_error_scope(wgpu::ErrorFilter::Validation);
-        let (tuberia, disposicion) = tuberia(gpu, t);
         let uniforme = gpu.dispositivo.create_buffer(&wgpu::BufferDescriptor {
             label: Some("efecto"),
             size: t.tam_bloque as u64,
