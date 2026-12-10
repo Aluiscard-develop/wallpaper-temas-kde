@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Wallux ASCII</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #050607; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<script>
+"use strict";
+// Wallux ASCII: fondo web original para Wallpaper Engine y Wallux.
+// Todo va en este único archivo (sin subrecursos) para que funcione también
+// donde Qt WebEngine no carga file:// externos.
+
+const conf = {
+  modo: "flujo",      // flujo | planeta | lluvia | ondas
+  paleta: "terminal", // terminal | ambar | hielo | fuego | neon | papel
+  tamano: 14,         // alto de celda en px
+  velocidad: 1,
+  fps: 30,
+  reloj: true,
+  raton: true,
+};
+
+// Parámetros por URL (útil para probar en un navegador): ?modo=planeta&paleta=neon
+for (const [k, v] of new URLSearchParams(location.search)) {
+  if (!(k in conf)) continue;
+  conf[k] = typeof conf[k] === "number" ? Number(v) : typeof conf[k] === "boolean" ? v !== "0" && v !== "false" : v;
+}
+
+const RAMPA = " .,:;-=+*cxoO#%&@";
+const PALETAS = {
+  terminal: { fondo: "#030805", tonos: ["#0a2e14", "#13a04a", "#5cff8f", "#e6ffe9"] },
+  ambar:    { fondo: "#0b0602", tonos: ["#3a1f05", "#b3640d", "#ffb340", "#fff1d6"] },
+  hielo:    { fondo: "#02060b", tonos: ["#0b2440", "#1f7ac2", "#6fd3ff", "#f0fbff"] },
+  fuego:    { fondo: "#070202", tonos: ["#3b0606", "#c4250c", "#ff9a1f", "#fff6c2"] },
+  neon:     { fondo: "#06020b", tonos: ["#2a0b4a", "#b62bd9", "#2de2e6", "#f5f5ff"] },
+  papel:    { fondo: "#e9e4d8", tonos: ["#d6cfbf", "#8b8170", "#3b352c", "#0d0b08"] },
+};
+const NIVELES = 16;
+
+const lienzo = document.getElementById("lienzo");
+const ctx = lienzo.getContext("2d", { alpha: false });
+let cw = 0, ch = 0, cols = 0, filas = 0, dpr = 1;
+let colores = [];
+let raton = { x: -1, y: -1, t: -1e9 };
+let ondas = [];
+
+function hexARgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+function mezcla(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
+
+function prepararColores() {
+  const tonos = PALETAS[conf.paleta]?.tonos ?? PALETAS.terminal.tonos;
+  const rgb = tonos.map(hexARgb);
+  colores = [];
+  for (let i = 0; i < NIVELES; i++) {
+    const t = i / (NIVELES - 1) * (rgb.length - 1);
+    const j = Math.min(rgb.length - 2, Math.floor(t));
+    const c = mezcla(rgb[j], rgb[j + 1], t - j);
+    colores.push(`rgb(${c[0]},${c[1]},${c[2]})`);
+  }
+}
+
+function medir() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  lienzo.width = Math.floor(innerWidth * dpr);
+  lienzo.height = Math.floor(innerHeight * dpr);
+  ch = Math.max(6, conf.tamano) * dpr;
+  cw = ch * 0.6;
+  cols = Math.ceil(lienzo.width / cw);
+  filas = Math.ceil(lienzo.height / ch);
+  ctx.font = `${ch * 0.92}px "DejaVu Sans Mono", "Noto Sans Mono", Consolas, monospace`;
+  ctx.textBaseline = "top";
+  lluvia = null;
+}
+addEventListener("resize", medir);
+
+// ---------- ruido de valor 3D (propio, sin dependencias) ----------
+const PERM = new Uint8Array(512);
+(() => {
+  let s = 1337;
+  const p = [...Array(256).keys()];
+  for (let i = 255; i > 0; i--) { s = (s * 1103515245 + 12345) & 0x7fffffff; const j = s % (i + 1); [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) PERM[i] = p[i & 255];
+})();
+const suave = t => t * t * (3 - 2 * t);
+function h3(x, y, z) { return PERM[PERM[PERM[x & 255] + (y & 255)] + (z & 255)] / 255; }
+function ruido(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const u = suave(x - xi), v = suave(y - yi), w = suave(z - zi);
+  const l = (a, b, t) => a + (b - a) * t;
+  return l(
+    l(l(h3(xi, yi, zi), h3(xi + 1, yi, zi), u), l(h3(xi, yi + 1, zi), h3(xi + 1, yi + 1, zi), u), v),
+    l(l(h3(xi, yi, zi + 1), h3(xi + 1, yi, zi + 1), u), l(h3(xi, yi + 1, zi + 1), h3(xi + 1, yi + 1, zi + 1), u), v),
+    w);
+}
+function fbm(x, y, z) { return ruido(x, y, z) * 0.55 + ruido(x * 2.1, y * 2.1, z * 1.3) * 0.3 + ruido(x * 4.3, y * 4.3, z * 1.7) * 0.15; }
+
+// ---------- búfer de celdas: brillo 0..1 por celda ----------
+let brillo = new Float32Array(0);
+let glifo = null; // carácter forzado por celda (lluvia), o null
+
+function asegurar() {
+  if (brillo.length !== cols * filas) brillo = new Float32Array(cols * filas);
+}
+
+// ---------- modos ----------
+function modoFlujo(t) {
+  const esc = 0.045;
+  for (let y = 0; y < filas; y++) {
+    for (let x = 0; x < cols; x++) {
+      const nx = x * esc, ny = y * esc * 1.8;
+      // distorsión de dominio: el campo se "dobla" sobre sí mismo como humo
+      const q = fbm(nx + t * 0.05, ny, t * 0.08);
+      const r = fbm(nx + q * 3 + 5.2, ny + q * 3 - t * 0.12, t * 0.05);
+      let b = Math.pow(r, 2.2) * 2.1 - 0.12;
+      brillo[y * cols + x] = b + efectoRaton(x, y, t);
+    }
+  }
+}
+
+function modoOndas(t) {
+  const cx = cols / 2, cy = filas / 2;
+  for (let y = 0; y < filas; y++) {
+    for (let x = 0; x < cols; x++) {
+      const dx = (x - cx) * 0.6, dy = (y - cy) * 1.2;
+      const d = Math.hypot(dx, dy);
+      const a = Math.atan2(dy, dx);
+      let b = 0.5 + 0.5 * Math.sin(d * 0.35 - t * 2.2 + Math.sin(a * 3 + t * 0.7) * 1.5);
+      b *= 0.55 + 0.45 * Math.sin(x * 0.08 + y * 0.11 + t * 0.6);
+      brillo[y * cols + x] = b * 1.05 - 0.1 + efectoRaton(x, y, t);
+    }
+  }
+}
+
+function modoPlaneta(t) {
+  brillo.fill(0);
+  const aspecto = cw / ch;
+  const radio = Math.min(cols * aspecto, filas) * 0.36; // en unidades de alto de celda
+  const cx = cols / 2, cy = filas / 2;
+  const giro = t * 0.25, incl = 0.35;
+  const luz = norm([-0.6, -0.45, 0.65]);
+  // estrellas fijas
+  for (let i = 0; i < cols * filas; i += 1) {
+    const hh = PERM[(i * 7) & 511] ^ PERM[(i * 13 + 91) & 511];
+    if (hh > 251) brillo[i] = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + i));
+  }
+  for (let y = 0; y < filas; y++) {
+    for (let x = 0; x < cols; x++) {
+      const px = (x - cx) * aspecto / radio, py = (y - cy) / radio;
+      const r2 = px * px + py * py;
+      const i = y * cols + x;
+      // anillo: elipse inclinada alrededor del planeta
+      const ry = py / 0.28, rd = Math.hypot(px, ry);
+      const enAnillo = rd > 1.35 && rd < 1.95 && !(r2 < 1 && py < 0);
+      if (r2 >= 1) {
+        if (enAnillo) brillo[i] = 0.35 + 0.25 * Math.sin(rd * 24) + efectoRaton(x, y, t) * 0.5;
+        else if (r2 < 1.18) brillo[i] = Math.max(brillo[i], (1.18 - r2) * 2.2); // halo
+        continue;
+      }
+      const pz = Math.sqrt(1 - r2);
+      // rotación: inclinación sobre X y giro sobre Y
+      let yy = py * Math.cos(incl) - pz * Math.sin(incl);
+      let zz = py * Math.sin(incl) + pz * Math.cos(incl);
+      const lon = Math.atan2(px, zz) + giro;
+      const lat = Math.asin(Math.max(-1, Math.min(1, yy)));
+      const sx = Math.cos(lat) * Math.cos(lon), sy = Math.sin(lat), sz = Math.cos(lat) * Math.sin(lon);
+      const tierra = fbm(sx * 1.6 + 10, sy * 1.6 + 10, sz * 1.6 + 10);
+      const nubes = ruido(sx * 3 + t * 0.15, sy * 6, sz * 3);
+      const dif = Math.max(0, px * luz[0] + py * luz[1] + pz * luz[2]);
+      let b = tierra > 0.5 ? 0.65 + (tierra - 0.5) * 1.6 : 0.3 + tierra * 0.2;
+      if (nubes > 0.68) b = 0.95;
+      b = b * (0.2 + 1.0 * dif) + Math.pow(1 - pz, 3) * 0.35; // borde atmosférico
+      if (enAnillo && py > 0) b = Math.max(b, 0.55);
+      brillo[i] = b + efectoRaton(x, y, t) * 0.4;
+    }
+  }
+}
+function norm(v) { const l = Math.hypot(...v); return v.map(c => c / l); }
+
+let lluvia = null;
+const GLIFOS = "01<>{}[]/\\|=+*#$%&@ABCDEFGHJKLMNPQRSTUVWXYZ0123456789:;";
+function modoLluvia(t, dt) {
+  if (!lluvia || lluvia.cols !== cols) {
+    lluvia = { cols, cabeza: [], vel: [], cola: [], chars: new Array(cols * filas) };
+    for (let x = 0; x < cols; x++) nuevaGota(x, true);
+    for (let i = 0; i < cols * filas; i++) lluvia.chars[i] = GLIFOS[(Math.random() * GLIFOS.length) | 0];
+  }
+  glifo = lluvia.chars;
+  for (let i = 0; i < brillo.length; i++) brillo[i] *= Math.pow(0.08, dt); // se apagan
+  for (let x = 0; x < cols; x++) {
+    lluvia.cabeza[x] += lluvia.vel[x] * dt * conf.velocidad;
+    const h = Math.floor(lluvia.cabeza[x]);
+    for (let k = 0; k < 2; k++) {
+      const y = h - k;
+      if (y >= 0 && y < filas) {
+        const i = y * cols + x;
+        brillo[i] = k === 0 ? 1.15 : Math.max(brillo[i], 0.8);
+        if (k === 0 && Math.random() < 0.5) lluvia.chars[i] = GLIFOS[(Math.random() * GLIFOS.length) | 0];
+      }
+    }
+    if (h - lluvia.cola[x] > filas) nuevaGota(x, false);
+  }
+  // algunos caracteres cambian solos
+  for (let n = 0; n < cols * 0.6; n++) {
+    const i = (Math.random() * lluvia.chars.length) | 0;
+    lluvia.chars[i] = GLIFOS[(Math.random() * GLIFOS.length) | 0];
+  }
+  for (let y = 0; y < filas; y++) for (let x = 0; x < cols; x++) {
+    const e = efectoRaton(x, y, t);
+    if (e > 0) brillo[y * cols + x] = Math.max(brillo[y * cols + x], e);
+  }
+}
+function nuevaGota(x, inicio) {
+  lluvia.cabeza[x] = inicio ? -Math.random() * filas * 1.5 : -Math.random() * filas * 0.5;
+  lluvia.vel[x] = 8 + Math.random() * 22;
+  lluvia.cola[x] = 6 + Math.random() * 20;
+}
+
+// ---------- ratón: ondas que salen del cursor ----------
+function efectoRaton(x, y, t) {
+  if (!conf.raton || ondas.length === 0) return 0;
+  let e = 0;
+  for (const o of ondas) {
+    const edad = t - o.t;
+    const d = Math.hypot((x - o.x) * 0.6, (y - o.y) * 1.2);
+    const frente = edad * 22;
+    const g = Math.abs(d - frente);
+    if (g < 2.5) e += (1 - g / 2.5) * Math.max(0, 1 - edad / 1.6) * 0.8;
+  }
+  return e;
+}
+addEventListener("mousemove", ev => {
+  if (!cw) return;
+  const x = ev.clientX * dpr / cw, y = ev.clientY * dpr / ch;
+  if (Math.hypot(x - raton.x, y - raton.y) > 4 && tiempo - raton.t > 0.12) {
+    raton = { x, y, t: tiempo };
+    ondas.push({ x, y, t: tiempo });
+  }
+});
+addEventListener("mousedown", ev => { if (cw) ondas.push({ x: ev.clientX * dpr / cw, y: ev.clientY * dpr / ch, t: tiempo }); });
+
+// ---------- reloj grande hecho de caracteres ----------
+const DIGITOS = {
+  "0": ["###", "# #", "# #", "# #", "###"], "1": [" # ", "## ", " # ", " # ", "###"],
+  "2": ["###", "  #", "###", "#  ", "###"], "3": ["###", "  #", " ##", "  #", "###"],
+  "4": ["# #", "# #", "###", "  #", "  #"], "5": ["###", "#  ", "###", "  #", "###"],
+  "6": ["###", "#  ", "###", "# #", "###"], "7": ["###", "  #", " # ", " # ", " # "],
+  "8": ["###", "# #", "###", "# #", "###"], "9": ["###", "# #", "###", "  #", "###"],
+  ":": ["   ", " # ", "   ", " # ", "   "],
+};
+function pintarReloj(t) {
+  const d = new Date();
+  const txt = `${String(d.getHours()).padStart(2, "0")}${d.getSeconds() % 2 ? ":" : " "}${String(d.getMinutes()).padStart(2, "0")}`;
+  const planeta = conf.modo === "planeta";
+  const esc = planeta ? 1 : Math.max(1, Math.floor(Math.min(cols / 70, filas / 14)));
+  const anchoCar = 4 * esc * 2; // x2 por la proporción de la celda
+  const total = txt.length * anchoCar;
+  // en el modo planeta va pequeño abajo a la izquierda para no taparlo
+  const x0 = planeta ? 4 : Math.floor((cols - total) / 2), y0 = planeta ? filas - 8 : Math.floor(filas * 0.12);
+  // atenúa un marco alrededor para que el reloj se lea sobre cualquier modo
+  const mx = 3 * esc, my = 2 * esc;
+  for (let y = Math.max(0, y0 - my); y < Math.min(filas, y0 + 5 * esc + my); y++)
+    for (let x = Math.max(0, x0 - mx); x < Math.min(cols, x0 + total + mx); x++) brillo[y * cols + x] *= 0.18;
+  for (let k = 0; k < txt.length; k++) {
+    const patron = DIGITOS[txt[k]] ?? DIGITOS[":"];
+    if (txt[k] === " ") continue;
+    for (let fy = 0; fy < 5; fy++) for (let fx = 0; fx < 3; fx++) {
+      if (patron[fy][fx] !== "#") continue;
+      for (let sy = 0; sy < esc; sy++) for (let sx = 0; sx < esc * 2; sx++) {
+        const x = x0 + k * anchoCar + fx * esc * 2 + sx, y = y0 + fy * esc + sy;
+        if (x >= 0 && x < cols && y >= 0 && y < filas) brillo[y * cols + x] = 1.2 + 0.1 * Math.sin(t * 3 + x * 0.3);
+      }
+    }
+  }
+}
+
+// ---------- dibujo: agrupado por nivel para pocas llamadas a fillStyle ----------
+const cubetas = Array.from({ length: NIVELES }, () => []);
+function pintar() {
+  const pal = PALETAS[conf.paleta] ?? PALETAS.terminal;
+  ctx.fillStyle = pal.fondo;
+  ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+  for (const c of cubetas) c.length = 0;
+  for (let i = 0; i < brillo.length; i++) {
+    const b = brillo[i];
+    if (b <= 0.04) continue;
+    const n = Math.min(NIVELES - 1, Math.floor(b * NIVELES));
+    cubetas[n].push(i);
+  }
+  for (let n = 0; n < NIVELES; n++) {
+    const lista = cubetas[n];
+    if (!lista.length) continue;
+    ctx.fillStyle = colores[n];
+    const car = RAMPA[Math.min(RAMPA.length - 1, 1 + Math.floor(n / (NIVELES - 1) * (RAMPA.length - 2)))];
+    for (const i of lista) {
+      const x = i % cols, y = (i / cols) | 0;
+      ctx.fillText(glifo ? glifo[i] : car, x * cw, y * ch);
+    }
+  }
+}
+
+// ---------- bucle ----------
+let tiempo = 0, ultimo = performance.now(), acumulado = 0;
+function cuadro(ahora) {
+  requestAnimationFrame(cuadro);
+  const dtReal = Math.min(0.1, (ahora - ultimo) / 1000);
+  ultimo = ahora;
+  acumulado += dtReal;
+  const paso = 1 / Math.max(5, conf.fps);
+  if (acumulado < paso) return;
+  const dt = acumulado; acumulado = 0;
+  tiempo += dt * (conf.modo === "lluvia" ? 1 : conf.velocidad);
+  ondas = ondas.filter(o => tiempo - o.t < 1.6);
+  asegurar();
+  glifo = null;
+  switch (conf.modo) {
+    case "planeta": modoPlaneta(tiempo); break;
+    case "lluvia": modoLluvia(tiempo, dt); break;
+    case "ondas": modoOndas(tiempo); break;
+    default: modoFlujo(tiempo);
+  }
+  if (conf.reloj) pintarReloj(tiempo);
+  pintar();
+}
+
+// ---------- propiedades de Wallpaper Engine ----------
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    if (p.modo) conf.modo = p.modo.value;
+    if (p.paleta) conf.paleta = p.paleta.value;
+    if (p.tamano) conf.tamano = Number(p.tamano.value);
+    if (p.velocidad) conf.velocidad = Number(p.velocidad.value) / 10;
+    if (p.fps) conf.fps = Number(p.fps.value);
+    if (p.reloj) conf.reloj = !!p.reloj.value;
+    if (p.raton) conf.raton = !!p.raton.value;
+    if (p.modo) brillo.fill(0);
+    prepararColores();
+    medir();
+  },
+  setPaused(pausado) { if (!pausado) ultimo = performance.now(); },
+};
+
+prepararColores();
+medir();
+requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>
