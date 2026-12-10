@@ -1217,6 +1217,7 @@ dependencies = [
  "image",
  "lz4_flex",
  "naga 31.0.1",
+ "proptest",
  "serde_json",
  "texpresso",
 ]
