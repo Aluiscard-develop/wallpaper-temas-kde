@@ -194,7 +194,7 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
         return Err(Error::formato("textura sin imágenes"));
     }
     if es_video {
-        return leer_video(&mut l, version, banderas, [ancho, alto]);
+        return leer_video(&mut l, version, mp4, banderas, [ancho, alto]);
     }
     let mut leidas = Vec::with_capacity(imagenes);
     let mut bloques = None;
@@ -247,11 +247,12 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
 fn leer_video(
     l: &mut Lector,
     version: u32,
+    con_condicion: bool,
     banderas: u32,
     [ancho, alto]: [u32; 2],
 ) -> Resultado<Textura> {
     l.tam()?; // mipmaps
-    if version >= 4 {
+    if con_condicion {
         // Dos números, una condición en JSON y otro número que no hacen falta.
         l.saltar(8);
         l.cadena_larga()?;
@@ -272,6 +273,9 @@ fn leer_video(
         crudo.to_vec()
     };
     let (w, h) = (w.min(ancho), h.min(alto));
+    // Los de 4K se reducen al decodificar: mover esos cuadros cuesta más de lo que se nota.
+    let divisor = w.max(h).div_ceil(1920);
+    let (w, h) = (w / divisor, h / divisor);
     Ok(Textura {
         banderas,
         ancho: w,

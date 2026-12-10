@@ -184,6 +184,8 @@ pub struct Marioneta {
     pub indices: Vec<u16>,
     pub huesos: Vec<Hueso>,
     pub animaciones: Vec<Animacion>,
+    /// Puntos de enganche para otras capas: nombre, hueso y matriz respecto a él.
+    pub anclajes: Vec<(String, usize, Mat4)>,
 }
 
 fn vec3(l: &mut Lector<'_>) -> Resultado<Vec3> {
@@ -309,6 +311,7 @@ impl Marioneta {
             indices,
             huesos: Vec::new(),
             animaciones: Vec::new(),
+            anclajes: Vec::new(),
         };
         // Los trozos empiezan donde acaban los índices (a veces tras unos bytes de relleno).
         let mut pos =
@@ -320,6 +323,7 @@ impl Marioneta {
             let cuerpo = &datos[p + 13..siguiente];
             match &etiqueta {
                 b"MDLS" => m.huesos = huesos(cuerpo)?,
+                b"MDAT" => m.anclajes = anclajes(cuerpo)?,
                 b"MDLA" => m.animaciones = animaciones(cuerpo, version)?,
                 _ => {}
             }
@@ -370,6 +374,14 @@ impl Marioneta {
             .zip(&self.huesos)
             .map(|(m, h)| m * h.inversa_reposo)
             .collect()
+    }
+
+    /// Dónde está un punto de enganche en el segundo `t`, en el espacio del objeto.
+    pub fn anclaje(&self, nombre: &str, capas: &[CapaAnimacion], t: f32) -> Option<Pose> {
+        let (_, hueso, m) = self.anclajes.iter().find(|(n, ..)| n == nombre)?;
+        let piel = self.piel(capas, t);
+        let mundo = *piel.get(*hueso)? * self.huesos.get(*hueso)?.inversa_reposo.inverse();
+        Some(Pose::de_matriz(mundo * *m))
     }
 
     /// Posiciones de los vértices deformadas por los huesos (`piel` de [`Self::piel`]).
@@ -460,6 +472,20 @@ fn huesos(cuerpo: &[u8]) -> Resultado<Vec<Hueso>> {
         h.inversa_reposo = m.inverse();
     }
     Ok(huesos)
+}
+
+fn anclajes(cuerpo: &[u8]) -> Resultado<Vec<(String, usize, Mat4)>> {
+    let mut l = Lector::new(cuerpo);
+    let u16 = |l: &mut Lector<'_>| -> Resultado<usize> {
+        Ok(usize::from(l.u8()?) | usize::from(l.u8()?) << 8)
+    };
+    let n = u16(&mut l)?;
+    (0..n)
+        .map(|_| {
+            let hueso = u16(&mut l)?;
+            Ok((l.cadena_larga()?, hueso, mat4(&mut l)?))
+        })
+        .collect()
 }
 
 /// Pistas seguidas de `[banderas=0, largo]` con `cuadros` elementos de `bytes` cada uno.
