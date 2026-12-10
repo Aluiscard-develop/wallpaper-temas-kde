@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use crate::{Error, Resultado};
+use crate::{Error, Resultado, preproceso, tipado};
 
 /// Cabecera común: los nombres al estilo HLSL que usan los shaders de WE.
 const CABECERA: &str = "\
@@ -47,6 +47,7 @@ const CABECERA: &str = "\
 #define ddy(x) dFdy(-(x))
 #define atan2 atan
 #define fmod(x, y) ((x) - (y) * trunc((x) / (y)))
+#define sample wallux_sample
 #define log10(x) (log2(x) * 0.301029995663981)
 ";
 
@@ -162,6 +163,8 @@ pub fn enlace_muestreo(ranura: usize) -> u32 {
 }
 
 /// Sustituye los `#include` leyendo con `leer` (recibe el nombre tal cual va entre comillas).
+/// Cada uno queda entre marcas de [`preproceso`], que al resolver los `#if` deja solo el primero
+/// que se compila.
 pub fn expandir_includes(
     fuente: &str,
     leer: &mut dyn FnMut(&str) -> Resultado<String>,
@@ -169,12 +172,8 @@ pub fn expandir_includes(
     fn paso(
         fuente: &str,
         leer: &mut dyn FnMut(&str) -> Resultado<String>,
-        vistos: &mut BTreeSet<String>,
-        profundidad: usize,
+        abiertos: &mut Vec<String>,
     ) -> Resultado<String> {
-        if profundidad > 16 {
-            return Err(Error::formato("#include demasiado anidado"));
-        }
         let mut salida = String::with_capacity(fuente.len());
         for linea in fuente.lines() {
             let recortada = linea.trim_start();
@@ -182,9 +181,17 @@ pub fn expandir_includes(
                 let nombre = resto
                     .trim()
                     .trim_matches(|c| c == '"' || c == '<' || c == '>');
-                if vistos.insert(nombre.to_owned()) {
+                if !abiertos.iter().any(|a| a == nombre) {
                     let dentro = leer(nombre)?;
-                    salida.push_str(&paso(&dentro, leer, vistos, profundidad + 1)?);
+                    abiertos.push(nombre.to_owned());
+                    let dentro = paso(&dentro, leer, abiertos)?;
+                    abiertos.pop();
+                    let _ = write!(
+                        salida,
+                        "{}{nombre}\n{dentro}{}{nombre}",
+                        preproceso::INICIO_INCLUDE,
+                        preproceso::FIN_INCLUDE
+                    );
                 }
                 salida.push('\n');
             } else {
@@ -194,7 +201,7 @@ pub fn expandir_includes(
         }
         Ok(salida)
     }
-    paso(fuente, leer, &mut BTreeSet::new(), 0)
+    paso(fuente, leer, &mut Vec::new())
 }
 
 /// Anotación JSON tras `//` en una línea, si la hay.
@@ -294,6 +301,16 @@ fn sin_comentarios_de_bloque(fuente: &str) -> String {
     let mut salida = String::with_capacity(fuente.len());
     let mut resto = fuente;
     while let Some(inicio) = resto.find("/*") {
+        // `//* …` es un comentario de línea: se deja entero.
+        let linea = resto[..inicio].rfind('\n').map_or(0, |i| i + 1);
+        if resto[linea..=inicio].contains("//") {
+            let fin = resto[inicio..]
+                .find('\n')
+                .map_or(resto.len(), |i| inicio + i);
+            salida.push_str(&resto[..fin]);
+            resto = &resto[fin..];
+            continue;
+        }
         salida.push_str(&resto[..inicio]);
         match resto[inicio + 2..].find("*/") {
             Some(fin) => {
@@ -343,6 +360,14 @@ pub fn traducir(
         valores.insert(k.clone(), *v);
     }
 
+    // Lo que define la cabecera también cuenta en las condiciones.
+    let mut macros = valores.clone();
+    for (nombre, valor) in [("GLSL", 1), ("HLSL", 0)] {
+        macros.insert(nombre.to_owned(), valor);
+    }
+    let vertice = preproceso::resolver(&vertice, &macros);
+    let fragmento = preproceso::resolver(&fragmento, &macros);
+
     let mut t = Traductor::default();
     let mut cuerpo_v = String::new();
     let mut cuerpo_f = String::new();
@@ -357,6 +382,8 @@ pub fn traducir(
         muestreadores,
         desplazamiento,
         atributos,
+        al_salir,
+        al_entrar,
         ..
     } = t;
     let tam_bloque = desplazamiento.next_multiple_of(16).max(16);
@@ -370,8 +397,13 @@ pub fn traducir(
         comun.push_str("    vec4 wallux_relleno;\n");
     }
     for u in &uniformes {
-        let array = u.array.map(|n| format!("[{n}]")).unwrap_or_default();
-        let _ = writeln!(comun, "    {} {}{array};", u.tipo.glsl(), u.nombre);
+        // Los arrays del bloque (std140) no son del tipo que esperan las funciones: `main` los
+        // copia a una variable normal.
+        let (prefijo, array) = u
+            .array
+            .map(|n| (BLOQUE, format!("[{n}]")))
+            .unwrap_or_default();
+        let _ = writeln!(comun, "    {} {prefijo}{}{array};", u.tipo.glsl(), u.nombre);
     }
     comun.push_str("};\n");
     for m in muestreadores.values() {
@@ -384,11 +416,10 @@ pub fn traducir(
             r = m.ranura
         );
     }
-    let fragmento = format!(
-        "{comun}layout(location=0) out vec4 wallux_color;\n#define gl_FragColor wallux_color\n\
-         #line 1\n{cuerpo_f}"
-    );
-    let vertice = format!("{comun}#line 1\n{cuerpo_v}");
+    let vertice = componer(&comun, &cuerpo_v, &uniformes, "", &al_salir);
+    comun.push_str("layout(location=0) out vec4 wallux_color;\n");
+    comun.push_str("#define gl_FragColor wallux_color\n");
+    let fragmento = componer(&comun, &cuerpo_f, &uniformes, &al_entrar, "");
     Ok(Traducido {
         vertice,
         fragmento,
@@ -400,6 +431,43 @@ pub fn traducir(
     })
 }
 
+/// Prefijo de los uniformes array dentro del bloque.
+const BLOQUE: &str = "wallux_b_";
+
+/// Une la parte común y el cuerpo de una etapa, con un `main` que hace lo de `antes` y `despues`
+/// alrededor del suyo.
+fn componer(
+    comun: &str,
+    cuerpo: &str,
+    uniformes: &[Uniforme],
+    antes: &str,
+    despues: &str,
+) -> String {
+    let mut globales = String::new();
+    let mut entrada = String::new();
+    for u in uniformes {
+        let Some(n) = u.array.filter(|_| cuerpo.contains(&u.nombre)) else {
+            continue;
+        };
+        let nombre = &u.nombre;
+        let _ = writeln!(globales, "{} {nombre}[{n}];", u.tipo.glsl());
+        let _ = writeln!(
+            entrada,
+            "for (int i = 0; i < {n}; i++) {{ {nombre}[i] = {BLOQUE}{nombre}[i]; }}"
+        );
+    }
+    entrada.push_str(antes);
+    let fuente = format!("{comun}{globales}{cuerpo}");
+    tipado::tipar(&fuente, &entrada, despues).unwrap_or_else(|| {
+        format!("{fuente}\n#undef main\nvoid main() {{\n{entrada}wallux_main();\n{despues}}}\n")
+            .replacen(
+                "#version 450\n",
+                "#version 450\n#define main wallux_main\n",
+                1,
+            )
+    })
+}
+
 /// Estado de la traducción línea a línea (vértice primero, luego fragmento).
 #[derive(Default)]
 struct Traductor {
@@ -407,7 +475,21 @@ struct Traductor {
     muestreadores: BTreeMap<usize, Muestreador>,
     desplazamiento: usize,
     atributos: Vec<Atributo>,
-    variantes: Vec<String>,
+    variantes: Vec<Variante>,
+    /// Lo que hace el `main` del vértice al acabar: pasar sus `varying`.
+    al_salir: String,
+    /// Lo que hace el `main` del fragmento al empezar: recogerlas.
+    al_entrar: String,
+}
+
+/// Una `varying` que sale del vértice.
+struct Variante {
+    nombre: String,
+    tipo: String,
+    posicion: usize,
+    /// Elementos si es un array: naga no los admite y van en variables sueltas.
+    array: Option<usize>,
+    en_fragmento: bool,
 }
 
 impl Traductor {
@@ -440,25 +522,85 @@ impl Traductor {
         }
         if let Some(resto) = codigo.trim_start().strip_prefix("varying ") {
             if let Some((tipo, nombre)) = tipo_y_nombre(resto) {
-                let posicion = if let Some(p) = self.variantes.iter().position(|v| v == nombre) {
-                    p
-                } else {
-                    self.variantes.push(nombre.to_owned());
-                    self.variantes.len() - 1
-                };
-                let sentido = if es_vertice { "out" } else { "in" };
-                let _ = writeln!(
-                    cuerpo,
-                    "layout(location={posicion}) {sentido} {tipo} {nombre};"
-                );
-            } else {
-                cuerpo.push('\n');
+                self.variante(es_vertice, tipo, nombre, cuerpo);
             }
+            cuerpo.push('\n');
             return Ok(());
         }
         cuerpo.push_str(&reescribir_muestreos(linea));
         cuerpo.push('\n');
         Ok(())
+    }
+
+    /// Declara una `varying` como variable normal (los shaders de WE también escriben en ellas
+    /// desde el fragmento) y la pasa de una etapa a otra con una aparte. El fragmento se adapta a
+    /// como la declaró el vértice (HLSL deja que difieran): si el tipo es otro se recorta o
+    /// rellena, y si no existe vale cero.
+    fn variante(&mut self, es_vertice: bool, tipo: &str, declarado: &str, cuerpo: &mut String) {
+        let (nombre, array) = match declarado.split_once('[') {
+            Some((n, resto)) => (n, resto.trim_end_matches(']').trim().parse().ok()),
+            None => (declarado, None),
+        };
+        let corchetes = array.map(|n| format!("[{n}]")).unwrap_or_default();
+        let indices = || (0..array.unwrap_or(1)).map(|i| (i, array.map(|_| format!("[{i}]"))));
+        if es_vertice {
+            if self.variantes.iter().any(|v| v.nombre == nombre) {
+                return;
+            }
+            let posicion = self
+                .variantes
+                .last()
+                .map_or(0, |v| v.posicion + v.array.unwrap_or(1));
+            let _ = writeln!(cuerpo, "{tipo} {nombre}{corchetes};");
+            for (i, indice) in indices() {
+                let indice = indice.unwrap_or_default();
+                let _ = writeln!(
+                    cuerpo,
+                    "layout(location={}) out {tipo} wallux_v_{nombre}_{i};",
+                    posicion + i
+                );
+                let _ = writeln!(self.al_salir, "wallux_v_{nombre}_{i} = {nombre}{indice};");
+            }
+            self.variantes.push(Variante {
+                nombre: nombre.to_owned(),
+                tipo: tipo.to_owned(),
+                posicion,
+                array,
+                en_fragmento: false,
+            });
+            return;
+        }
+        let Some(v) = self.variantes.iter_mut().find(|v| v.nombre == nombre) else {
+            let _ = writeln!(cuerpo, "{tipo} {nombre}{corchetes};");
+            if array.is_none() {
+                let _ = writeln!(self.al_entrar, "{nombre} = {tipo}(0.0);");
+            }
+            return;
+        };
+        if std::mem::replace(&mut v.en_fragmento, true) {
+            return;
+        }
+        let _ = writeln!(cuerpo, "{tipo} {nombre}{corchetes};");
+        let cuantos = |t: &str| Tipo::desde(t).map_or(4, Tipo::componentes);
+        let (tiene, pide) = (cuantos(&v.tipo), cuantos(tipo));
+        for (i, indice) in indices().take(v.array.unwrap_or(1)) {
+            let indice = indice.unwrap_or_default();
+            let entrada = format!("wallux_v_{nombre}_{i}");
+            let _ = writeln!(
+                cuerpo,
+                "layout(location={}) in {} {entrada};",
+                v.posicion + i,
+                v.tipo
+            );
+            let valor = if tiene == pide || tiene > 4 || pide > 4 {
+                entrada
+            } else if tiene > pide {
+                format!("{entrada}.{}", &"xyzw"[..pide])
+            } else {
+                format!("{tipo}({entrada}{})", ", 0.0".repeat(pide - tiene))
+            };
+            let _ = writeln!(self.al_entrar, "{nombre}{indice} = {valor};");
+        }
     }
 
     fn uniforme(
@@ -672,18 +814,10 @@ void main() {
             ]
         );
         // Las variantes casan por nombre aunque el fragmento las declare en otro orden.
-        assert!(
-            t.fragmento
-                .contains("layout(location=1) in vec4 v_Mascara;")
-        );
-        assert!(
-            t.fragmento
-                .contains("layout(location=0) in vec2 v_TexCoord;")
-        );
-        assert!(
-            t.fragmento
-                .contains("texture(sampler2D(g_Texture0, g_Texture0_m), frac(uv))")
-        );
+        let f: String = t.fragmento.split_whitespace().collect();
+        assert!(f.contains("layout(location=1)invec4wallux_v_v_Mascara_0;"));
+        assert!(f.contains("layout(location=0)invec2wallux_v_v_TexCoord_0;"));
+        assert!(f.contains("texture(sampler2D(g_Texture0,g_Texture0_m),fract(uv))"));
     }
 
     #[test]
@@ -693,7 +827,6 @@ void main() {
         // Sin expandir el include «common.h» no hay problema: se deja la línea.
         let t = t.unwrap();
         assert_eq!(t.combos["MODO"], 0);
-        assert!(t.fragmento.contains("#define MODO 0"));
     }
 
     #[test]
@@ -717,6 +850,7 @@ void main() {
             })
         };
         let s = expandir_includes("#include \"a.h\"\n#include \"a.h\"\n", &mut leer).unwrap();
+        let s = preproceso::resolver(&s, &BTreeMap::new());
         assert_eq!(s.matches("int a;").count(), 1);
         assert_eq!(s.matches("int b;").count(), 1);
     }
