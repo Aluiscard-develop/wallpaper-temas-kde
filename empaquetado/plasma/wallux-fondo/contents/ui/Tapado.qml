@@ -8,6 +8,8 @@ import org.kde.taskmanager as TaskManager
 
 Item {
     property bool tapado: false
+    // Aquí y no en TasksModel: fuera de un Item, `Screen` es siempre la pantalla principal.
+    readonly property rect pantalla: Qt.rect(Screen.virtualX, Screen.virtualY, Screen.width, Screen.height)
 
     TaskManager.VirtualDesktopInfo { id: escritorios }
     TaskManager.ActivityInfo { id: actividades }
@@ -15,7 +17,7 @@ Item {
     TaskManager.TasksModel {
         id: tareas
         filterByScreen: true
-        screenGeometry: Qt.rect(Screen.virtualX, Screen.virtualY, Screen.width, Screen.height)
+        screenGeometry: pantalla
         filterByVirtualDesktop: true
         virtualDesktop: escritorios.currentDesktop
         filterByActivity: true
