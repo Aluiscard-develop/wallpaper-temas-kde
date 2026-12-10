@@ -26,11 +26,11 @@
 | V1 — Renderizador: leer y pintar escenas estáticas | hecho, sin probar en la PC | Crate `escena` (pkg, tex, scene.json) y `wallux-render captura`; prueba de pintado en lavapipe (mezcla por alfa) |
 | V2 — Motor Wallux en Plasma | hecho, sin probar en la PC | Fondo «Wallux» (escena por PipeWire, vídeo, web), `wallux motor`, `wallux-render servir`; PipeWire probado con GStreamer como consumidor; cambio de motor y restaurar con pruebas del servicio. Plan en `07-renderizador.md` |
 | V3 — Escenas animadas en tiempo real | hecho, sin probar en la PC | Bucle por pantalla a sus FPS, solo pinta si hay animación y alguien mira; sprites `TEXS` |
-| V4 — Efectos de WE (en parte) | hecho, sin probar en la PC | Shaders de WE traducidos a GLSL 450 (validado con naga), pases, intermedias y copias; falta `_rt_FullFrameBuffer` de la escena entera |
-| V6 — Partículas (en parte) | hecho, sin probar en la PC | Emisores, inicializadores y operadores comunes en CPU, dibujo por instancias |
-| V8 — Texto, resplandor y audio (en parte) | hecho, sin probar en la PC | Capas de texto con `ab_glyph`; `bloom` en 4 pases a media resolución; espectro del audio del equipo (FFT propia) para efectos y guiones |
-| V9 — SceneScript (en parte) | hecho, sin probar en la PC | QuickJS (`rquickjs`) solo en `wallux-render`; relojes y propiedades animadas por guion; límite de tiempo y memoria |
-| V7 — Parallax y ratón (en parte) | hecho, sin probar en la PC | Script de KWin manda el cursor por D-Bus; parallax de cámara, `g_PointerPosition` y `input` de SceneScript. Marionetas con huesos y animaciones (sintéticas; falta una real). Temblor de cámara; modelos 3D de frente (sin luces ni perspectiva) |
+| V4 — Efectos de WE (en parte) | hecho; capturas de todas las escenas instaladas revisadas en la PC | Shaders de WE traducidos a GLSL 450 (validado con naga), pases, intermedias y copias; falta `_rt_FullFrameBuffer` de la escena entera |
+| V6 — Partículas (en parte) | hecho; capturas de todas las escenas instaladas revisadas en la PC | Emisores, inicializadores y operadores comunes en CPU, dibujo por instancias |
+| V8 — Texto, resplandor y audio (en parte) | hecho; capturas de todas las escenas instaladas revisadas en la PC | Capas de texto con `ab_glyph`; `bloom` en 4 pases a media resolución; espectro del audio del equipo (FFT propia) para efectos y guiones |
+| V9 — SceneScript (en parte) | hecho; capturas de todas las escenas instaladas revisadas en la PC | QuickJS (`rquickjs`) solo en `wallux-render`; relojes y propiedades animadas por guion; límite de tiempo y memoria |
+| V7 — Parallax y ratón (en parte) | hecho; capturas de todas las escenas instaladas revisadas en la PC | Script de KWin manda el cursor por D-Bus; parallax de cámara, `g_PointerPosition` y `input` de SceneScript. Marionetas con huesos y animaciones (sintéticas; falta una real). Temblor de cámara; modelos 3D de frente (sin luces ni perspectiva) |
 | V5 — Rendimiento | hecho, sin probar en la PC | Mipmaps, no repinta si nada cambia, pausa a pantalla completa, texturas BC comprimidas, cuadros por dmabuf con vuelta a memoria compartida (protocolo probado con `pipewiresrc`; la exportación no, lavapipe no exporta). Falta medir contra skwd-wall |
 | R9 — Selector con atajo | hecho | Ctrl+Alt+Mayús+W registrado en kglobalaccel e invocado por D-Bus: abre en la pantalla activa; prueba con eventos de teclado |
 
@@ -47,6 +47,22 @@ kde 15, servicio y socket 10, ventana 3, interfaz 1 y las de `escena` y `wallux-
 | `wallux-ventana` (software) | 50 MB | 0 ticks en 10 s | 105 fondos con miniatura |
 | `wallux-ventana` (femtovg) | 256 MB + 29 MiB de VRAM | — | por eso se usa el renderizador por software |
 | `wallux-ventana --selector` | 66 MB | — | tarjetas inclinadas solo de las ~19 cercanas; vista grande del centro |
+
+### Medidas del renderizador (2026-12-09, release, RTX 2060 Super, Wayland)
+
+Una escena en la pantalla vertical (1080×1920, 15 FPS). Soltar los píxeles que ya están en la GPU
+baja la memoria a menos de la mitad:
+
+| Fondo | RSS antes | RSS ahora | Memoria de vídeo |
+|---|---|---|---|
+| JOJO (3558294482), efectos y partículas | 416 MB | 174 MB | 715 MiB |
+| Abyss Gaming (3675966045), 19 capas con guiones | 417 MB | 193 MB | 660 MiB |
+| Chill Mario (1934547783), GIF largo | 741 MB | 191 MB | 786 MiB |
+
+Con vídeo o web `wallux-render` queda en 9 MB si no pintó antes ninguna escena (no abre la GPU).
+**Falta**: comparar con skwd-wall (no está instalado en la PC) y medir CPU y GPU en vivo: con un
+juego a pantalla completa en la otra pantalla el fondo se paraba en las dos, y el arreglo
+(`Tapado.qml`) no entra hasta reiniciar plasmashell.
 
 ### Pruebas de concepto de R0
 
