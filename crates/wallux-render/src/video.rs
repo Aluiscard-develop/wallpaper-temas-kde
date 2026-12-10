@@ -24,17 +24,18 @@ pub struct Video {
     empezado: bool,
 }
 
-/// `ffmpeg` necesita un archivo que pueda recorrer: se guarda una vez en la caché.
-fn archivo(datos: &[u8]) -> Result<PathBuf, String> {
+/// Guarda `datos` en la caché (una sola vez), para los programas que solo leen archivos.
+pub fn en_cache(carpeta: &str, datos: &[u8], extension: &str) -> Result<PathBuf, String> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
         .ok_or("no se sabe dónde está la caché")?
-        .join("wallux/videos");
+        .join("wallux")
+        .join(carpeta);
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     let mut resumen = DefaultHasher::new();
     datos.hash(&mut resumen);
-    let ruta = base.join(format!("{:016x}.mp4", resumen.finish()));
+    let ruta = base.join(format!("{:016x}.{extension}", resumen.finish()));
     let completo = std::fs::metadata(&ruta).is_ok_and(|m| m.len() == datos.len() as u64);
     if !completo {
         std::fs::write(&ruta, datos).map_err(|e| format!("{}: {e}", ruta.display()))?;
@@ -44,7 +45,7 @@ fn archivo(datos: &[u8]) -> Result<PathBuf, String> {
 
 impl Video {
     pub fn nuevo(datos: &[u8], tam: [u32; 2]) -> Result<Self, String> {
-        let ruta = archivo(datos)?;
+        let ruta = en_cache("videos", datos, "mp4")?;
         let [w, h] = tam;
         let mut proceso = Command::new("ffmpeg")
             .args(["-nostdin", "-loglevel", "error", "-hwaccel", "auto"])

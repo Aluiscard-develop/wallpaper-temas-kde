@@ -66,15 +66,41 @@ impl Fuente {
     pub fn leer_json(&self, nombre: &str) -> Resultado<serde_json::Value> {
         let datos = self.leer(nombre)?;
         let texto = String::from_utf8_lossy(&datos);
-        serde_json::from_str(texto.trim_start_matches('\u{feff}'))
+        let texto = texto.trim_start_matches('\u{feff}');
+        serde_json::from_str(texto)
+            .or_else(|e| serde_json::from_str(&sin_comas_de_mas(texto)).map_err(|_| e))
             .map_err(|e| Error::formato(format!("{nombre}: {e}")))
     }
+}
+
+/// Quita las comas antes de `]` o `}`: Wallpaper Engine las acepta.
+fn sin_comas_de_mas(texto: &str) -> String {
+    let mut salida = String::with_capacity(texto.len());
+    let (mut en_cadena, mut escapado) = (false, false);
+    for (i, c) in texto.char_indices() {
+        if en_cadena {
+            (en_cadena, escapado) = (escapado || c != '"', !escapado && c == '\\');
+        } else if c == '"' {
+            en_cadena = true;
+        } else if c == ',' && texto[i + 1..].trim_start().starts_with([']', '}']) {
+            continue;
+        }
+        salida.push(c);
+    }
+    salida
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
     use crate::pkg::construir;
+
+    #[test]
+    fn perdona_las_comas_de_mas() {
+        let v: serde_json::Value =
+            serde_json::from_str(&sin_comas_de_mas(r#"{"a": [1, 2,], "b": "\\",}"#)).unwrap();
+        assert_eq!(v, serde_json::json!({"a": [1, 2], "b": "\\"}));
+    }
 
     #[test]
     fn busca_en_el_paquete_luego_en_la_carpeta_y_en_assets() {

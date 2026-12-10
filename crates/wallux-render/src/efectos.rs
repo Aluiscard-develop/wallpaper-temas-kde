@@ -7,7 +7,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use escena::efecto::{Efecto, Origen, Paso};
+use escena::animacion::Animacion;
+use escena::efecto::{Efecto, Origen, Pase, Paso};
 use escena::shader::{self, Uniforme, enlace_muestreo, enlace_textura};
 use escena::tex::Textura;
 
@@ -21,8 +22,10 @@ pub type Tuberia = Result<(wgpu::RenderPipeline, wgpu::BindGroupLayout), String>
 pub type Salidas = HashMap<i64, (wgpu::TextureView, [f32; 4])>;
 
 /// Uniformes que cambian en cada cuadro.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Dinamico {
+    /// Constante con fotogramas clave.
+    Animacion(Animacion),
     Tiempo,
     HoraDelDia,
     /// `g_AudioSpectrum{n}{Left,Right}`.
@@ -515,8 +518,7 @@ impl EfectosGpu {
             let destino_res = objetivos[destino].resolucion;
             pases.push(PasoGpu::Shader(Self::pase(
                 gpu,
-                &pase.shader,
-                &pase.constantes,
+                pase,
                 &entradas,
                 [destino_res[0], destino_res[1]],
                 destino,
@@ -530,12 +532,12 @@ impl EfectosGpu {
 
     fn pase(
         gpu: &Gpu,
-        t: &shader::Traducido,
-        constantes: &[(usize, Vec<f32>)],
+        de: &Pase,
         entradas: &[(usize, wgpu::TextureView, [f32; 4], bool)],
         destino: [f32; 2],
         indice_destino: usize,
     ) -> Result<PaseGpu, String> {
+        let t = &de.shader;
         let resoluciones: HashMap<usize, [f32; 4]> =
             entradas.iter().map(|(r, _, res, _)| (*r, *res)).collect();
         let mut bloque = vec![0u8; t.tam_bloque];
@@ -547,7 +549,12 @@ impl EfectosGpu {
                 shader::escribir(&mut bloque, u, &v);
             }
         }
-        for (i, valor) in constantes {
+        dinamicos.extend(
+            de.animadas
+                .iter()
+                .map(|(i, a)| (t.uniformes[*i].clone(), Dinamico::Animacion(a.clone()))),
+        );
+        for (i, valor) in &de.constantes {
             shader::escribir(&mut bloque, &t.uniformes[*i], valor);
         }
 
@@ -654,6 +661,9 @@ impl EfectosGpu {
                 for (u, d) in &pase.dinamicos {
                     match d {
                         Dinamico::Tiempo => shader::escribir(&mut bloque, u, &[entorno.segundos]),
+                        Dinamico::Animacion(a) => {
+                            shader::escribir(&mut bloque, u, &a.en(entorno.segundos));
+                        }
                         Dinamico::HoraDelDia => shader::escribir(&mut bloque, u, &[entorno.dia]),
                         Dinamico::Audio { bandas, derecha } => {
                             let valores = entorno.audio.bandas(*bandas, *derecha);

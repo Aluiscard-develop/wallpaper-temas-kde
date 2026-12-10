@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use std::sync::OnceLock;
+
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, PxScaleFont, ScaleFont};
 
 use crate::tex::{Formato, Textura};
 use crate::{Error, Resultado};
@@ -81,36 +83,115 @@ pub fn fuente_del_sistema() -> Option<Vec<u8>> {
         .find_map(|r| std::fs::read(Path::new(r)).ok())
 }
 
+/// Fuentes con más letras (chinas, japonesas…), para lo que no trae la del fondo.
+const DE_REPUESTO: [&str; 7] = [
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
+
+/// La fuente de repuesto `i`; pesan mucho: solo se lee si hace falta, y una vez.
+fn de_repuesto(i: usize) -> Option<FontRef<'static>> {
+    static LEIDAS: [OnceLock<Vec<u8>>; DE_REPUESTO.len()] =
+        [const { OnceLock::new() }; DE_REPUESTO.len()];
+    let datos = LEIDAS[i].get_or_init(|| std::fs::read(DE_REPUESTO[i]).unwrap_or_default());
+    FontRef::try_from_slice_and_index(datos, 0).ok()
+}
+
+/// Fuentes a un tamaño: la del texto y las de repuesto.
+struct Fuentes<'a> {
+    em: f32,
+    lista: Vec<PxScaleFont<FontRef<'a>>>,
+    /// Siguiente de [`DE_REPUESTO`] por probar.
+    siguiente: usize,
+}
+
+impl<'a> Fuentes<'a> {
+    fn nuevas(principal: FontRef<'a>, em: f32) -> Self {
+        let mut f = Self {
+            em,
+            lista: Vec::new(),
+            siguiente: 0,
+        };
+        f.anadir(principal);
+        f
+    }
+
+    fn anadir(&mut self, fuente: FontRef<'a>) {
+        // `PxScale` mide de la línea más alta a la más baja de la fuente, no el «em».
+        let por_em = fuente
+            .units_per_em()
+            .map_or(1.0, |u| fuente.height_unscaled() / u);
+        self.lista
+            .push(fuente.into_scaled(PxScale::from(self.em * por_em)));
+    }
+
+    /// Fuente y dibujo de una letra; `None` si no la tiene ninguna.
+    fn letra(&mut self, c: char) -> Option<(usize, GlyphId)> {
+        let mut i = 0;
+        loop {
+            while i >= self.lista.len() {
+                let otra = de_repuesto_desde(&mut self.siguiente)?;
+                self.anadir(otra);
+            }
+            let id = self.lista[i].glyph_id(c);
+            if id.0 != 0 {
+                return Some((i, id));
+            }
+            i += 1;
+        }
+    }
+
+    /// Las letras de una línea con la `x` de cada una, y lo que ocupan.
+    fn componer(&mut self, linea: &str) -> (Vec<(usize, GlyphId, f32)>, f32) {
+        let mut x = 0.0;
+        let mut anterior = None;
+        let mut letras = Vec::new();
+        for c in linea.chars() {
+            let Some((i, id)) = self.letra(c) else {
+                continue;
+            };
+            let fuente = &self.lista[i];
+            if let Some((j, p)) = anterior
+                && i == j
+            {
+                x += fuente.kern(p, id);
+            }
+            letras.push((i, id, x));
+            x += fuente.h_advance(id);
+            anterior = Some((i, id));
+        }
+        (letras, x)
+    }
+}
+
+fn de_repuesto_desde(siguiente: &mut usize) -> Option<FontRef<'static>> {
+    while *siguiente < DE_REPUESTO.len() {
+        *siguiente += 1;
+        if let Some(f) = de_repuesto(*siguiente - 1) {
+            return Some(f);
+        }
+    }
+    None
+}
+
 /// Rasteriza `texto` (puede tener varias líneas) con la fuente `ttf`.
 pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
     let fuente =
         FontRef::try_from_slice(ttf).map_err(|e| Error::formato(format!("fuente: {e}")))?;
-    // Puntos → píxeles a 300 ppp, como Wallpaper Engine. `PxScale` mide de la línea más alta a la
-    // más baja de la fuente, no el «em».
+    // Puntos → píxeles a 300 ppp, como Wallpaper Engine.
     let em = a.puntos.max(1.0) * 300.0 / 72.0;
-    let por_em = fuente
-        .units_per_em()
-        .map_or(1.0, |u| fuente.height_unscaled() / u);
-    let escalada = fuente.as_scaled(PxScale::from(em * por_em));
+    let mut fuentes = Fuentes::nuevas(fuente, em);
+    let lineas: Vec<_> = texto.lines().map(|l| fuentes.componer(l)).collect();
+    let escalada = &fuentes.lista[0];
     let alto_linea = escalada.height() + escalada.line_gap();
-    let lineas: Vec<&str> = texto.lines().collect();
-    let ancho_de = |linea: &str| {
-        let mut ancho = 0.0;
-        let mut anterior = None;
-        for c in linea.chars() {
-            let id = escalada.glyph_id(c);
-            if let Some(p) = anterior {
-                ancho += escalada.kern(p, id);
-            }
-            ancho += escalada.h_advance(id);
-            anterior = Some(id);
-        }
-        ancho
-    };
-    let anchos: Vec<f32> = lineas.iter().map(|l| ancho_de(l)).collect();
     #[allow(clippy::cast_precision_loss)] // pocas líneas
     let alto_texto = alto_linea * lineas.len().max(1) as f32;
-    let ancho_texto = anchos.iter().copied().fold(0.0, f32::max);
+    let ancho_texto = lineas.iter().map(|(_, ancho)| *ancho).fold(0.0, f32::max);
     let [ancho, alto] = a
         .caja
         .unwrap_or([ancho_texto + 2.0 * a.relleno, alto_texto + 2.0 * a.relleno]);
@@ -118,20 +199,15 @@ pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
     let (ancho_px, alto_px) = (ancho.ceil().max(1.0) as u32, alto.ceil().max(1.0) as u32);
     let mut rgba = [255u8, 255, 255, 0].repeat((ancho_px * alto_px) as usize);
     let arriba = a.vertical.desplazamiento(alto - alto_texto);
-    for (n, (linea, ancho_linea)) in lineas.iter().zip(&anchos).enumerate() {
+    for (n, (letras, ancho_linea)) in lineas.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let base = arriba + alto_linea * n as f32 + escalada.ascent();
-        let mut x = a.horizontal.desplazamiento(ancho - ancho_linea);
-        let mut anterior = None;
-        for c in linea.chars() {
-            let id = escalada.glyph_id(c);
-            if let Some(p) = anterior {
-                x += escalada.kern(p, id);
-            }
-            let glifo = id.with_scale_and_position(escalada.scale(), ab_glyph::point(x, base));
-            x += escalada.h_advance(id);
-            anterior = Some(id);
-            let Some(contorno) = fuente.outline_glyph(glifo) else {
+        let inicio = a.horizontal.desplazamiento(ancho - ancho_linea);
+        for (i, id, x) in letras {
+            let fuente = &fuentes.lista[*i];
+            let sitio = ab_glyph::point(inicio + x, base);
+            let glifo = id.with_scale_and_position(fuente.scale(), sitio);
+            let Some(contorno) = fuente.font.outline_glyph(glifo) else {
                 continue;
             };
             let caja = contorno.px_bounds();

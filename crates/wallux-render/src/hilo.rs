@@ -14,6 +14,7 @@ use crate::dmabuf;
 use crate::gpu::{EscenaGpu, Gpu, Lienzo};
 use crate::raton::Raton;
 use crate::salida::{ANILLO, Plano};
+use crate::sonido::Sonidos;
 
 /// Lo que una pantalla pide: qué escena, a qué tamaño, con qué encaje y a cuántos FPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub struct Pedido {
     pub tam: [u32; 2],
     pub encaje: Encaje,
     pub fps: u32,
+    /// Volumen del sonido de la escena, de 0 a 100.
+    pub volumen: u32,
     /// Esquina superior izquierda de la pantalla en el escritorio (para situar el ratón).
     pub origen: [i32; 2],
 }
@@ -87,6 +90,7 @@ struct Activa {
     pedido: Pedido,
     escena: EscenaGpu,
     lienzo: Lienzo,
+    sonidos: Option<Sonidos>,
     inicio: Instant,
     proximo: Instant,
     mirando: bool,
@@ -173,6 +177,9 @@ impl Hilo<'_> {
             Orden::Mirando { id, si } => {
                 if let Some(a) = self.activas.get_mut(&id) {
                     a.mirando = si;
+                    if let Some(s) = &a.sonidos {
+                        s.pausar(!si);
+                    }
                     a.proximo = Instant::now();
                 }
             }
@@ -211,7 +218,7 @@ impl Hilo<'_> {
 
     fn poner(&mut self, id: i64, pedido: Pedido) -> bool {
         self.activas.remove(&id);
-        let (mut escena, lienzo) = match preparar(&mut self.gpu, &pedido, self.assets) {
+        let (mut escena, lienzo, sonidos) = match preparar(&mut self.gpu, &pedido, self.assets) {
             Ok(x) => x,
             Err(e) => {
                 eprintln!(
@@ -275,6 +282,7 @@ impl Hilo<'_> {
             pedido,
             escena,
             lienzo,
+            sonidos,
             inicio: ahora,
             proximo: ahora,
             mirando: true,
@@ -326,10 +334,15 @@ fn crear_anillo(gpu: &Gpu, tam: [u32; 2]) -> Result<Anillo, String> {
 
 fn pintar(gpu: &Gpu, a: &mut Activa) -> Option<Envio> {
     let t = a.inicio.elapsed().as_secs_f32();
-    if !a
+    let pintado = a
         .escena
-        .pintar(gpu, &a.lienzo.vista, a.pedido.tam, a.pedido.encaje, t)
-    {
+        .pintar(gpu, &a.lienzo.vista, a.pedido.tam, a.pedido.encaje, t);
+    for (nombre, suena) in a.escena.sonidos_pedidos() {
+        if let Some(s) = &mut a.sonidos {
+            s.pedir(&nombre, suena);
+        }
+    }
+    if !pintado {
         return None;
     }
     entregar(gpu, a)
@@ -362,7 +375,7 @@ fn preparar(
     gpu: &mut Option<Gpu>,
     pedido: &Pedido,
     assets: &std::path::Path,
-) -> Result<(EscenaGpu, Lienzo), String> {
+) -> Result<(EscenaGpu, Lienzo, Option<Sonidos>), String> {
     let fuente = escena::archivos::Fuente::abrir(&pedido.carpeta, Some(assets))
         .map_err(|e| e.to_string())?;
     let escena = escena::escena::cargar(&fuente, &pedido.archivo).map_err(|e| e.to_string())?;
@@ -384,7 +397,10 @@ fn preparar(
         *gpu = Some(nueva);
     }
     let g = gpu.as_ref().ok_or("sin GPU")?;
+    #[allow(clippy::cast_precision_loss)] // de 0 a 100
+    let volumen = pedido.volumen as f32 / 100.0;
+    let sonidos = Sonidos::nuevos(&fuente, &escena.sonidos, volumen);
     let escena = EscenaGpu::subir(g, escena);
     let lienzo = Lienzo::nuevo(g, pedido.tam);
-    Ok((escena, lienzo))
+    Ok((escena, lienzo, sonidos))
 }

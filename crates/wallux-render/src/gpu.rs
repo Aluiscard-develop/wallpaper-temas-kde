@@ -17,7 +17,7 @@ use wgpu::util::DeviceExt as _;
 use crate::audio::{Audio, Espectro};
 use crate::efectos::{self, EfectosGpu, Entorno, Salidas};
 use crate::geometria::{Vista, esquinas};
-use crate::guiones::{Guiones, Marco};
+use crate::guiones::{Cambio, Guiones, Marco};
 use crate::mips::{self, Mipmaps};
 use crate::particulas::ParticulasGpu;
 use crate::raton::Raton;
@@ -925,7 +925,7 @@ impl EscenaGpu {
                 )
             })
             .collect();
-        let guiones = Guiones::nuevos(&escena.capas);
+        let guiones = Guiones::nuevos(&escena);
         if let Some(g) = &guiones {
             for aviso in &g.avisos {
                 eprintln!("wallux-render: {aviso}");
@@ -951,6 +951,12 @@ impl EscenaGpu {
         }
     }
 
+    /// Los sonidos que los guiones arrancaron o pararon desde la última vez.
+    pub fn sonidos_pedidos(&mut self) -> Vec<(String, bool)> {
+        let guiones = self.guiones.as_mut();
+        guiones.map_or_else(Vec::new, |g| std::mem::take(&mut g.sonidos))
+    }
+
     /// ¿Cambia con el tiempo? Si no, basta con pintarla una vez.
     pub fn animada(&self) -> bool {
         self.continua() || self.guiones.is_some() || (self.raton.is_some() && self.usa_raton())
@@ -960,6 +966,7 @@ impl EscenaGpu {
     fn continua(&self) -> bool {
         self.escena.capas.iter().any(|c| {
             c.textura.animada()
+                || c.animadas.iter().any(|(_, a)| a.viva(self.ultimo))
                 || c.marioneta
                     .as_ref()
                     .is_some_and(|m| m.animada(&c.animaciones))
@@ -1136,6 +1143,17 @@ impl EscenaGpu {
         let dt = (segundos - self.ultimo).max(0.0);
         self.ultimo = segundos;
         let movido = self.seguir_raton(tam, dt);
+        for capa in &mut self.escena.capas {
+            for (propiedad, a) in capa.animadas.clone() {
+                let v = a.en(segundos);
+                let cambio = match (propiedad, v.as_slice()) {
+                    (Propiedad::Alfa, [x, ..]) => Cambio::Numero(*x),
+                    (_, [x, y, z, ..]) => Cambio::Vector([*x, *y, *z]),
+                    _ => continue,
+                };
+                crate::guiones::aplicar(capa, propiedad, cambio);
+            }
+        }
         let Some(g) = &mut self.guiones else {
             return movido && self.usa_raton();
         };
@@ -1197,6 +1215,10 @@ impl EscenaGpu {
             return false;
         }
         self.pintada = Some(tam);
+        self.escena.mover_enganches(segundos);
+        for (p, o) in self.particulas.iter_mut().zip(&self.escena.particulas) {
+            p.objeto.enganche.clone_from(&o.enganche);
+        }
         let e = &self.escena;
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
         let listas = self.preparar_capas(gpu, &vista, segundos);
@@ -1209,7 +1231,11 @@ impl EscenaGpu {
             .particulas
             .iter()
             .map(|p| {
-                let mut c = e.en_padre(p.objeto.padre, p.objeto.colocacion());
+                let mut c = e.en_padre(
+                    p.objeto.padre,
+                    p.objeto.enganche.as_ref(),
+                    p.objeto.colocacion(),
+                );
                 let [x, y] = self.movimiento(c.profundidad, segundos);
                 c.centro[0] += x;
                 c.centro[1] += y;

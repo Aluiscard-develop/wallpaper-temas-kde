@@ -20,7 +20,7 @@ wallux-render — renderizador propio de Wallux (Vulkan)
                                              falta más a menudo (para priorizar)
   wallux-render info <id|carpeta>          capas de la escena y lo que aún no se pinta
   wallux-render captura <id|carpeta> <salida.png> [--ancho 1920] [--alto 1080]
-                [--encaje ajustar|recortar|estirar]
+                [--encaje ajustar|recortar|estirar] [--segundos 0]
   wallux-render --version
 ";
 
@@ -38,6 +38,7 @@ fn ejecutar() -> Result<(), String> {
     let mut args = lexopt::Parser::from_env();
     let mut posicionales: Vec<String> = Vec::new();
     let (mut ancho, mut alto, mut encaje) = (1920u32, 1080u32, Encaje::Recortar);
+    let mut segundos = 0;
     while let Some(arg) = args.next().map_err(|e| e.to_string())? {
         match arg {
             Long("ayuda" | "help") | Short('h') => {
@@ -49,6 +50,14 @@ fn ejecutar() -> Result<(), String> {
                 return Ok(());
             }
             Long("ancho") => ancho = numero(&mut args)?,
+            Long("segundos") => {
+                let texto = args.value().map_err(|e| e.to_string())?;
+                segundos = texto
+                    .to_str()
+                    .and_then(|t| t.parse().ok())
+                    .filter(|s| *s <= 600)
+                    .ok_or("segundos: de 0 a 600")?;
+            }
             Long("alto") => alto = numero(&mut args)?,
             Long("encaje") => {
                 let texto = args.value().map_err(|e| e.to_string())?;
@@ -73,7 +82,9 @@ fn ejecutar() -> Result<(), String> {
             Ok(())
         }
         ["info", fondo] => info(fondo),
-        ["captura", fondo, salida] => captura(fondo, Path::new(salida), [ancho, alto], encaje),
+        ["captura", fondo, salida] => {
+            captura(fondo, Path::new(salida), [ancho, alto], encaje, segundos)
+        }
         _ => {
             print!("{AYUDA}");
             Err("orden no reconocida".into())
@@ -235,17 +246,30 @@ fn info(fondo: &str) -> Result<(), String> {
             println!("  {que}: {cuantos}");
         }
     }
+    for aviso in &e.avisos {
+        println!("  {aviso}");
+    }
     Ok(())
 }
 
-fn captura(fondo: &str, salida: &Path, tam: [u32; 2], encaje: Encaje) -> Result<(), String> {
+fn captura(
+    fondo: &str,
+    salida: &Path,
+    tam: [u32; 2],
+    encaje: Encaje,
+    segundos: u32,
+) -> Result<(), String> {
     let inicio = Instant::now();
     let (fondo, escena) = cargar(fondo)?;
     let leida = inicio.elapsed();
     let gpu = Gpu::nueva().map_err(|e| e.to_string())?;
     let mut escena = EscenaGpu::subir(&gpu, escena);
     let lienzo = Lienzo::nuevo(&gpu, tam);
-    escena.pintar(&gpu, &lienzo.vista, tam, encaje, 0.0);
+    // Cuadro a cuadro, para que guiones y partículas lleguen hasta ese segundo.
+    for n in 0..=segundos * 10 {
+        #[allow(clippy::cast_precision_loss)] // pocos segundos
+        escena.pintar(&gpu, &lienzo.vista, tam, encaje, n as f32 / 10.0);
+    }
     let rgba = lienzo.leer(&gpu).map_err(|e| e.to_string())?;
     image::save_buffer(
         salida,

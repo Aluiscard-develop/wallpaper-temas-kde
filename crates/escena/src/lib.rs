@@ -8,6 +8,7 @@
 //! El formato se reimplementa a partir de su descripción pública; no se copia código de otros
 //! proyectos (ver `doc/adr/0003-renderizador-propio.md`).
 
+pub mod animacion;
 pub mod archivos;
 pub mod efecto;
 pub mod escena;

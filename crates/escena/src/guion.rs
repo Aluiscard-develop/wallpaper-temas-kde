@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 
+use crate::animacion::Animacion;
+
 /// Propiedad de una capa que un guion puede cambiar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Propiedad {
@@ -49,6 +51,14 @@ pub struct Guion {
     pub ajustes: Value,
     /// Valor inicial de la propiedad, tal cual en `scene.json`.
     pub valor: Value,
+}
+
+/// Las propiedades de un objeto con animación por fotogramas clave.
+pub fn animaciones(objeto: &Value) -> Vec<(Propiedad, Animacion)> {
+    Propiedad::TODAS
+        .into_iter()
+        .filter_map(|p| Some((p, Animacion::leer(objeto.get(p.clave())?)?)))
+        .collect()
 }
 
 /// Los guiones de un objeto de la escena.

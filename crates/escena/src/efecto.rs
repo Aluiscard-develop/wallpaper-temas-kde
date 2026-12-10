@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::animacion::Animacion;
 use crate::archivos::Fuente;
 use crate::shader::{self, Traducido};
 use crate::tex::{self, Textura};
@@ -30,6 +31,8 @@ pub struct Pase {
     pub shader: Traducido,
     /// Valores de los uniformes que no son del sistema: índice en `shader.uniformes` y valor.
     pub constantes: Vec<(usize, Vec<f32>)>,
+    /// Las constantes que cambian con el tiempo: índice en `shader.uniformes`.
+    pub animadas: Vec<(usize, Animacion)>,
     pub texturas: BTreeMap<usize, Origen>,
     /// Textura intermedia donde escribe; `None` = la salida del efecto.
     pub destino: Option<String>,
@@ -133,7 +136,7 @@ impl Cargador<'_> {
             .next()
             .unwrap_or(archivo)
             .to_owned();
-        let intermedias = json
+        let intermedias: Vec<Intermedia> = json
             .get("fbos")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice)
@@ -165,7 +168,11 @@ impl Cargador<'_> {
             if let Some(orden) = pase.get("command") {
                 pases.push(copia(&nombre, orden, pase)?);
             } else {
-                pases.push(Paso::Shader(self.pase(pase, ajustes_pases.get(i))?));
+                pases.push(Paso::Shader(self.pase(
+                    pase,
+                    ajustes_pases.get(i),
+                    &intermedias,
+                )?));
             }
         }
         if pases.is_empty() {
@@ -181,7 +188,7 @@ impl Cargador<'_> {
     /// El material de una capa como si fuera un efecto de un pase, para los materiales que traen
     /// su propio shader.
     pub fn material(&mut self, ruta: &str) -> Resultado<Efecto> {
-        let pase = self.pase(&serde_json::json!({ "material": ruta }), None)?;
+        let pase = self.pase(&serde_json::json!({ "material": ruta }), None, &[])?;
         Ok(Efecto {
             nombre: ruta.to_owned(),
             pases: vec![Paso::Shader(pase)],
@@ -189,7 +196,12 @@ impl Cargador<'_> {
         })
     }
 
-    fn pase(&mut self, pase: &Value, ajustes: Option<&Value>) -> Resultado<Pase> {
+    fn pase(
+        &mut self,
+        pase: &Value,
+        ajustes: Option<&Value>,
+        intermedias: &[Intermedia],
+    ) -> Resultado<Pase> {
         let ruta_material = pase
             .get("material")
             .and_then(Value::as_str)
@@ -239,7 +251,9 @@ impl Cargador<'_> {
                 Some(n) if capa_compuesta(n).is_some() => {
                     capa_compuesta(n).map_or(Origen::Anterior, Origen::Capa)
                 }
-                Some(n) if n.starts_with("_rt_") => Origen::Intermedia(n.to_owned()),
+                Some(n) if n.starts_with("_rt_") || intermedias.iter().any(|i| i.nombre == n) => {
+                    Origen::Intermedia(n.to_owned())
+                }
                 Some(n) => Origen::Archivo((self.texturas)(n)?),
             };
             texturas.insert(m.ranura, origen);
@@ -272,9 +286,20 @@ impl Cargador<'_> {
             })
             .collect();
 
+        let animadas = traducido
+            .uniformes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let clave = u.anotacion.as_ref()?.get("material")?.as_str()?;
+                Some((i, Animacion::leer(valores.get(clave)?)?))
+            })
+            .collect();
+
         Ok(Pase {
             shader: traducido,
             constantes,
+            animadas,
             texturas,
             destino: pase
                 .get("target")

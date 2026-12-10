@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::animacion::Animacion;
 use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
 use crate::guion::{self, Guion, Propiedad};
-use crate::marioneta::{CapaAnimacion, Marioneta};
+use crate::marioneta::{CapaAnimacion, Marioneta, Pose};
 use crate::particulas::{Definicion, Hijo, Material, TipoHijo};
 use crate::tex::{self, Textura};
 use crate::texto;
@@ -84,6 +85,8 @@ pub struct Capa {
     pub visible: bool,
     /// Propiedades que cambia un guion de SceneScript en cada cuadro.
     pub guiones: Vec<Guion>,
+    /// Propiedades animadas con fotogramas clave.
+    pub animadas: Vec<(Propiedad, Animacion)>,
     /// Si es de texto: cómo volver a rasterizarlo cuando un guion lo cambia.
     pub texto: Option<TextoVivo>,
     /// Cuánto se mueve con el parallax (`parallaxDepth`); 0 = fija.
@@ -92,6 +95,8 @@ pub struct Capa {
     pub marioneta: Option<Arc<Marioneta>>,
     pub animaciones: Vec<CapaAnimacion>,
     pub id: i64,
+    /// Si va cogida a un punto de la marioneta del padre: cuál y dónde está ahora.
+    pub enganche: Option<(String, Pose)>,
     /// Índice de la capa padre en [`Escena::capas`]: `centro`, `escala` y `angulo` son relativos.
     pub padre: Option<usize>,
     pub clase: Clase,
@@ -115,6 +120,8 @@ pub struct ObjetoParticulas {
     pub nombre: String,
     /// Se pinta tras las primeras `despues_de` capas de imagen.
     pub despues_de: usize,
+    /// Si va cogida a un punto de la marioneta del padre: cuál y dónde está ahora.
+    pub enganche: Option<(String, Pose)>,
     /// Índice de la capa padre.
     pub padre: Option<usize>,
     pub origen: [f32; 2],
@@ -180,7 +187,69 @@ impl Temblor {
     }
 }
 
-#[derive(Debug, Clone)]
+/// Un objeto de sonido: una o varias pistas de la escena.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sonido {
+    pub nombre: String,
+    pub pistas: Vec<String>,
+    pub repetir: bool,
+    /// En orden al azar.
+    pub azar: bool,
+    /// De 0 a 1.
+    pub volumen: f32,
+    /// No suena hasta que un guion lo pida.
+    pub callado: bool,
+}
+
+impl Sonido {
+    fn leer(objeto: &Value) -> Option<Self> {
+        let pistas: Vec<String> = objeto
+            .get("sound")?
+            .as_array()?
+            .iter()
+            .filter_map(|s| Some(s.as_str()?.to_owned()))
+            .collect();
+        let modo = objeto.get("playbackmode").and_then(Value::as_str);
+        Some(Self {
+            nombre: nombre_de(objeto),
+            pistas,
+            repetir: modo != Some("single"),
+            azar: modo == Some("random"),
+            volumen: numero(objeto.get("volume"), 1.0).clamp(0.0, 1.0),
+            callado: booleano(objeto.get("startsilent"), false)
+                || !booleano(objeto.get("visible"), true),
+        })
+    }
+}
+
+/// `attachment`: a qué punto de la marioneta de su padre va cogido.
+fn enganche(objeto: &Value) -> Option<(String, Pose)> {
+    let nombre = objeto.get("attachment")?.as_str()?;
+    Some((nombre.to_owned(), Pose::default()))
+}
+
+fn nombre_de(objeto: &Value) -> String {
+    let nombre = objeto.get("name").and_then(Value::as_str);
+    nombre.unwrap_or("").to_owned()
+}
+
+/// Valores de las propiedades de usuario de `project.json`.
+fn propiedades(fuente: &Fuente) -> serde_json::Map<String, Value> {
+    let Ok(json) = fuente.leer_json("project.json") else {
+        return serde_json::Map::new();
+    };
+    json.get("general")
+        .and_then(|g| g.get("properties"))
+        .and_then(Value::as_object)
+        .map(|p| {
+            p.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.get("value")?.clone())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Escena {
     pub ancho: f32,
     pub alto: f32,
@@ -191,6 +260,11 @@ pub struct Escena {
     pub capas: Vec<Capa>,
     /// Sistemas de partículas, cada uno con su sitio entre las capas.
     pub particulas: Vec<ObjetoParticulas>,
+    pub sonidos: Vec<Sonido>,
+    /// Los demás objetos con nombre, que los guiones pueden buscar.
+    pub otros: Vec<String>,
+    /// Propiedades de usuario del fondo (`project.json`): nombre → valor.
+    pub propiedades: serde_json::Map<String, Value>,
     /// Qué se ha dejado sin pintar y cuántas veces (p. ej. `"partículas" → 3`).
     pub omitido: BTreeMap<String, usize>,
     /// Detalle de los fallos (efectos que no cargan…), para el diario.
@@ -204,6 +278,7 @@ impl Escena {
         let c = &self.capas[i];
         self.en_padre(
             c.padre,
+            c.enganche.as_ref(),
             Colocacion {
                 centro: c.centro,
                 escala: c.escala,
@@ -217,30 +292,70 @@ impl Escena {
 
     /// Pasa una colocación relativa al padre a coordenadas de escena.
     #[must_use]
-    pub fn en_padre(&self, padre: Option<usize>, mut l: Colocacion) -> Colocacion {
-        let mut siguiente = padre;
+    pub fn en_padre(
+        &self,
+        padre: Option<usize>,
+        enganche: Option<&(String, Pose)>,
+        mut l: Colocacion,
+    ) -> Colocacion {
+        let (mut siguiente, mut enganche) = (padre, enganche);
         // El tope corta los ciclos de un archivo mal hecho.
         for _ in 0..32 {
             let Some(p) = siguiente.and_then(|i| self.capas.get(i)) else {
                 break;
             };
-            let (seno, coseno) = p.angulo.sin_cos();
-            let [x, y] = [l.centro[0] * p.escala[0], l.centro[1] * p.escala[1]];
-            l.centro = [
-                p.centro[0] + x * coseno - y * seno,
-                p.centro[1] + x * seno + y * coseno,
-            ];
-            l.escala = [l.escala[0] * p.escala[0], l.escala[1] * p.escala[1]];
-            l.angulo += p.angulo;
+            if let Some((_, e)) = enganche {
+                l.dentro_de(
+                    e.posicion.truncate().into(),
+                    e.escala.truncate().into(),
+                    e.giro.z,
+                );
+            }
+            l.dentro_de(p.centro, p.escala, p.angulo);
             l.visible &= p.visible;
             l.profundidad = p.profundidad;
-            siguiente = p.padre;
+            (siguiente, enganche) = (p.padre, p.enganche.as_ref());
         }
         l
+    }
+
+    /// Pone en su sitio los enganches a marionetas en el segundo `t`.
+    pub fn mover_enganches(&mut self, t: f32) {
+        let donde = |capas: &[Capa], padre: Option<usize>, nombre: &str| {
+            let p = capas.get(padre?)?;
+            p.marioneta.as_ref()?.anclaje(nombre, &p.animaciones, t)
+        };
+        for i in 0..self.capas.len() {
+            if let Some((nombre, _)) = &self.capas[i].enganche
+                && let Some(pose) = donde(&self.capas, self.capas[i].padre, nombre)
+                && let Some((_, vieja)) = &mut self.capas[i].enganche
+            {
+                *vieja = pose;
+            }
+        }
+        for p in &mut self.particulas {
+            if let Some((nombre, vieja)) = &mut p.enganche
+                && let Some(pose) = donde(&self.capas, p.padre, nombre)
+            {
+                *vieja = pose;
+            }
+        }
     }
 }
 
 impl Colocacion {
+    /// Pasa de relativa a algo a estar donde ese algo.
+    fn dentro_de(&mut self, centro: [f32; 2], escala: [f32; 2], angulo: f32) {
+        let (seno, coseno) = angulo.sin_cos();
+        let [x, y] = [self.centro[0] * escala[0], self.centro[1] * escala[1]];
+        self.centro = [
+            centro[0] + x * coseno - y * seno,
+            centro[1] + x * seno + y * coseno,
+        ];
+        self.escala = [self.escala[0] * escala[0], self.escala[1] * escala[1]];
+        self.angulo += angulo;
+    }
+
     fn con_ancla(mut self, ancla: [f32; 2]) -> Self {
         let (seno, coseno) = self.angulo.sin_cos();
         let [x, y] = [ancla[0] * self.escala[0], ancla[1] * self.escala[1]];
@@ -327,6 +442,7 @@ impl Cargador<'_> {
         *self.omitido.entry(que.to_owned()).or_default() += 1;
     }
 
+    #[allow(clippy::too_many_lines)] // los ajustes de la escena y luego sus objetos
     fn cargar(mut self, archivo: &str) -> Resultado<Escena> {
         let json = self.fuente.leer_json(archivo)?;
         let general = json.get("general").unwrap_or(&Value::Null);
@@ -383,11 +499,13 @@ impl Cargador<'_> {
                 let c = &mut capas[antes.0];
                 c.id = id;
                 c.visible &= !oculta;
+                c.enganche = enganche(objeto);
                 padres_capas.push(padre);
             } else if particulas.len() > antes.1 {
                 if oculta {
                     particulas.pop();
                 } else {
+                    particulas[antes.1].enganche = enganche(objeto);
                     padres_particulas.push(padre);
                 }
             }
@@ -395,7 +513,8 @@ impl Cargador<'_> {
             let es_padre = objetos
                 .iter()
                 .any(|o| o.get("parent").and_then(Value::as_i64) == Some(id));
-            if es_padre && capas.len() == antes.0 {
+            let con_guiones = !guion::de_objeto(objeto).is_empty();
+            if (es_padre || con_guiones) && capas.len() == antes.0 && particulas.len() == antes.1 {
                 capas.push(grupo(objeto, id, !oculta));
                 padres_capas.push(padre);
             }
@@ -416,7 +535,7 @@ impl Cargador<'_> {
                 [c.tam[0] * c.escala[0], c.tam[1] * c.escala[1]]
             });
         }
-        Ok(Escena {
+        let mut escena = Escena {
             ancho,
             alto,
             fondo,
@@ -425,9 +544,14 @@ impl Cargador<'_> {
             temblor,
             capas,
             particulas,
+            sonidos: objetos.iter().filter_map(Sonido::leer).collect(),
+            otros: objetos.iter().map(nombre_de).collect(),
+            propiedades: propiedades(self.fuente),
             omitido: self.omitido,
             avisos: self.avisos,
-        })
+        };
+        escena.mover_enganches(0.0);
+        Ok(escena)
     }
 
     /// Añade a `capas` o `particulas` lo que pinte un objeto de la escena (como mucho una cosa).
@@ -465,13 +589,13 @@ impl Cargador<'_> {
             .find_map(|k| objeto.get(k).and_then(Value::as_str))
             .filter(|s| !s.is_empty());
         let Some(imagen) = imagen else {
-            let tipo = ["sound", "light"]
-                .into_iter()
-                .find(|k| objeto.get(*k).is_some())
-                .map_or("objeto desconocido", |k| {
-                    if k == "sound" { "sonido" } else { "luces" }
+            if objeto.get("sound").is_none() {
+                self.omitir(if objeto.get("light").is_some() {
+                    "luces"
+                } else {
+                    "objeto desconocido"
                 });
-            self.omitir(tipo);
+            }
             return;
         };
         match self.capa(objeto, imagen, escena) {
@@ -540,6 +664,7 @@ impl Cargador<'_> {
             efectos: self.efectos(objeto),
             visible: booleano(objeto.get("visible"), true),
             guiones: guion::de_objeto(objeto),
+            animadas: guion::animaciones(objeto),
             texto: Some(vivo),
             profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
             modo_mezcla: modo_mezcla(objeto),
@@ -680,6 +805,7 @@ impl Cargador<'_> {
                 .into_iter()
                 .filter(|g| g.propiedad != Propiedad::Texto)
                 .collect(),
+            animadas: guion::animaciones(objeto),
             texto: None,
             profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
             marioneta,
@@ -756,6 +882,7 @@ impl Cargador<'_> {
         let origen = vector_n(objeto.get("origin"), [0.0; 3]);
         let escala = vector_n(objeto.get("scale"), [1.0; 3]);
         Ok(ObjetoParticulas {
+            enganche: None,
             nombre: objeto
                 .get("name")
                 .and_then(Value::as_str)
@@ -882,6 +1009,7 @@ fn grupo(objeto: &Value, id: i64, visible: bool) -> Capa {
         color: [1.0; 3],
         alfa: 1.0,
         visible,
+        animadas: guion::animaciones(objeto),
         guiones: guion::de_objeto(objeto),
         profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
         id,
@@ -1039,8 +1167,7 @@ mod pruebas {
             [
                 "efecto shake",
                 "falta models/nada.json",
-                "falta particles/nieve.json",
-                "sonido"
+                "falta particles/nieve.json"
             ]
         );
     }

@@ -50,6 +50,10 @@ pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
                     archivo: ruta.file_name()?.to_string_lossy().into_owned(),
                     tam,
                     encaje: e.ajustes.map_or(Encaje::Recortar, |a| a.encaje),
+                    volumen: e
+                        .ajustes
+                        .filter(|a| !a.silencio)
+                        .map_or(0, |a| a.volumen.min(100)),
                     fps: e.ajustes.map_or(30, |a| a.fps.clamp(1, 240)),
                     origen: e.posicion.map_or([0, 0], |(x, y)| [x, y]),
                 },
@@ -340,6 +344,7 @@ mod pruebas {
                 archivo: "scene.json".into(),
                 tam: [1080, 1920],
                 encaje: Encaje::Estirar,
+                volumen: 0,
                 fps: 15,
                 origen: [0, 0],
             }

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use escena::escena::Capa;
+use escena::escena::{Capa, Escena};
 use escena::guion::{Guion, Propiedad};
 
 use crate::audio::Espectro;
+use rquickjs::function::This;
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
 use rquickjs::{Array, Context, Ctx, Function, Module, Object, Runtime, Value};
 
@@ -53,8 +54,6 @@ pub struct Guiones {
     // El contexto se suelta antes que el runtime (orden de declaración).
     contexto: Context,
     _runtime: Runtime,
-    /// Capa y propiedad de cada guion registrado, en orden.
-    destinos: Vec<(usize, Propiedad)>,
     inicio: Instant,
     /// Nanosegundos desde `inicio` en que se corta el JavaScript; 0 = sin límite.
     fin: Arc<AtomicU64>,
@@ -63,6 +62,8 @@ pub struct Guiones {
     pub avisos: Vec<String>,
     /// Algún guion pidió el audio (`engine.registerAudioBuffers`).
     usa_audio: bool,
+    /// Sonidos que los guiones arrancaron o pararon desde la última vez.
+    pub sonidos: Vec<(String, bool)>,
 }
 
 fn mensaje(ctx: &Ctx<'_>, e: &rquickjs::Error) -> String {
@@ -80,24 +81,25 @@ fn mensaje(ctx: &Ctx<'_>, e: &rquickjs::Error) -> String {
     e.to_string()
 }
 
-/// Valor inicial que ve el guion, en JSON (los vectores como `[x, y, z]`; ángulos en grados).
-fn inicial(capa: &Capa, p: Propiedad) -> serde_json::Value {
-    use serde_json::json;
-    match p {
-        Propiedad::Texto => json!(capa.texto.as_ref().map_or("", |t| t.valor.as_str())),
-        Propiedad::Origen => json!([capa.centro[0], capa.centro[1], 0.0]),
-        Propiedad::Escala => json!([capa.escala[0], capa.escala[1], 1.0]),
-        Propiedad::Angulos => json!([0.0, 0.0, capa.angulo.to_degrees()]),
-        Propiedad::Alfa => json!(capa.alfa),
-        Propiedad::Color => json!(capa.color),
-        Propiedad::Visible => json!(capa.visible),
-    }
+/// Lo que ven los guiones de una capa, en JSON (los vectores como `[x, y, z]`; ángulos en grados).
+fn capa_en_json(c: &Capa) -> serde_json::Value {
+    serde_json::json!({
+        "nombre": c.nombre,
+        "tam": c.tam,
+        "text": c.texto.as_ref().map_or("", |t| t.valor.as_str()),
+        "origin": [c.centro[0], c.centro[1], 0.0],
+        "scale": [c.escala[0], c.escala[1], 1.0],
+        "angles": [0.0, 0.0, c.angulo.to_degrees()],
+        "alpha": c.alfa,
+        "color": c.color,
+        "visible": c.visible,
+    })
 }
 
 impl Guiones {
     /// Carga los guiones de las capas. `None` si no hay ninguno.
-    pub fn nuevos(capas: &[Capa]) -> Option<Self> {
-        if capas.iter().all(|c| c.guiones.is_empty()) {
+    pub fn nuevos(escena: &Escena) -> Option<Self> {
+        if escena.capas.iter().all(|c| c.guiones.is_empty()) {
             return None;
         }
         let runtime = Runtime::new().ok()?;
@@ -129,14 +131,14 @@ impl Guiones {
         let mut guiones = Self {
             contexto,
             _runtime: runtime,
-            destinos: Vec::new(),
             inicio,
             fin,
             cortado,
             avisos: Vec::new(),
             usa_audio: false,
+            sonidos: Vec::new(),
         };
-        guiones.cargar(capas);
+        guiones.cargar(escena);
         Some(guiones)
     }
 
@@ -146,7 +148,7 @@ impl Guiones {
         self.fin.store(fin, Ordering::Relaxed);
     }
 
-    fn cargar(&mut self, capas: &[Capa]) {
+    fn cargar(&mut self, escena: &Escena) {
         self.limitar();
         let contexto = self.contexto.clone();
         contexto.with(|ctx| {
@@ -155,20 +157,22 @@ impl Guiones {
                 self.avisos.push(format!("preludio de SceneScript: {m}"));
                 return;
             }
+            if let Err(e) = presentar(&ctx, escena) {
+                let m = mensaje(&ctx, &e);
+                self.avisos.push(format!("SceneScript: {m}"));
+                return;
+            }
             let mut n = 0;
-            for (i, capa) in capas.iter().enumerate() {
+            for (i, capa) in escena.capas.iter().enumerate() {
                 for g in &capa.guiones {
                     n += 1;
-                    match registrar(&ctx, n, capa, g) {
-                        Ok(()) => self.destinos.push((i, g.propiedad)),
-                        Err(e) => {
-                            let m = mensaje(&ctx, &e);
-                            self.avisos.push(format!(
-                                "guion de «{}» ({}): {m}",
-                                capa.nombre,
-                                g.propiedad.clave()
-                            ));
-                        }
+                    if let Err(e) = registrar(&ctx, n, i, g) {
+                        let m = mensaje(&ctx, &e);
+                        self.avisos.push(format!(
+                            "guion de «{}» ({}): {m}",
+                            capa.nombre,
+                            g.propiedad.clave()
+                        ));
                     }
                 }
             }
@@ -192,7 +196,7 @@ impl Guiones {
         let contexto = self.contexto.clone();
         let mut cambios = Vec::new();
         contexto.with(|ctx| {
-            let resultado: rquickjs::Result<Array> = (|| {
+            let resultado: rquickjs::Result<Object> = (|| {
                 let wallux: Object = ctx.globals().get("__wallux")?;
                 let cuadro: Function = wallux.get("cuadro")?;
                 let (izquierda, derecha) = if self.usa_audio {
@@ -210,9 +214,15 @@ impl Guiones {
                     m.puntero[0],
                     m.puntero[1],
                 ];
-                cuadro.call((tiempo.to_vec(), medidas.to_vec(), izquierda, derecha))
+                cuadro.call((
+                    This(wallux),
+                    tiempo.to_vec(),
+                    medidas.to_vec(),
+                    izquierda,
+                    derecha,
+                ))
             })();
-            let lista = match resultado {
+            let cuadro = match resultado {
                 Ok(l) => l,
                 Err(e) => {
                     let m = mensaje(&ctx, &e);
@@ -220,68 +230,68 @@ impl Guiones {
                     return;
                 }
             };
-            for (j, v) in lista.iter::<Value>().enumerate() {
-                let (Ok(v), Some(&(capa, propiedad))) = (v, self.destinos.get(j)) else {
+            let lista: Vec<Array> = cuadro.get("cambios").unwrap_or_default();
+            for c in lista {
+                let (Ok(capa), Ok(p), Ok(v)) = (c.get(0), c.get::<usize>(1), c.get(2)) else {
                     continue;
                 };
-                match convertir(&v) {
-                    Ok(Some(c)) => cambios.push((capa, propiedad, c)),
-                    Ok(None) => {}
-                    Err(m) => self
-                        .avisos
-                        .push(format!("guion {}: {m}", propiedad.clave())),
+                if let (Some(&propiedad), Some(v)) = (Propiedad::TODAS.get(p), convertir(&v)) {
+                    cambios.push((capa, propiedad, v));
                 }
             }
+            let fallos: Vec<String> = cuadro.get("fallos").unwrap_or_default();
+            let fallos = fallos.into_iter().map(|f| format!("guion {f}"));
+            self.avisos.extend(fallos);
+            let sonidos: Vec<Array> = cuadro.get("sonidos").unwrap_or_default();
+            let sonidos = sonidos
+                .iter()
+                .filter_map(|s| Some((s.get(0).ok()?, s.get(1).ok()?)));
+            self.sonidos.extend(sonidos);
         });
         self.fin.store(0, Ordering::Relaxed);
         cambios
     }
 }
 
-fn registrar(ctx: &Ctx<'_>, n: usize, capa: &Capa, g: &Guion) -> rquickjs::Result<()> {
+/// Enseña a los guiones lo que hay en la escena.
+fn presentar(ctx: &Ctx<'_>, escena: &Escena) -> rquickjs::Result<()> {
+    let wallux: Object = ctx.globals().get("__wallux")?;
+    let presentar: Function = wallux.get("escena")?;
+    let json = |v: serde_json::Value| ctx.json_parse(v.to_string());
+    presentar.call::<_, ()>((
+        json(escena.propiedades.clone().into())?,
+        json(escena.capas.iter().map(capa_en_json).collect())?,
+        escena.otros.clone(),
+    ))
+}
+
+fn registrar(ctx: &Ctx<'_>, n: usize, capa: usize, g: &Guion) -> rquickjs::Result<()> {
     let (modulo, promesa) =
         Module::declare(ctx.clone(), format!("guion{n}"), g.codigo.as_str())?.eval()?;
     promesa.finish::<()>()?;
     let ns = modulo.namespace()?;
-    let inicial = ctx.json_parse(inicial(capa, g.propiedad).to_string())?;
     let ajustes = ctx.json_parse(g.ajustes.to_string())?;
     let wallux: Object = ctx.globals().get("__wallux")?;
     let registrar: Function = wallux.get("registrar")?;
-    registrar.call::<_, ()>((
-        ns,
-        g.propiedad.clave(),
-        capa.nombre.as_str(),
-        inicial,
-        ajustes,
-    ))
+    registrar.call::<_, ()>((ns, g.propiedad.clave(), capa, ajustes))
 }
 
 #[allow(clippy::cast_possible_truncation)] // valores de escena: f32 basta
-fn convertir(v: &Value<'_>) -> Result<Option<Cambio>, String> {
-    if v.is_null() || v.is_undefined() {
-        return Ok(None);
-    }
+fn convertir(v: &Value<'_>) -> Option<Cambio> {
     if let Some(t) = v.as_string() {
-        return Ok(Some(Cambio::Texto(t.to_string().unwrap_or_default())));
+        return Some(Cambio::Texto(t.to_string().ok()?));
     }
     if let Some(b) = v.as_bool() {
-        return Ok(Some(Cambio::Booleano(b)));
+        return Some(Cambio::Booleano(b));
     }
     if let Some(n) = v.as_number() {
-        return Ok(Some(Cambio::Numero(n as f32)));
+        return Some(Cambio::Numero(n as f32));
     }
-    if let Some(a) = v.as_array() {
-        let mut x = [0.0f32; 3];
-        for (i, n) in a.iter::<f64>().take(3).enumerate() {
-            x[i] = n.unwrap_or(0.0) as f32;
-        }
-        return Ok(Some(Cambio::Vector(x)));
+    let mut x = [0.0f32; 3];
+    for (x, n) in x.iter_mut().zip(v.as_array()?.iter::<f64>()) {
+        *x = n.ok().filter(|n| n.is_finite())? as f32;
     }
-    if let Some(o) = v.as_object() {
-        let error: String = o.get("error").unwrap_or_default();
-        return Err(error);
-    }
-    Ok(None)
+    Some(Cambio::Vector(x))
 }
 
 /// Aplica un cambio a la capa. Devuelve `true` si algo cambió (en el texto, hay que volver a
@@ -359,6 +369,40 @@ mod pruebas {
         }
     }
 
+    fn escena(capas: &[Capa]) -> Escena {
+        Escena {
+            capas: capas.to_vec(),
+            otros: vec!["música".into()],
+            ..Escena::default()
+        }
+    }
+
+    #[test]
+    fn los_guiones_buscan_otras_capas_y_arrancan_sonidos() {
+        let codigo = "export function init() {
+                thisScene.getLayer('otra').visible = false;
+                thisScene.getLayer('música').play();
+            }
+            export function update(v) {
+                return localStorage.get('nada', localStorage.LOCATION_SCREEN) === undefined ? 0.5 : 0;
+            }";
+        let capas = [
+            capa("una", vec![guion(Propiedad::Alfa, codigo, json!(null))]),
+            capa("otra", Vec::new()),
+        ];
+        let mut g = Guiones::nuevos(&escena(&capas)).unwrap();
+        let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
+        assert_eq!(
+            cambios,
+            [
+                (0, Propiedad::Alfa, Cambio::Numero(0.5)),
+                (1, Propiedad::Visible, Cambio::Booleano(false)),
+            ]
+        );
+        assert_eq!(g.sonidos, [("música".to_owned(), true)]);
+        assert_eq!(g.avisos, Vec::<String>::new());
+    }
+
     fn marco(segundos: f32, audio: &Espectro) -> Marco<'_> {
         Marco {
             segundos,
@@ -413,7 +457,7 @@ mod pruebas {
                 guion(Propiedad::Visible, "esto no es JavaScript (", json!(null)),
             ],
         )];
-        let mut g = Guiones::nuevos(&capas).unwrap();
+        let mut g = Guiones::nuevos(&escena(&capas)).unwrap();
         assert_eq!(g.avisos.len(), 1, "{:?}", g.avisos);
         let cambios = g.cuadro(&marco(7.0, &Espectro::default()));
         assert!(cambios.contains(&(0, Propiedad::Texto, Cambio::Texto("T5".into()))));
@@ -460,7 +504,7 @@ mod pruebas {
                 json!(null),
             )],
         )];
-        let mut g = Guiones::nuevos(&capas).unwrap();
+        let mut g = Guiones::nuevos(&escena(&capas)).unwrap();
         assert!(g.usa_audio());
         let mut e = Espectro::default();
         e.izquierda[..4].copy_from_slice(&[1.0; 4]);
@@ -478,7 +522,7 @@ mod pruebas {
                 json!(null),
             )],
         )];
-        let mut g = Guiones::nuevos(&capas).unwrap();
+        let mut g = Guiones::nuevos(&escena(&capas)).unwrap();
         let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
         // Puntero en (0.25, 0.5) de una escena de 1920×1080, con `y` hacia arriba.
         assert_eq!(
@@ -497,7 +541,7 @@ mod pruebas {
                 json!(null),
             )],
         )];
-        let mut g = Guiones::nuevos(&capas).unwrap();
+        let mut g = Guiones::nuevos(&escena(&capas)).unwrap();
         let antes = Instant::now();
         let cambios = g.cuadro(&marco(0.0, &Espectro::default()));
         assert!(antes.elapsed() < Duration::from_secs(2));
