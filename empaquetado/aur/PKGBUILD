@@ -1,0 +1,87 @@
+# Maintainer: Aluiscard <https://github.com/Aluiscard-develop>
+# Paquete de Wallux para AUR. Cómo actualizarlo y subirlo: LEEME.md, en esta misma carpeta.
+
+pkgname=wallux
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='Wallpaper Engine wallpapers on KDE Plasma: library, playlists, picker and its own Vulkan renderer'
+arch=('x86_64')
+url='https://github.com/Aluiscard-develop/wallpaper-temas-kde'
+license=('MIT')
+depends=(
+  'libgcc'
+  'glibc'
+  'fontconfig'
+  'freetype2'
+  'libxkbcommon'
+  'hicolor-icon-theme'
+  'libpipewire'
+  'vulkan-icd-loader'
+  'plasma-workspace'
+  'kpipewire'
+  'qt6-multimedia'
+)
+makedepends=('cargo' 'clang')
+optdepends=(
+  'ffmpeg: miniaturas y vídeos dentro de las escenas / thumbnails and videos inside scenes'
+  'mpv: fondos de vídeo con el motor propio / video wallpapers with the built-in engine'
+  'qt6-webengine: fondos web / web wallpapers'
+  'wallpaper-engine-kde-plugin: usar el plugin en vez del motor propio / use the plugin instead of the built-in engine'
+)
+install=wallux.install
+# El LTO de makepkg compila QuickJS (C, de rquickjs) a código intermedio de GCC que el enlazado de
+# Rust no entiende: «undefined symbol: JS_NewContext». Rust ya hace su propio LTO (Cargo.toml),
+# que además quita los símbolos: sin paquete -debug, que saldría vacío.
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+# GitHub nombra la carpeta del archivo como el repositorio: así sigue valiendo si se renombra.
+_raiz() {
+  local d
+  for d in "$srcdir"/*-"$pkgver"; do
+    [[ -f $d/Cargo.toml ]] && { printf '%s\n' "$d"; return; }
+  done
+  return 1
+}
+
+prepare() {
+  cd "$(_raiz)"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$(_raiz)"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --workspace --bins
+}
+
+package() {
+  cd "$(_raiz)"
+
+  local p
+  for p in wallux wallux-ventana wallux-render; do
+    install -Dm755 "target/release/$p" "$pkgdir/usr/bin/$p"
+  done
+
+  install -Dm644 media/icono.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/wallux.svg"
+  for p in wallux-ventana wallux-selector; do
+    sed -e 's|@BIN@|/usr/bin|g' -e 's|@ICONO@|wallux|g' "empaquetado/$p.desktop" |
+      install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/$p.desktop"
+  done
+
+  for p in wallux wallux-render; do
+    sed -e 's|%h/\.local/bin/|/usr/bin/|g' "systemd/$p.service" |
+      install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/$p.service"
+  done
+
+  local fondo="$pkgdir/usr/share/plasma/wallpapers/com.github.aluiscard.wallux"
+  install -d "$fondo" "$pkgdir/usr/share/kwin/scripts/wallux-raton"
+  cp -r --no-preserve=ownership empaquetado/plasma/wallux-fondo/. "$fondo/"
+  cp -r --no-preserve=ownership empaquetado/kwin/wallux-raton/. "$pkgdir/usr/share/kwin/scripts/wallux-raton/"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md README.en.md CHANGELOG.md
+}

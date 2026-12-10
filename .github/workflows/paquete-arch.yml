@@ -1,0 +1,85 @@
+# Prueba del paquete de AUR (empaquetado/aur) en un Arch limpio: compila el PKGBUILD con el código
+# de este commit en vez del archivo de la etiqueta, lo revisa con namcap, lo instala sin
+# dependencias para ver que arranca y comprueba que .SRCINFO está al día. No sube nada a AUR.
+name: Paquete de Arch
+
+on:
+  push:
+    paths:
+      - "empaquetado/aur/**"
+      - ".github/workflows/paquete-arch.yml"
+  pull_request:
+    branches: [develop]
+    paths:
+      - "empaquetado/aur/**"
+      - ".github/workflows/paquete-arch.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paquete-arch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  makepkg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: archlinux:latest
+    steps:
+      - name: Herramientas (base-devel, namcap y lo necesario para compilar)
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git namcap sudo \
+            cargo clang fontconfig freetype2 libxkbcommon pipewire vulkan-icd-loader >/dev/null
+          useradd -m constructor
+          echo 'constructor ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/constructor
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar la carpeta del paquete con el código de este commit
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ver=$(sed -n 's/^pkgver=//p' empaquetado/aur/PKGBUILD)
+          dir=/home/constructor/paquete
+          mkdir -p "$dir"
+          cp empaquetado/aur/PKGBUILD empaquetado/aur/wallux.install empaquetado/aur/.SRCINFO "$dir/"
+          # Mismo nombre y misma carpeta interior que el archivo de la etiqueta en GitHub.
+          git archive --format=tar.gz --prefix="wallpaper-temas-kde-$ver/" \
+            -o "$dir/wallux-$ver.tar.gz" HEAD
+          chown -R constructor: "$dir"
+      - name: .SRCINFO al día
+        working-directory: /home/constructor/paquete
+        run: sudo -u constructor makepkg --printsrcinfo | diff -u .SRCINFO -
+      - name: makepkg
+        working-directory: /home/constructor/paquete
+        # -d: las dependencias de Plasma (plasma-workspace, kpipewire, qt6-multimedia) no hacen
+        # falta para compilar y bajarlas tarda mucho; las de compilar ya están instaladas.
+        run: sudo -u constructor makepkg -d --noconfirm
+      - name: namcap
+        working-directory: /home/constructor/paquete
+        run: |
+          namcap PKGBUILD || true
+          namcap wallux-*.pkg.tar.zst | tee namcap.txt || true
+          {
+            echo '### namcap'
+            echo '```'
+            cat namcap.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Instalar y arrancar
+        working-directory: /home/constructor/paquete
+        run: |
+          pacman -U --noconfirm -dd wallux-*.pkg.tar.zst
+          wallux --version
+          test -f /usr/lib/systemd/user/wallux.service
+          grep -q '^ExecStart=/usr/bin/wallux rotador' /usr/lib/systemd/user/wallux.service
+          grep -q '^Exec=/usr/bin/wallux-ventana' /usr/share/applications/wallux-ventana.desktop
+          test -f /usr/share/plasma/wallpapers/com.github.aluiscard.wallux/metadata.json
+          test -f /usr/share/kwin/scripts/wallux-raton/metadata.json
+          {
+            echo '### Contenido del paquete'
+            echo '```'
+            pacman -Ql wallux | sed 's/^wallux //' | grep -v '/$'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
