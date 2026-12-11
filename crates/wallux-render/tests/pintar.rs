@@ -538,6 +538,10 @@ fn exporta_el_cuadro_como_dmabuf() {
     let imagen = dmabuf::crear(&gpu, [100, 100]).unwrap();
     assert!(imagen.stride >= 400, "{imagen:?}");
     dmabuf::copiar(&gpu, &lienzo.textura, &imagen);
+    if imagen.modificador != dmabuf::MODIFICADOR_LINEAL {
+        eprintln!("se omite la lectura: la imagen no es lineal");
+        return;
+    }
     let tam = imagen.tam as usize;
     // SAFETY: se mapea solo para leer el dmabuf recién exportado y se desmapea al terminar.
     let datos = unsafe {

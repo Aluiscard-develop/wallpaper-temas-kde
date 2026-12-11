@@ -157,6 +157,8 @@ fn exportable(hal: &Dispositivo, modificador: Option<u64>) -> bool {
         .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
 }
 
+// Es una sola secuencia de llamadas a Vulkan: partirla más escondería el orden de limpieza.
+#[allow(clippy::too_many_lines)]
 /// Crea una imagen de `tam` exportable como dmabuf. Llamar solo si [`disponible`].
 pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
     // SAFETY: todo lo creado aquí es del mismo dispositivo; si algo falla se destruye antes de
@@ -168,7 +170,6 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
             .ok_or("el dispositivo no es Vulkan")?;
         let disp = hal.raw_device();
         let instancia = hal.shared_instance().raw_instance();
-        let fisico = hal.raw_physical_device();
         let con_modificadores = tiene(
             hal.enabled_device_extensions(),
             ash::ext::image_drm_format_modifier::NAME,
@@ -203,24 +204,11 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
             .create_image(&creacion, None)
             .map_err(|e| format!("vkCreateImage: {e}"))?;
         let requisitos = disp.get_image_memory_requirements(imagen);
-        let tipos = instancia.get_physical_device_memory_properties(fisico);
-        let tipo = elegir_memoria(&tipos, requisitos.memory_type_bits);
-        let Some(tipo) = tipo else {
-            disp.destroy_image(imagen, None);
-            return Err("no hay memoria que sirva para el dmabuf".into());
-        };
-        let mut exportar = vk::ExportMemoryAllocateInfo::default().handle_types(DMA_BUF);
-        let mut dedicada = vk::MemoryDedicatedAllocateInfo::default().image(imagen);
-        let reserva = vk::MemoryAllocateInfo::default()
-            .allocation_size(requisitos.size)
-            .memory_type_index(tipo)
-            .push_next(&mut exportar)
-            .push_next(&mut dedicada);
-        let memoria = match disp.allocate_memory(&reserva, None) {
+        let memoria = match reservar(&hal, imagen, &requisitos) {
             Ok(m) => m,
             Err(e) => {
                 disp.destroy_image(imagen, None);
-                return Err(format!("vkAllocateMemory: {e}"));
+                return Err(e);
             }
         };
         let liberar = || {
@@ -283,6 +271,34 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
             modificador,
             tam: bytes,
         })
+    }
+}
+
+/// Reserva memoria exportable como dmabuf para `imagen`.
+///
+/// # Safety
+/// `imagen` es de ese dispositivo y `requisitos` son los suyos.
+unsafe fn reservar(
+    hal: &Dispositivo,
+    imagen: vk::Image,
+    requisitos: &vk::MemoryRequirements,
+) -> Result<vk::DeviceMemory, String> {
+    let instancia = hal.shared_instance().raw_instance();
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let tipos = instancia.get_physical_device_memory_properties(hal.raw_physical_device());
+        let tipo = elegir_memoria(&tipos, requisitos.memory_type_bits)
+            .ok_or("no hay memoria que sirva para el dmabuf")?;
+        let mut exportar = vk::ExportMemoryAllocateInfo::default().handle_types(DMA_BUF);
+        let mut dedicada = vk::MemoryDedicatedAllocateInfo::default().image(imagen);
+        let reserva = vk::MemoryAllocateInfo::default()
+            .allocation_size(requisitos.size)
+            .memory_type_index(tipo)
+            .push_next(&mut exportar)
+            .push_next(&mut dedicada);
+        hal.raw_device()
+            .allocate_memory(&reserva, None)
+            .map_err(|e| format!("vkAllocateMemory: {e}"))
     }
 }
 
