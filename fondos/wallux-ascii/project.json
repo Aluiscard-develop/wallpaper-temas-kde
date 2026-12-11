@@ -1,0 +1,38 @@
+{
+  "title": "Wallux ASCII",
+  "description": "Fondo animado hecho de caracteres: flujo de humo, planeta con anillo, lluvia de símbolos u ondas. Reacciona al ratón y puede mostrar un reloj. Original de Wallux.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.gif",
+  "tags": ["Abstract", "Retro"],
+  "contentrating": "Everyone",
+  "general": {
+    "properties": {
+      "modo": {
+        "order": 0, "text": "Modo", "type": "combo", "value": "flujo",
+        "options": [
+          { "label": "Flujo (humo)", "value": "flujo" },
+          { "label": "Planeta con anillo", "value": "planeta" },
+          { "label": "Lluvia de símbolos", "value": "lluvia" },
+          { "label": "Ondas", "value": "ondas" }
+        ]
+      },
+      "paleta": {
+        "order": 1, "text": "Colores", "type": "combo", "value": "terminal",
+        "options": [
+          { "label": "Terminal verde", "value": "terminal" },
+          { "label": "Ámbar", "value": "ambar" },
+          { "label": "Hielo", "value": "hielo" },
+          { "label": "Fuego", "value": "fuego" },
+          { "label": "Neón", "value": "neon" },
+          { "label": "Papel", "value": "papel" }
+        ]
+      },
+      "tamano": { "order": 2, "text": "Tamaño de letra", "type": "slider", "min": 8, "max": 32, "value": 14, "editable": true },
+      "velocidad": { "order": 3, "text": "Velocidad (x10)", "type": "slider", "min": 1, "max": 30, "value": 10, "editable": true },
+      "fps": { "order": 4, "text": "Cuadros por segundo", "type": "slider", "min": 10, "max": 60, "value": 30, "editable": true },
+      "reloj": { "order": 5, "text": "Reloj", "type": "bool", "value": true },
+      "raton": { "order": 6, "text": "Ondas con el ratón", "type": "bool", "value": true }
+    }
+  }
+}
