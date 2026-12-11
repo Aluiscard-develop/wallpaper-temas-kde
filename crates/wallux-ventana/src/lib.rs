@@ -1,6 +1,7 @@
 //! La ventana del gestor. Se abre cuando hace falta y, al cerrarla, no deja nada en memoria; el
 //! rotador es otro proceso.
 
+mod ajustes;
 pub mod idioma;
 mod miniaturas;
 mod selector;
@@ -37,7 +38,7 @@ use crate::idioma::{tr, trf};
 mod interfaz {
     slint::include_modules!();
 }
-pub use interfaz::{Carta, ItemPantalla, ItemPlaylist, Selector, Tarjeta, Ventana};
+pub use interfaz::{Carta, ItemPantalla, ItemPlaylist, ItemPropiedad, Selector, Tarjeta, Ventana};
 
 /// Crea el acceso a plasmashell. En la ventana real, D-Bus; en las pruebas, un doble.
 pub type Fabrica = Rc<dyn Fn() -> Box<dyn Shell>>;
@@ -66,6 +67,8 @@ struct App {
     vista: Option<usize>,
     /// La sección «Pantallas» está abierta (en vez de la biblioteca o una playlist).
     en_pantallas: bool,
+    /// Fondo cuyos ajustes están abiertos (sección «Ajustes»).
+    ajustes_de: Option<String>,
     /// Vistas previas a tamaño medio para la sección «Pantallas».
     previas: HashMap<String, Image>,
     pantalla: Option<i32>,
@@ -136,6 +139,7 @@ impl App {
             filtro: Filtro::default(),
             vista: None,
             en_pantallas: false,
+            ajustes_de: None,
             previas: HashMap::new(),
             pantalla: None,
             miniaturas: HashMap::new(),
@@ -250,7 +254,9 @@ impl App {
         ui.set_propias(ModelRc::new(VecModel::from(propias)));
 
         let vista = self.vista.and_then(|i| self.playlists.get(i));
-        ui.set_vista(if self.en_pantallas {
+        ui.set_vista(if self.ajustes_de.is_some() {
+            -3
+        } else if self.en_pantallas {
             -2
         } else {
             vista.map_or(-1, |_| i32::try_from(self.vista.unwrap_or(0)).unwrap_or(-1))
@@ -562,6 +568,7 @@ fn conectar_pantallas(ui: &Ventana) {
     ui.on_abrir_pantallas(move || {
         c(&|ui, app| {
             app.en_pantallas = true;
+            app.ajustes_de = None;
             ui.set_vista(-2);
             ui.set_mensaje("".into());
             app.pintar_atajo(ui);
@@ -640,6 +647,7 @@ fn conectar(ui: &Ventana) {
     conectar_desinstalar(ui);
     conectar_agregar(ui);
     conectar_pantallas(ui);
+    ajustes::conectar_ajustes(ui);
 }
 
 /// «Agregar fondo…» copia lo elegido a la carpeta de Wallux; «Workshop» abre Steam para
@@ -659,6 +667,7 @@ fn conectar_agregar(ui: &Ventana) {
                 app.recargar_biblioteca();
                 app.vista = None;
                 app.en_pantallas = false;
+                app.ajustes_de = None;
                 ui.set_seleccion(fondo.id.as_str().into());
                 app.pintar(ui);
                 if app.generar_miniaturas
@@ -756,6 +765,7 @@ fn conectar_filtros(ui: &Ventana) {
         c(&|ui, app| {
             app.vista = usize::try_from(i).ok();
             app.en_pantallas = false;
+            app.ajustes_de = None;
             ui.set_mensaje("".into());
             app.pintar(ui);
         });

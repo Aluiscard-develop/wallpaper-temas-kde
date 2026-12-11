@@ -236,8 +236,16 @@ fn nombre_de(objeto: &Value) -> String {
     nombre.unwrap_or("").to_owned()
 }
 
-/// Valores de las propiedades de usuario de `project.json`.
+/// Valores de las propiedades de usuario de `project.json`, con los que cambió la persona encima.
 pub(crate) fn propiedades(fuente: &Fuente) -> serde_json::Map<String, Value> {
+    let mut valores = de_proyecto(fuente);
+    for (k, v) in fuente.propias() {
+        valores.insert(k.clone(), v.clone());
+    }
+    valores
+}
+
+fn de_proyecto(fuente: &Fuente) -> serde_json::Map<String, Value> {
     let Ok(json) = fuente.leer_json("project.json") else {
         return serde_json::Map::new();
     };

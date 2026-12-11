@@ -52,7 +52,10 @@ Item {
         userScripts.collection: [{
             name: "wallux-carpeta",
             sourceCode: "window.__walluxRuntime=" + JSON.stringify(
-                String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation))) + ";",
+                String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation))) + ";"
+                + "window.__walluxPropiedades=" + JSON.stringify(
+                String(StandardPaths.writableLocation(StandardPaths.ConfigLocation))
+                + "/wallux/propiedades") + ";",
             injectionPoint: WebEngineScript.DocumentCreation,
             worldId: WebEngineScript.MainWorld
         }, {

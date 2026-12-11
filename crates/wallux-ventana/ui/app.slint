@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox, SpinBox, ListView, Palette, ScrollView, CheckBox, Switch } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, SpinBox, ListView, Palette, ScrollView, CheckBox, Switch, Slider } from "std-widgets.slint";
 export { Selector, Carta } from "selector.slint";
 
 export struct Tarjeta {
@@ -22,6 +22,124 @@ export struct ItemPantalla {
     fps: int,
     silencio: bool,
     volumen: int,
+}
+
+// Un ajuste de un fondo (propiedad de usuario de Wallpaper Engine).
+export struct ItemPropiedad {
+    clave: string,
+    texto: string,
+    // 0 rótulo, 1 interruptor, 2 deslizador, 3 color, 4 desplegable, 5 texto.
+    tipo: int,
+    activo: bool,
+    numero: float,
+    minimo: float,
+    maximo: float,
+    paso: float,
+    color: color,
+    opciones: [string],
+    indice: int,
+    // Valor como texto: el número, el color en #rrggbb o el texto.
+    valor: string,
+    cambiada: bool,
+}
+
+component FilaPropiedad inherits Rectangle {
+    in property <ItemPropiedad> datos;
+    callback cambiar(string);
+    callback original();
+    height: self.datos.tipo == 0 ? 30px : 40px;
+    HorizontalLayout {
+        spacing: 10px;
+        if root.datos.tipo == 0: Text {
+            text: root.datos.texto;
+            font-weight: 700;
+            vertical-alignment: bottom;
+            color: Palette.foreground.transparentize(0.2);
+            overflow: elide;
+        }
+        if root.datos.tipo != 0: Text {
+            text: root.datos.texto;
+            width: 260px;
+            vertical-alignment: center;
+            overflow: elide;
+            color: Palette.foreground;
+        }
+        if root.datos.tipo == 1: Switch {
+            checked: root.datos.activo;
+            accessible-label: root.datos.texto;
+            toggled => { root.cambiar(self.checked ? "si" : "no"); }
+        }
+        if root.datos.tipo == 2: HorizontalLayout {
+            spacing: 8px;
+            horizontal-stretch: 1;
+            deslizador := Slider {
+                horizontal-stretch: 1;
+                minimum: root.datos.minimo;
+                maximum: root.datos.maximo;
+                step: root.datos.paso > 0 ? root.datos.paso : (root.datos.maximo - root.datos.minimo) / 100;
+                value: root.datos.numero;
+                accessible-label: root.datos.texto;
+                released(v) => { root.cambiar(v); }
+            }
+            Text {
+                width: 60px;
+                text: round(deslizador.value * 100) / 100;
+                vertical-alignment: center;
+                color: Palette.foreground;
+            }
+        }
+        if root.datos.tipo == 3: HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Palette.foreground.transparentize(0.6);
+                background: root.datos.color;
+            }
+            LineEdit {
+                width: 120px;
+                text: root.datos.valor;
+                accessible-label: root.datos.texto;
+                accepted(t) => { root.cambiar(t); }
+            }
+            for muestra in [#e5484d, #f76b15, #ffc53d, #46a758, #12a594, #0090ff, #8e4ec6, #d6409f, #ffffff, #000000]: Rectangle {
+                width: 20px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Palette.foreground.transparentize(0.6);
+                background: muestra;
+                TouchArea {
+                    clicked => {
+                        root.cambiar("rgb " + muestra.red + " " + muestra.green + " " + muestra.blue);
+                    }
+                }
+            }
+        }
+        if root.datos.tipo == 4: ComboBox {
+            width: 240px;
+            model: root.datos.opciones;
+            current-index: root.datos.indice;
+            accessible-label: root.datos.texto;
+            selected(t) => { root.cambiar(self.current-index); }
+        }
+        if root.datos.tipo == 5: LineEdit {
+            horizontal-stretch: 1;
+            text: root.datos.valor;
+            accessible-label: root.datos.texto;
+            accepted(t) => { root.cambiar(t); }
+        }
+        Rectangle { horizontal-stretch: root.datos.tipo == 2 || root.datos.tipo == 5 ? 0 : 1; }
+        if root.datos.cambiada: Button {
+            text: @tr("Original");
+            accessible-label: @tr("{} a su valor original", root.datos.texto);
+            clicked => { root.original(); }
+        }
+    }
 }
 
 // Una pantalla: su forma, cómo queda el fondo con el encaje elegido y sus ajustes.
@@ -326,6 +444,12 @@ export component Ventana inherits Window {
     callback quitar-atajo();
     callback agregar-fondo();
     callback abrir-workshop();
+    in property <string> ajustes-titulo;
+    in property <[ItemPropiedad]> lista-propiedades;
+    callback abrir-ajustes(string);
+    callback cambiar-propiedad(string /* clave */, string /* valor */);
+    callback propiedad-original(string /* clave; vacía = todas */);
+    callback cerrar-ajustes();
 
     property <length> ancho-minimo: 170px;
     property <length> separacion: 10px;
@@ -525,8 +649,59 @@ export component Ventana inherits Window {
             }
         }
 
+        // --- Ajustes de un fondo -----------------------------------------------------------
+        if root.vista == -3: VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 10px;
+                Button {
+                    text: @tr("← Volver");
+                    clicked => { root.cerrar-ajustes(); }
+                }
+                Text {
+                    text: root.ajustes-titulo;
+                    font-size: 20px;
+                    font-weight: 700;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    color: Palette.foreground;
+                }
+                Button {
+                    text: @tr("Todo como venía");
+                    clicked => { root.propiedad-original(""); }
+                }
+            }
+            Text {
+                text: root.lista-propiedades.length == 0 ? @tr("Este fondo no tiene ajustes.")
+                    : @tr("Se aplican al momento si el fondo está puesto. Se guardan en Wallux: los archivos de Wallpaper Engine no se tocan.");
+                wrap: word-wrap;
+                color: Palette.foreground.transparentize(0.35);
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 4px;
+                    padding-right: 14px;
+                    alignment: start;
+                    for p in root.lista-propiedades: FilaPropiedad {
+                        datos: p;
+                        cambiar(v) => { root.cambiar-propiedad(p.clave, v); }
+                        original => { root.propiedad-original(p.clave); }
+                    }
+                }
+            }
+            Text {
+                text: root.mensaje;
+                color: root.mensaje-error ? #e5484d : Palette.foreground;
+                wrap: word-wrap;
+            }
+        }
+
         // --- Contenido --------------------------------------------------------------------
-        if root.vista != -2: VerticalLayout {
+        if root.vista >= -1: VerticalLayout {
             padding: 12px;
             spacing: 10px;
             horizontal-stretch: 1;
@@ -687,6 +862,11 @@ export component Ventana inherits Window {
                     overflow: elide;
                     horizontal-stretch: 1;
                     color: root.mensaje-error ? #e5484d : Palette.foreground;
+                }
+                if root.seleccion != "": Button {
+                    text: @tr("Ajustes");
+                    accessible-label: @tr("Ajustes del fondo");
+                    clicked => { root.abrir-ajustes(root.seleccion); }
                 }
                 if root.seleccion != "": Button {
                     text: @tr("Poner");

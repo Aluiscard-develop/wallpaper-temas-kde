@@ -92,6 +92,7 @@ pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
                         encaje
                     },
                     trozo,
+                    propias: String::new(),
                     volumen: e
                         .ajustes
                         .filter(|a| !a.silencio)
@@ -126,6 +127,9 @@ pub struct Servidor<S: Shell> {
     audio: Arc<Audio>,
     /// Viva solo mientras alguna escena visible usa el audio.
     captura: Option<Captura>,
+    /// Carpeta de los ajustes de cada fondo (`nucleo::ajustes_fondo`) y cuándo cambió.
+    propiedades: PathBuf,
+    visto_propiedades: Option<SystemTime>,
 }
 
 impl<S: Shell> Servidor<S> {
@@ -134,8 +138,13 @@ impl<S: Shell> Servidor<S> {
         let fecha = std::fs::metadata(&self.appletsrc)
             .and_then(|m| m.modified())
             .ok();
-        if fecha.is_none() || fecha != self.visto {
+        // Al guardar unos ajustes cambia la carpeta (se escribe un temporal y se renombra).
+        let propias = std::fs::metadata(&self.propiedades)
+            .and_then(|m| m.modified())
+            .ok();
+        if fecha.is_none() || fecha != self.visto || propias != self.visto_propiedades {
             self.visto = fecha;
+            self.visto_propiedades = propias;
             if let Err(e) = self.reconciliar() {
                 eprintln!("wallux-render: {e}");
             }
@@ -172,6 +181,12 @@ impl<S: Shell> Servidor<S> {
     fn reconciliar(&mut self) -> Result<(), String> {
         let escritorios = self.plasma.escritorios().map_err(|e| e.to_string())?;
         let mut pedidos = pedidos(&escritorios);
+        for p in pedidos.values_mut() {
+            if let Some(id) = p.carpeta.file_name() {
+                let ruta = self.propiedades.join(id).with_extension("json");
+                p.propias = std::fs::read_to_string(ruta).unwrap_or_default();
+            }
+        }
         let hilo = &self.hilo;
         let mut sin_nodo = Vec::new();
         self.pantallas.retain(|id, p| {
@@ -295,6 +310,7 @@ pub fn servir<S: Shell + 'static>(
     assets: &Path,
     appletsrc: &Path,
     anotacion_audio: &Path,
+    propiedades: &Path,
 ) -> Result<(), String> {
     pw::init();
     let error = |e: pw::Error| format!("PipeWire: {e}");
@@ -357,6 +373,8 @@ pub fn servir<S: Shell + 'static>(
         hilo: a_hilo,
         audio,
         captura: None,
+        propiedades: propiedades.to_path_buf(),
+        visto_propiedades: None,
     }));
     let para_cuadros = Rc::clone(&servidor);
     let _recepcion =
@@ -433,6 +451,7 @@ mod pruebas {
                 fps: 15,
                 origen: [0, 0],
                 trozo: None,
+                propias: String::new(),
             }
         );
     }

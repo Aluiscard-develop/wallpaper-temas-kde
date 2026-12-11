@@ -4,7 +4,9 @@
 //    dónde está se lee de wallux-audio.json, en la carpeta que Web.qml deja en __walluxRuntime.
 //  - Música: Web.qml la saca de MPRIS (lo que muestra Plasma) y la pasa con __walluxMedio.
 //  - Propiedades: al cargar, la página recibe en wallpaperPropertyListener.applyUserProperties los
-//    valores de su project.json (los que trae por defecto), y applyGeneralProperties con los FPS.
+//    valores de su project.json con los que cambiaste encima (wallux propiedades, guardados en
+//    __walluxPropiedades/<id>.json), y applyGeneralProperties con los FPS. Ese archivo se vuelve a
+//    mirar cada 2 s: lo que cambie llega al momento, como en Wallpaper Engine.
 //    Pausa: setPaused, desde Web.qml con __walluxPausa.
 (function () {
     "use strict";
@@ -142,20 +144,79 @@
         return fuera;
     }
 
-    let general = { fps: 30 };
-    window.addEventListener("load", () => {
+    // Texto de un archivo local, o null.
+    function leer(url, hecho) {
         const xhr = new XMLHttpRequest();
-        xhr.open("GET", new URL("project.json", location.href).href);
-        xhr.onload = () => {
-            let proyecto = null;
-            try { proyecto = JSON.parse(xhr.responseText); } catch (_) { /* sin project.json */ }
-            if (proyecto)
-                oyente("applyUserProperties", propias(proyecto));
-            oyente("applyGeneralProperties", general);
-        };
-        xhr.onerror = () => oyente("applyGeneralProperties", general);
+        xhr.open("GET", url);
+        xhr.onload = () => hecho(xhr.status === 0 || xhr.status === 200 ? xhr.responseText : null);
+        xhr.onerror = () => hecho(null);
         xhr.send();
-    });
+    }
+
+    // project.json está en la carpeta del fondo, que puede ser la de la página o una más arriba.
+    function proyecto(hecho, rutas) {
+        rutas = rutas || ["project.json", "../project.json"];
+        const url = new URL(rutas[0], location.href).href;
+        leer(url, texto => {
+            let json = null;
+            try { json = JSON.parse(texto); } catch (_) { /* no está aquí */ }
+            if (json)
+                hecho(json, url.split("/").slice(-2, -1)[0]);
+            else if (rutas.length > 1)
+                proyecto(hecho, rutas.slice(1));
+            else
+                hecho(null, "");
+        });
+    }
+
+    let cambiadas = "";
+    function vigilar(id) {
+        if (!id || !window.__walluxPropiedades)
+            return;
+        setInterval(() => leer(window.__walluxPropiedades + "/" + id + ".json", texto => {
+            texto = texto || "";
+            if (texto === cambiadas)
+                return;
+            let antes = {}, ahora = {};
+            try { antes = JSON.parse(cambiadas || "{}"); } catch (_) { /* nada */ }
+            try { ahora = JSON.parse(texto || "{}"); } catch (_) { return; }
+            cambiadas = texto;
+            // Lo que cambió, y lo que volvió a su valor de fábrica.
+            const envio = {};
+            for (const k in ahora)
+                if (JSON.stringify(ahora[k]) !== JSON.stringify(antes[k]))
+                    envio[k] = { value: ahora[k] };
+            for (const k in antes)
+                if (!(k in ahora) && k in fabrica)
+                    envio[k] = fabrica[k];
+            if (Object.keys(envio).length)
+                oyente("applyUserProperties", envio);
+        }), 2000);
+    }
+
+    let general = { fps: 30 }, fabrica = {};
+    window.addEventListener("load", () => proyecto((json, id) => {
+        if (!json) {
+            oyente("applyGeneralProperties", general);
+            return;
+        }
+        fabrica = propias(json);
+        const empezar = texto => {
+            cambiadas = texto || "";
+            let mias = {};
+            try { mias = JSON.parse(cambiadas || "{}"); } catch (_) { /* nada */ }
+            const todas = Object.assign({}, fabrica);
+            for (const k in mias)
+                todas[k] = Object.assign({}, todas[k], { value: mias[k] });
+            oyente("applyUserProperties", todas);
+            oyente("applyGeneralProperties", general);
+            vigilar(id);
+        };
+        if (window.__walluxPropiedades)
+            leer(window.__walluxPropiedades + "/" + id + ".json", empezar);
+        else
+            empezar("");
+    }));
 
     Object.defineProperty(window, "__walluxGeneral", {
         value: function (datos) {

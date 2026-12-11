@@ -190,6 +190,7 @@ impl kde::colores::Colores for ColoresFalsos {
 fn interfaz() {
     i_slint_backend_testing::init_integration_test_with_mock_time();
     recorrido_por_la_ventana();
+    ajustes_de_un_fondo();
     selector_con_teclado();
     en_ingles();
 }
@@ -224,6 +225,77 @@ fn en_ingles() {
     );
     ui.hide().unwrap();
     idioma::fijar(Idioma::Espanol);
+}
+
+/// Los ajustes de un fondo: se ven según su tipo, se guardan aparte y se devuelven a lo original.
+fn ajustes_de_un_fondo() {
+    let e = Entorno::nuevo();
+    let carpeta = e.rutas.steam.join("steamapps/workshop/content/431960/333");
+    let datos = json!({"title": "Reloj web", "type": "web", "file": "f", "general": {"properties": {
+        "titulo": {"type": "text", "text": "<b>Reloj</b>", "order": 0},
+        "color": {"type": "color", "text": "Color", "value": "1 0 0", "order": 1},
+        "vel": {"type": "slider", "text": "Velocidad", "value": 1, "min": 0, "max": 2, "order": 2},
+        "segundos": {"type": "bool", "text": "Segundos", "value": false, "order": 3},
+        "estilo": {"type": "combo", "text": "Estilo", "value": "a", "order": 4,
+                   "options": [{"label": "Analógico", "value": "a"}, {"label": "Digital", "value": "d"}]},
+        "aguja": {"type": "color", "text": "Aguja", "value": "0 0 0", "order": 5, "condition": "estilo.value == 'a'"}
+    }}});
+    std::fs::write(carpeta.join("project.json"), datos.to_string()).unwrap();
+    let (ui, _temporizador) = montar(Opciones {
+        rutas: e.rutas.clone(),
+        shell: e.shell(),
+        miniaturas: false,
+        sistema: Rc::new(SistemaFalso::default()),
+        atajos: Rc::new(AtajosFalsos::default()),
+    })
+    .unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+    ui.show().unwrap();
+    ui.set_seleccion("333".into());
+    ElementHandle::find_by_accessible_label(&ui, "Ajustes del fondo")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    assert_eq!(ui.get_vista(), -3);
+    let filas = |ui: &Ventana| -> Vec<(String, i32, String)> {
+        ui.get_lista_propiedades()
+            .iter()
+            .map(|p| (p.clave.to_string(), p.tipo, p.valor.to_string()))
+            .collect()
+    };
+    let claves = |ui: &Ventana| filas(ui).into_iter().map(|f| f.0).collect::<Vec<_>>();
+    assert_eq!(
+        claves(&ui),
+        ["titulo", "color", "vel", "segundos", "estilo", "aguja"]
+    );
+    assert_eq!(filas(&ui)[1], ("color".into(), 3, "#ff0000".into()));
+
+    ui.invoke_cambiar_propiedad("estilo".into(), "1".into());
+    ui.invoke_cambiar_propiedad("vel".into(), "1.5".into());
+    ui.invoke_cambiar_propiedad("color".into(), "rgb 0 0 255".into());
+    ui.invoke_cambiar_propiedad("segundos".into(), "si".into());
+    assert_eq!(
+        claves(&ui),
+        ["titulo", "color", "vel", "segundos", "estilo"],
+        "la aguja solo en analógico"
+    );
+    let guardado = nucleo::ajustes_fondo::cargar(&nucleo::ajustes_fondo::ruta(&e.rutas, "333"));
+    assert_eq!(
+        Value::Object(guardado),
+        json!({"estilo": "d", "vel": 1.5, "color": "0.0000 0.0000 1.0000", "segundos": true})
+    );
+    assert!(ui.get_lista_propiedades().row_data(2).unwrap().cambiada);
+    ui.invoke_cambiar_propiedad("vel".into(), "9".into());
+    assert!(ui.get_mensaje_error(), "fuera de rango");
+    ui.invoke_propiedad_original("vel".into());
+    assert!(!ui.get_lista_propiedades().row_data(2).unwrap().cambiada);
+    ui.invoke_propiedad_original("".into());
+    assert!(!nucleo::ajustes_fondo::ruta(&e.rutas, "333").exists());
+    ui.invoke_cerrar_ajustes();
+    assert_eq!(ui.get_vista(), -1);
+    let datos_fondo = std::fs::read_to_string(carpeta.join("project.json")).unwrap();
+    assert_eq!(datos_fondo, datos.to_string(), "el project.json no se toca");
+    ui.hide().unwrap();
 }
 
 #[allow(clippy::too_many_lines)] // un recorrido de punta a punta se lee mejor de corrido

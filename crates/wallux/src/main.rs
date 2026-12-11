@@ -26,6 +26,10 @@ Biblioteca:
                  [--silencio si|no] [--volumen 0-100] [--extender si|no] [--pausa si|no]
   wallux pausar | reanudar [--pantalla N]  para el fondo (ni se anima ni suena) o lo sigue
   wallux pausa [--pantalla N]              alterna entre las dos (para un atajo de teclado)
+  wallux propiedades <id>                  los ajustes del fondo (colores, deslizadores…)
+  wallux propiedades <id> <clave> <valor>  cambia uno (color: #rrggbb; interruptor: si|no)
+  wallux propiedades <id> --original [clave]
+                                           vuelve a lo que trae el fondo (todo o esa clave)
   wallux motor [plugin|wallux] [--pantalla N]
                                            quién pinta: Wallux (por defecto) o el plugin de
                                              Wallpaper Engine para KDE, si lo tienes
@@ -215,6 +219,7 @@ fn ejecutar() -> Resultado<()> {
         "reanudar" => pausar(&rutas, &mut args, Some(false)),
         "pausa" => pausar(&rutas, &mut args, None),
         "motor" => motor(&rutas, &mut args),
+        "propiedades" => propiedades(&rutas, &mut args),
         "desinstalar" => desinstalar(&rutas, &mut args),
         "mostrar" => {
             let id = texto(&mut args)?;
@@ -811,6 +816,98 @@ fn pausar(rutas: &Rutas, args: &mut lexopt::Parser, si: Option<bool>) -> Resulta
             "Fondo en marcha."
         }
     );
+    Ok(())
+}
+
+fn propiedades(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
+    use nucleo::ajustes_fondo as af;
+    let mut sueltos = Vec::new();
+    let mut original = false;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("original") => original = true,
+            Value(v) => sueltos.push(v.string().map_err(error_args)?),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    let Some(id) = sueltos.first() else {
+        return Err(Error::usuario(
+            "usa: wallux propiedades <id> [<clave> <valor>]",
+        ));
+    };
+    let biblioteca = nucleo::desinstalar::biblioteca_visible(rutas);
+    let fondo = biblioteca
+        .por_id(id)
+        .ok_or_else(|| Error::usuario(format!("no hay ningún fondo {id}")))?;
+    let lista = af::leer_proyecto(&fondo.carpeta)?;
+    let ruta = af::ruta(rutas, id);
+    let mut cambios = af::cargar(&ruta);
+    match (&sueltos[1..], original) {
+        ([], false) => {}
+        ([clave, valor], false) => {
+            let p = lista.iter().find(|p| &p.clave == clave).ok_or_else(|| {
+                Error::usuario(format!("«{}» no tiene la propiedad {clave}", fondo.titulo))
+            })?;
+            let valor = af::interpretar(p, valor)?;
+            if valor == p.original {
+                cambios.remove(clave);
+            } else {
+                cambios.insert(clave.clone(), valor);
+            }
+            af::guardar(&ruta, &cambios)?;
+        }
+        ([], true) => {
+            cambios.clear();
+            af::guardar(&ruta, &cambios)?;
+        }
+        ([clave], true) => {
+            cambios.remove(clave);
+            af::guardar(&ruta, &cambios)?;
+        }
+        _ => {
+            return Err(Error::usuario(
+                "usa: wallux propiedades <id> [<clave> <valor>]",
+            ));
+        }
+    }
+    if lista.is_empty() {
+        println!("«{}» no tiene ajustes.", fondo.titulo);
+    }
+    println!("{}", fondo.titulo);
+    for p in &lista {
+        let actual = cambios.get(&p.clave).unwrap_or(&p.original);
+        let que = match &p.tipo {
+            af::Tipo::Rotulo => {
+                println!("  — {}", p.texto);
+                continue;
+            }
+            af::Tipo::Interruptor => if actual.as_bool() == Some(true) {
+                "sí"
+            } else {
+                "no"
+            }
+            .to_owned(),
+            af::Tipo::Deslizador { min, max, .. } => {
+                format!("{}  ({min} a {max})", af::en_texto(actual))
+            }
+            af::Tipo::Desplegable(ops) => {
+                let v = af::en_texto(actual);
+                let nombres: Vec<&str> = ops.iter().map(|(v, _)| v.as_str()).collect();
+                let etiqueta = ops
+                    .iter()
+                    .find(|(o, _)| *o == v)
+                    .map_or(v.as_str(), |(_, e)| e);
+                format!("{etiqueta}  ({})", nombres.join(" | "))
+            }
+            _ => af::en_texto(actual),
+        };
+        let marca = if cambios.contains_key(&p.clave) {
+            "  *cambiado"
+        } else {
+            ""
+        };
+        println!("  {:<22} {}: {que}{marca}", p.clave, p.texto);
+    }
     Ok(())
 }
 

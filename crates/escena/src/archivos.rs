@@ -12,6 +12,8 @@ pub struct Fuente {
     paquete: Option<Paquete>,
     carpeta: PathBuf,
     assets: Option<PathBuf>,
+    /// Propiedades de usuario cambiadas por la persona: pisan las de `project.json`.
+    propias: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Fuente {
@@ -30,7 +32,19 @@ impl Fuente {
             paquete,
             carpeta: carpeta.to_path_buf(),
             assets: assets.map(Path::to_path_buf),
+            propias: serde_json::Map::new(),
         })
+    }
+
+    /// Valores de propiedades de usuario que pisan los de `project.json`.
+    #[must_use]
+    pub fn con_propiedades(mut self, propias: serde_json::Map<String, serde_json::Value>) -> Self {
+        self.propias = propias;
+        self
+    }
+
+    pub fn propias(&self) -> &serde_json::Map<String, serde_json::Value> {
+        &self.propias
     }
 
     /// Para pruebas o paquetes ya cargados.
@@ -39,6 +53,7 @@ impl Fuente {
             paquete: Some(paquete),
             carpeta: carpeta.to_path_buf(),
             assets: None,
+            propias: serde_json::Map::new(),
         }
     }
 

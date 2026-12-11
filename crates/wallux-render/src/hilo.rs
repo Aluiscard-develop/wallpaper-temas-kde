@@ -32,6 +32,8 @@ pub struct Pedido {
     pub origen: [i32; 2],
     /// Si el fondo se extiende por varias pantallas, la parte que toca a esta.
     pub trozo: Option<Trozo>,
+    /// Ajustes del fondo que cambió la persona (`nucleo::ajustes_fondo`), tal cual el archivo.
+    pub propias: String,
 }
 
 pub enum Orden {
@@ -403,8 +405,13 @@ fn preparar(
     pedido: &Pedido,
     assets: &std::path::Path,
 ) -> Result<(EscenaGpu, Lienzo, Option<Sonidos>), String> {
+    let propias = serde_json::from_str::<serde_json::Value>(&pedido.propias)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
     let fuente = escena::archivos::Fuente::abrir(&pedido.carpeta, Some(assets))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .con_propiedades(propias);
     let escena = escena::escena::cargar(&fuente, &pedido.archivo).map_err(|e| e.to_string())?;
     if !escena.omitido.is_empty() {
         let lista: Vec<String> = escena

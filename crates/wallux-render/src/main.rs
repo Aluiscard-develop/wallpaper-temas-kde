@@ -103,6 +103,7 @@ fn servir() -> Result<(), String> {
         &rutas.wallpaper_engine().join("assets"),
         &rutas.appletsrc(),
         &rutas.runtime.join("wallux-audio.json"),
+        &nucleo::ajustes_fondo::carpeta(&rutas),
     )
 }
 
