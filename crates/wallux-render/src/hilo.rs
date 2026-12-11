@@ -407,7 +407,7 @@ fn preparar(
     #[allow(clippy::cast_precision_loss)] // de 0 a 100
     let volumen = pedido.volumen as f32 / 100.0;
     let sonidos = Sonidos::nuevos(&fuente, &escena.sonidos, volumen);
-    let escena = EscenaGpu::subir(g, escena);
+    let escena = EscenaGpu::subir_a(g, escena, pedido.fps);
     // Termina las subidas ya: así wgpu suelta sus copias intermedias y la escena anterior.
     g.cola.submit([]);
     let _ = g.dispositivo.poll(wgpu::PollType::wait_indefinitely());

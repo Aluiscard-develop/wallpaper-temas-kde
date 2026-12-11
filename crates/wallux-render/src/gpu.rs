@@ -625,7 +625,7 @@ impl Previo {
     }
 }
 
-fn pase_sobre<'a>(
+pub(crate) fn pase_sobre<'a>(
     codificador: &'a mut wgpu::CommandEncoder,
     destino: &wgpu::TextureView,
     load: wgpu::LoadOp<wgpu::Color>,
@@ -684,8 +684,16 @@ impl MallaGpu {
     }
 
     /// Deforma la malla por sus huesos en el segundo `t` y la sube en coordenadas de recorte.
-    fn preparar(&self, gpu: &Gpu, capa: &Capa, sitio: &Colocacion, vista: &Vista, t: f32) {
-        let Some(m) = &capa.marioneta else { return };
+    /// Devuelve qué parte de la textura usan los triángulos que caen dentro de la pantalla.
+    fn preparar(
+        &self,
+        gpu: &Gpu,
+        capa: &Capa,
+        sitio: &Colocacion,
+        vista: &Vista,
+        t: f32,
+    ) -> Option<efectos::Visible> {
+        let m = capa.marioneta.as_ref()?;
         let puntos = m.deformar(&m.piel(&capa.animaciones, t));
         let (seno, coseno) = sitio.angulo.sin_cos();
         let datos: Vec<[f32; 4]> = puntos
@@ -702,6 +710,28 @@ impl MallaGpu {
             .collect();
         gpu.cola
             .write_buffer(&self.vertices, 0, bytemuck::cast_slice(&datos));
+        let mut uvs = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for triangulo in m.indices.as_chunks::<3>().0 {
+            let Some(v) = triangulo
+                .iter()
+                .map(|&i| datos.get(usize::from(i)))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let fuera =
+                (0..2).any(|k| v.iter().all(|p| p[k] < -1.0) || v.iter().all(|p| p[k] > 1.0));
+            if fuera {
+                continue;
+            }
+            for p in v {
+                for k in 0..2 {
+                    uvs[k] = uvs[k].min(p[k + 2]);
+                    uvs[k + 2] = uvs[k + 2].max(p[k + 2]);
+                }
+            }
+        }
+        (uvs[0] <= uvs[2]).then_some(uvs)
     }
 }
 
@@ -711,6 +741,7 @@ fn capa_gpu(
     capa: &Capa,
     vistas: &mut HashMap<*const Textura, Vec<wgpu::TextureView>>,
     salidas: &Salidas,
+    fps: u32,
 ) -> CapaGpu {
     let mut vista = if capa.clase == Clase::Captura {
         Vec::new()
@@ -729,7 +760,7 @@ fn capa_gpu(
         previo = Some(p);
     }
     let video = capa.textura.video.as_ref().and_then(|datos| {
-        match Video::nuevo(datos, [capa.textura.ancho, capa.textura.alto]) {
+        match Video::nuevo(gpu, datos, [capa.textura.ancho, capa.textura.alto], fps) {
             Ok(v) => Some((v, vista[0].clone())),
             Err(e) => {
                 eprintln!("wallux-render: vídeo de «{}»: {e}", capa.nombre);
@@ -946,7 +977,12 @@ pub struct EscenaGpu {
 }
 
 impl EscenaGpu {
-    pub fn subir(gpu: &Gpu, mut escena: Escena) -> Self {
+    pub fn subir(gpu: &Gpu, escena: Escena) -> Self {
+        Self::subir_a(gpu, escena, 30)
+    }
+
+    /// Como [`Self::subir`], para una pantalla a `fps` cuadros por segundo.
+    pub fn subir_a(gpu: &Gpu, mut escena: Escena, fps: u32) -> Self {
         let mut vistas: HashMap<*const Textura, Vec<wgpu::TextureView>> = HashMap::new();
         let orden = orden_de_capas(&escena.capas);
         let usadas: BTreeSet<i64> = escena.capas.iter().flat_map(dependencias).collect();
@@ -954,7 +990,7 @@ impl EscenaGpu {
         let mut capas: Vec<Option<CapaGpu>> = escena.capas.iter().map(|_| None).collect();
         for &i in &orden {
             let capa = &escena.capas[i];
-            let g = capa_gpu(gpu, capa, &mut vistas, &salidas);
+            let g = capa_gpu(gpu, capa, &mut vistas, &salidas, fps);
             if usadas.contains(&capa.id) {
                 salidas.insert(
                     capa.id,
@@ -1141,13 +1177,15 @@ impl EscenaGpu {
             };
             gpu.cola
                 .write_buffer(&g.uniforme, 0, bytemuck::bytes_of(&datos));
-            if let Some(malla) = &g.malla {
-                malla.preparar(gpu, capa, &sitio, vista, segundos);
-            }
+            let parte = match &g.malla {
+                Some(malla) => malla.preparar(gpu, capa, &sitio, vista, segundos),
+                None => visible(&esquinas),
+            };
             listas.push(CapaLista {
                 imagen,
                 uv_imagen,
                 esquinas,
+                parte,
                 visible: sitio.visible && capa.alfa > 0.0 && capa.clase != Clase::Grupo,
             });
         }
@@ -1180,7 +1218,14 @@ impl EscenaGpu {
             }
         }
         if let Some(e) = &g.efectos {
-            e.pintar(gpu, codificador, entorno);
+            let capa = &self.escena.capas[i];
+            // Lo que otra capa usa hace falta entero.
+            let visible = lista.parte.filter(|_| !self.usadas.contains(&capa.id));
+            let quieta = g.previo.is_none()
+                && g.video.is_none()
+                && !capa.textura.animada()
+                && dependencias(capa).next().is_none();
+            e.pintar(gpu, codificador, entorno, visible, quieta);
         }
     }
 
@@ -1258,7 +1303,7 @@ impl EscenaGpu {
                     let tam_texto = [t.ancho as f32, t.alto as f32];
                     capa.tam = tam_texto;
                     capa.textura = Arc::new(t);
-                    self.capas[i] = capa_gpu(gpu, capa, &mut HashMap::new(), &self.salidas);
+                    self.capas[i] = capa_gpu(gpu, capa, &mut HashMap::new(), &self.salidas, 30);
                 }
                 Err(e) => eprintln!("wallux-render: texto de «{}»: {e}", capa.nombre),
             }
@@ -1499,7 +1544,35 @@ struct CapaLista {
     imagen: usize,
     uv_imagen: [f32; 4],
     esquinas: [[f32; 4]; 4],
+    /// Parte de su textura que cae dentro de la pantalla.
+    parte: Option<efectos::Visible>,
     visible: bool,
+}
+
+/// Parte de la textura de una capa que cae dentro de la pantalla, en UV, a partir de sus
+/// `esquinas` (arriba izquierda, arriba derecha, abajo izquierda…) en recorte y UV.
+fn visible(esquinas: &[[f32; 4]; 4]) -> Option<efectos::Visible> {
+    let [origen, derecha, abajo, _] = *esquinas;
+    let eje_x = [derecha[0] - origen[0], derecha[1] - origen[1]];
+    let eje_y = [abajo[0] - origen[0], abajo[1] - origen[1]];
+    let det = eje_x[0] * eje_y[1] - eje_x[1] * eje_y[0];
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let mut caja = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for [x, y] in [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]] {
+        let (dx, dy) = (x - origen[0], y - origen[1]);
+        let lado = (dx * eje_y[1] - dy * eje_y[0]) / det;
+        let alto = (dy * eje_x[0] - dx * eje_x[1]) / det;
+        for k in 0..2 {
+            let uv = origen[k + 2]
+                + lado * (derecha[k + 2] - origen[k + 2])
+                + alto * (abajo[k + 2] - origen[k + 2]);
+            caja[k] = caja[k].min(uv);
+            caja[k + 2] = caja[k + 2].max(uv);
+        }
+    }
+    Some(caja)
 }
 
 /// Si se mezcla con lo de debajo de una forma que la GPU no hace sola.

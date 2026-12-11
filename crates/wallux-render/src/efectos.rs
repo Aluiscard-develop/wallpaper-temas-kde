@@ -4,6 +4,7 @@
 //! no cambian de un cuadro a otro.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -75,6 +76,61 @@ pub struct EfectosGpu {
     pases: Vec<PasoGpu>,
     objetivos: Vec<wgpu::TextureView>,
     salida: usize,
+    /// Todos sus efectos miran solo cerca de cada punto: se puede pintar solo lo que se ve.
+    locales: bool,
+    /// Ya se pintó entera alguna vez.
+    pintada: Cell<bool>,
+}
+
+/// Parte de la capa que se ve, en UV: `[u0, v0, u1, v1]`.
+pub(crate) type Visible = [f32; 4];
+
+/// Cuánto se pinta alrededor de lo visible (en UV), por los efectos que desplazan la imagen.
+const MARGEN: f32 = 0.1;
+
+/// Efectos que toman puntos de lejos: con ellos hay que pintar la capa entera.
+const DE_LEJOS: [&str; 16] = [
+    "scroll",
+    "spin",
+    "swing",
+    "transform",
+    "skew",
+    "perspective",
+    "reflection",
+    "shine",
+    "godrays",
+    "lightshafts",
+    "shadow",
+    "fisheye",
+    "twirl",
+    "radial",
+    "repeat",
+    "motionblur",
+];
+
+/// Rectángulo en píxeles de una textura de `tam` que cubre `visible` con su margen; `None` si no
+/// se ahorra lo bastante para recortar.
+fn recorte(visible: Visible, tam: wgpu::Extent3d) -> Option<[u32; 4]> {
+    let [u0, v0, u1, v1] = visible;
+    if !visible.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )] // tamaños de textura, ya acotados
+    let lado = |a: f32, b: f32, n: u32| {
+        let n = n as f32;
+        let desde = ((a - MARGEN) * n).floor().clamp(0.0, n - 1.0);
+        let hasta = ((b + MARGEN) * n).ceil().clamp(desde + 1.0, n);
+        (desde as u32, (hasta - desde) as u32)
+    };
+    let (x, w) = lado(u0, u1, tam.width);
+    let (y, h) = lado(v0, v1, tam.height);
+    let area = u64::from(w) * u64::from(h);
+    let toda = u64::from(tam.width) * u64::from(tam.height);
+    (area * 10 < toda * 9).then_some([x, y, w, h])
 }
 
 /// Una textura de destino con su tamaño, para `g_TextureNResolution`.
@@ -476,6 +532,10 @@ impl EfectosGpu {
             pases,
             objetivos: objetivos.into_iter().map(|o| o.vista).collect(),
             salida: actual,
+            locales: efectos
+                .iter()
+                .all(|e| !DE_LEJOS.iter().any(|n| e.nombre.contains(n))),
+            pintada: Cell::new(false),
         }
     }
 
@@ -667,8 +727,22 @@ impl EfectosGpu {
         &self.objetivos[self.salida]
     }
 
-    /// Añade los pases al codificador.
-    pub fn pintar(&self, gpu: &Gpu, codificador: &mut wgpu::CommandEncoder, entorno: &Entorno<'_>) {
+    /// Añade los pases al codificador. Con `visible`, y si sus efectos lo permiten, solo pinta esa
+    /// parte; el resto se queda como la primera vez. `quieta`: la imagen de la capa no cambia, así
+    /// que si los efectos tampoco, basta con la primera vez.
+    pub fn pintar(
+        &self,
+        gpu: &Gpu,
+        codificador: &mut wgpu::CommandEncoder,
+        entorno: &Entorno<'_>,
+        visible: Option<Visible>,
+        quieta: bool,
+    ) {
+        let primera = !self.pintada.replace(true);
+        if !primera && quieta && !self.animados() && !self.usa_raton() {
+            return;
+        }
+        let visible = visible.filter(|_| self.locales && !primera);
         for paso in &self.pases {
             let pase = match paso {
                 PasoGpu::Shader(p) => p,
@@ -691,6 +765,8 @@ impl EfectosGpu {
                 }
                 gpu.cola.write_buffer(&pase.uniforme, 0, &bloque);
             }
+            let tam = self.objetivos[pase.destino].texture().size();
+            let recortar = visible.and_then(|v| recorte(v, tam));
             let mut p = codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("efecto"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -698,7 +774,11 @@ impl EfectosGpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: if recortar.is_some() {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -707,6 +787,9 @@ impl EfectosGpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if let Some([x, y, w, h]) = recortar {
+                p.set_scissor_rect(x, y, w, h);
+            }
             p.set_pipeline(&pase.tuberia);
             p.set_bind_group(0, &pase.grupo, &[]);
             p.set_vertex_buffer(0, gpu.cuadrado.slice(..));
