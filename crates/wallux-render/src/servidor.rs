@@ -301,6 +301,20 @@ pub fn servir<S: Shell + 'static>(
     let bucle = pw::main_loop::MainLoopRc::new(None).map_err(error)?;
     let contexto = pw::context::ContextRc::new(&bucle, None).map_err(error)?;
     let core = contexto.connect_rc(None).map_err(error)?;
+    // Si PipeWire se reinicia, esta conexión queda muerta (ni escenas ni audio) y no se rehace:
+    // se sale con error y systemd vuelve a arrancar el servicio.
+    let perdido = Rc::new(std::cell::Cell::new(false));
+    let (para_salir, marca) = (bucle.clone(), Rc::clone(&perdido));
+    let _vigia_core = core
+        .add_listener_local()
+        .error(move |id, _, res, mensaje| {
+            if id == pw::core::PW_ID_CORE && res == -libc::EPIPE {
+                eprintln!("wallux-render: se perdió PipeWire ({mensaje})");
+                marca.set(true);
+                para_salir.quit();
+            }
+        })
+        .register();
 
     let (a_hilo, ordenes) = mpsc::channel();
     let (cuadros_tx, cuadros_rx) = pw::channel::channel::<Cuadro>();
@@ -369,6 +383,9 @@ pub fn servir<S: Shell + 'static>(
     s.hilo = cerrado;
     drop(s);
     let _ = hilo.join();
+    if perdido.get() {
+        return Err("PipeWire se reinició; systemd vuelve a arrancar wallux-render".into());
+    }
     Ok(())
 }
 

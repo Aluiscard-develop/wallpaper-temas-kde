@@ -6,6 +6,9 @@ Item {
     id: raiz
     property string archivo
     property var configuracion
+    // En pausa o tapado por una ventana a pantalla completa.
+    property bool quieto: false
+    onQuietoChanged: quieto ? reproductor.pause() : reproductor.play()
     // Extendido por todas las pantallas no hay bandas: cada una pinta su trozo del mismo vídeo.
     readonly property bool extendido: configuracion ? configuracion.SpanScreens === true : false
     readonly property int modo: {
@@ -25,8 +28,8 @@ Item {
             muted: raiz.configuracion ? raiz.configuracion.MuteAudio : true
             volume: raiz.configuracion ? raiz.configuracion.Volume / 100 : 1
         }
-        onSourceChanged: play()
-        Component.onCompleted: play()
+        onSourceChanged: if (!raiz.quieto) play()
+        Component.onCompleted: if (!raiz.quieto) play()
         onMediaStatusChanged: {
             if (mediaStatus === MediaPlayer.BufferedMedia) {
                 raiz.casar(60);

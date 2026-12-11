@@ -598,6 +598,7 @@ fn conectar_pantallas(ui: &Ventana) {
                 silencio: Some(silencio),
                 volumen: u32::try_from(volumen).ok(),
                 extender: None,
+                pausa: None,
             };
             let r = app.pedir(Peticion::Ajustar {
                 pantalla: Some(pantalla),

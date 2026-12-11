@@ -158,6 +158,20 @@ rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por
   un fondo puede abarcar todas (escenas repartidas en `wallux-render`, vídeo y web en el QML). Las
   escenas en perspectiva (con cámara 3D) no se reparten: cada pantalla ve la suya entera. RSS del
   rotador con dos playlists en marcha: 4,7 MB.
+- Pausa (2026-12-11): `wallux pausar | reanudar | pausa [--pantalla N]` escriben `Pausado` en el
+  plugin. `main.qml` deja una foto encima (`ShaderEffectSource`) y para el fondo: escena sin nodo
+  (wallux-render no pinta), vídeo en pausa, web congelada (`lifecycleState` Frozen, oculta antes
+  porque Chromium no congela una vista visible) y `setPaused` a la página. En pausa no se cambia de
+  fondo; al seguir, se aplica el pendiente. La pausa con ventana a pantalla completa (`Tapado.qml`)
+  pasó a `main.qml` y ahora vale también para vídeo y web. Probado en el PC: web y escena quietas.
+- Fondos web: al cargar reciben `applyUserProperties` con los valores por defecto de su
+  `project.json` y `applyGeneralProperties` con los FPS. Aún no se pueden cambiar esos valores.
+- wallux-render y PipeWire (2026-12-11): si PipeWire se reinicia, la conexión queda muerta (escenas
+  quietas, sin audio) y no se rehace. Ahora sale con error al perderla y la unidad lleva
+  `PartOf=pipewire.service`. Probado reiniciando PipeWire: vuelve solo, con escenas y audio.
+- Falta frente a Wallpaper Engine: cambiar las propiedades de cada fondo (colores, deslizadores),
+  atajo de teclado para la pausa, pausar con ventana maximizada o con otra app en primer plano,
+  silenciar cuando otra app suena, reglas por aplicación y pausar con batería.
 - Audio en los fondos web (2026-12-11): el navegador de Plasma no ve los monitores de `PipeWire`,
   así que `wallux-render` reparte su espectro (64 bandas por canal) por un servidor local en
   `127.0.0.1` con clave (`$XDG_RUNTIME_DIR/wallux-audio.json`, 0600) y `wallpaper.js` lo entrega a

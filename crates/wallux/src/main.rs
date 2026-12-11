@@ -23,7 +23,9 @@ Biblioteca:
   wallux restaurar                         vuelve al fondo, ajustes y colores de antes de wallux
   wallux pantallas                         resolución, fondo y ajustes de cada pantalla
   wallux ajustar [--pantalla N] [--encaje ajustar|recortar|estirar] [--fps 5-60]
-                 [--silencio si|no] [--volumen 0-100] [--extender si|no]
+                 [--silencio si|no] [--volumen 0-100] [--extender si|no] [--pausa si|no]
+  wallux pausar | reanudar [--pantalla N]  para el fondo (ni se anima ni suena) o lo sigue
+  wallux pausa [--pantalla N]              alterna entre las dos (para un atajo de teclado)
   wallux motor [plugin|wallux] [--pantalla N]
                                            quién pinta: Wallux (por defecto) o el plugin de
                                              Wallpaper Engine para KDE, si lo tienes
@@ -209,6 +211,9 @@ fn ejecutar() -> Resultado<()> {
         "tema" => tema(&rutas, &mut args),
         "pantallas" => sin_argumentos(&mut args, || pantallas(&rutas)),
         "ajustar" => ajustar(&rutas, &mut args),
+        "pausar" => pausar(&rutas, &mut args, Some(true)),
+        "reanudar" => pausar(&rutas, &mut args, Some(false)),
+        "pausa" => pausar(&rutas, &mut args, None),
         "motor" => motor(&rutas, &mut args),
         "desinstalar" => desinstalar(&rutas, &mut args),
         "mostrar" => {
@@ -707,8 +712,9 @@ fn pantallas(rutas: &Rutas) -> Resultado<()> {
             format!("volumen {}", a.volumen)
         };
         let extender = if a.extender { " · extendido" } else { "" };
+        let pausa = if a.pausa { " · en pausa" } else { "" };
         println!(
-            "Pantalla {}  {tamano}  {} · {} FPS · {audio}{extender}\n  {fondo}",
+            "Pantalla {}  {tamano}  {} · {} FPS · {audio}{extender}{pausa}\n  {fondo}",
             e.pantalla,
             a.encaje.nombre(),
             a.fps
@@ -750,6 +756,7 @@ fn ajustar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
             "volumen" => cambio.volumen = Some(numero(&v)?),
             "silencio" => cambio.silencio = Some(si_no(&v)?),
             "extender" => cambio.extender = Some(si_no(&v)?),
+            "pausa" => cambio.pausa = Some(si_no(&v)?),
             otra => {
                 return Err(Error::usuario(format!(
                     "opción --{otra} desconocida (mira: wallux --ayuda)"
@@ -765,6 +772,46 @@ fn ajustar(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
         },
     )?;
     pantallas(rutas)
+}
+
+/// `si`: `Some(true)` pausa, `Some(false)` sigue, `None` alterna (si alguna se mueve, pausa todas).
+fn pausar(rutas: &Rutas, args: &mut lexopt::Parser, si: Option<bool>) -> Resultado<()> {
+    use nucleo::estado::CambioPantalla;
+    let mut en = None;
+    while let Some(arg) = args.next().map_err(error_args)? {
+        match arg {
+            Long("pantalla") => en = Some(pantalla(args.value().map_err(error_args)?)?),
+            otro => return Err(error_args(otro.unexpected())),
+        }
+    }
+    let pausa = match si {
+        Some(si) => si,
+        None => plasma_en(rutas)
+            .escritorios()?
+            .iter()
+            .filter(|e| kde::es_nuestro(&e.plugin) && en.is_none_or(|p| p == e.pantalla))
+            .any(|e| !e.ajustes.unwrap_or_default().pausa),
+    };
+    let cambio = CambioPantalla {
+        pausa: Some(pausa),
+        ..CambioPantalla::default()
+    };
+    pedir_o_local(
+        rutas,
+        Peticion::Ajustar {
+            pantalla: en,
+            cambio,
+        },
+    )?;
+    println!(
+        "{}",
+        if pausa {
+            "Fondo en pausa."
+        } else {
+            "Fondo en marcha."
+        }
+    );
+    Ok(())
 }
 
 fn motor(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {

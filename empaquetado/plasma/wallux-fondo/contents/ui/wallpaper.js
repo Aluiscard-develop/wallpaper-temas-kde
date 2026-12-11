@@ -3,6 +3,9 @@
 //  - Audio: wallux-render manda el espectro por un servidor local (crates/wallux-render/src/oyentes.rs);
 //    dónde está se lee de wallux-audio.json, en la carpeta que Web.qml deja en __walluxRuntime.
 //  - Música: Web.qml la saca de MPRIS (lo que muestra Plasma) y la pasa con __walluxMedio.
+//  - Propiedades: al cargar, la página recibe en wallpaperPropertyListener.applyUserProperties los
+//    valores de su project.json (los que trae por defecto), y applyGeneralProperties con los FPS.
+//    Pausa: setPaused, desde Web.qml con __walluxPausa.
 (function () {
     "use strict";
     if (window !== window.top || window.__walluxMedio)
@@ -118,6 +121,52 @@
         img.onerror = () => caratula("");
         img.src = url;
     }
+
+    // ----- Propiedades y pausa -----
+    function oyente(nombre, datos) {
+        const l = window.wallpaperPropertyListener;
+        if (l && typeof l[nombre] === "function") {
+            try { l[nombre](datos); } catch (e) { console.error(e); }
+        }
+    }
+
+    // Como Wallpaper Engine: { clave: { type, value } }; los colores, «r g b» de 0 a 1.
+    function propias(proyecto) {
+        const fuera = {};
+        const lista = (proyecto.general && proyecto.general.properties) || {};
+        for (const clave in lista) {
+            const p = lista[clave];
+            if (p && "value" in p)
+                fuera[clave] = { type: p.type, value: p.value };
+        }
+        return fuera;
+    }
+
+    let general = { fps: 30 };
+    window.addEventListener("load", () => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", new URL("project.json", location.href).href);
+        xhr.onload = () => {
+            let proyecto = null;
+            try { proyecto = JSON.parse(xhr.responseText); } catch (_) { /* sin project.json */ }
+            if (proyecto)
+                oyente("applyUserProperties", propias(proyecto));
+            oyente("applyGeneralProperties", general);
+        };
+        xhr.onerror = () => oyente("applyGeneralProperties", general);
+        xhr.send();
+    });
+
+    Object.defineProperty(window, "__walluxGeneral", {
+        value: function (datos) {
+            general = Object.assign(general, datos);
+            if (document.readyState === "complete")
+                oyente("applyGeneralProperties", general);
+        }
+    });
+    Object.defineProperty(window, "__walluxPausa", {
+        value: function (si) { oyente("setPaused", !!si); }
+    });
 
     Object.defineProperty(window, "__walluxMedio", {
         value: function (tipo, datos) {

@@ -4,6 +4,10 @@
 //
 // Al cambiar de fondo: se congela lo que se ve (Transicion.qml), se carga el nuevo debajo y, cuando
 // ya pinta (o pasados unos segundos), se destapa con la transición elegida en la configuración.
+//
+// Pausa («Pausado», wallux pausar): se saca una foto de lo que se ve, se deja encima y el fondo de
+// debajo se para (ni pinta ni suena). Con una ventana a pantalla completa en esta pantalla también
+// se para, sin foto: no se ve. Mientras está en pausa no se cambia de fondo; al seguir, sí.
 import QtQuick
 import org.kde.plasma.plasmoid
 
@@ -19,7 +23,7 @@ WallpaperItem {
     property bool arrancado: false
 
     function cambiar() {
-        if (pedida === mostrada)
+        if (pedida === mostrada || pausado)
             return;
         // Al arrancar Plasma, o con la transición apagada, el fondo aparece sin más.
         if (!arrancado || !transicion.congelar()) {
@@ -62,6 +66,51 @@ WallpaperItem {
         color: "black"
     }
 
+    readonly property bool pausado: raiz.configuration.Pausado === true
+    // Ya hay foto encima: el fondo puede pararse.
+    property bool detenido: false
+    readonly property bool tapado: vigia.status === Loader.Ready && vigia.item.tapado
+    readonly property bool quieto: detenido || tapado
+
+    onPausadoChanged: {
+        if (pausado) {
+            quieta.sourceItem = caja;
+            quieta.scheduleUpdate();
+            quieta.visible = true;
+            seguir.stop();
+            parar.restart();
+        } else {
+            parar.stop();
+            detenido = false;
+            seguir.restart();
+            cambiar();
+        }
+    }
+
+    // Un cuadro para que la foto salga antes de pararlo.
+    Timer {
+        id: parar
+        interval: 100
+        onTriggered: raiz.detenido = true
+    }
+
+    // Al seguir, la foto se quita cuando el fondo ya vuelve a pintar.
+    Timer {
+        id: seguir
+        interval: 400
+        onTriggered: {
+            quieta.visible = false;
+            quieta.sourceItem = null;
+        }
+    }
+
+    Loader {
+        id: vigia
+        source: "Tapado.qml"
+        onStatusChanged: if (status === Loader.Error)
+            console.warn("wallux: sin pausa a pantalla completa (falta org.kde.taskmanager)")
+    }
+
     // Extendido por todas las pantallas («SpanScreens»): vídeo y web ocupan el rectángulo que las
     // abarca a todas y aquí se ve solo el trozo de esta. Las escenas las reparte wallux-render.
     readonly property bool extendido: raiz.configuration.SpanScreens === true
@@ -96,6 +145,7 @@ WallpaperItem {
             onLoaded: {
                 item.archivo = Qt.binding(() => raiz.archivo);
                 item.configuracion = Qt.binding(() => raiz.configuration);
+                item.quieto = Qt.binding(() => raiz.quieto);
             }
             onStatusChanged: if (status === Loader.Error)
                 console.warn("wallux: no se pudo cargar", source, "(¿falta un módulo de Qt?)")
@@ -111,6 +161,13 @@ WallpaperItem {
                 transicion.empezar();
             }
         }
+    }
+
+    ShaderEffectSource {
+        id: quieta
+        anchors.fill: parent
+        live: false
+        visible: false
     }
 
     Transicion {

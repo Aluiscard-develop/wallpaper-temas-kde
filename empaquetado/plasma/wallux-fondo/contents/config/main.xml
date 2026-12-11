@@ -14,6 +14,8 @@
     <entry name="MuteAudio" type="Bool"><default>true</default></entry>
     <entry name="Volume" type="Int"><default>100</default></entry>
     <entry name="SpanScreens" type="Bool"><default>false</default></entry>
+    <!-- Fondo quieto (wallux pausar): ni se anima ni suena. -->
+    <entry name="Pausado" type="Bool"><default>false</default></entry>
     <!-- Nodo de PipeWire por el que wallux-render manda la escena de esta pantalla. -->
     <entry name="NodeId" type="Int"><default>0</default></entry>
     <!-- Transición al cambiar de fondo (ui/Transicion.qml): azar, ninguna, fundido, prisma, polvo,

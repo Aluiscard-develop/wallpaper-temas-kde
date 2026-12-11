@@ -1,6 +1,8 @@
 [Unit]
 Description=Renderizador de Wallux: pinta las escenas de Wallpaper Engine con Vulkan
 PartOf=graphical-session.target
+# Si PipeWire se reinicia, este también: su conexión a PipeWire no sobrevive.
+PartOf=pipewire.service
 After=plasma-plasmashell.service pipewire.service
 
 [Service]

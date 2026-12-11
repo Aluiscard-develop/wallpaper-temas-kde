@@ -15,6 +15,19 @@ Item {
     id: raiz
     property string archivo
     property var configuracion
+    // En pausa o tapado por una ventana a pantalla completa: la página se congela (sin JavaScript,
+    // sin pintar, sin sonido). Chromium no congela una página visible: se oculta antes.
+    property bool quieto: false
+    onQuietoChanged: {
+        pagina.runJavaScript("window.__walluxPausa&&__walluxPausa(" + quieto + ")");
+        if (quieto) {
+            pagina.visible = false;
+            pagina.lifecycleState = WebEngineView.LifecycleState.Frozen;
+        } else {
+            pagina.lifecycleState = WebEngineView.LifecycleState.Active;
+            pagina.visible = true;
+        }
+    }
 
     // La página nueva ya cargó (para la transición de main.qml).
     signal listo()
@@ -56,8 +69,12 @@ Item {
         onLoadingChanged: function (carga) {
             if (carga.status !== WebEngineView.LoadStartedStatus)
                 avisar.restart();
-            if (carga.status === WebEngineView.LoadSucceededStatus && musica.item)
-                musica.item.todo();
+            if (carga.status === WebEngineView.LoadSucceededStatus) {
+                pagina.runJavaScript("window.__walluxGeneral&&__walluxGeneral({fps:"
+                    + (raiz.configuracion ? raiz.configuracion.Fps : 30) + "})");
+                if (musica.item)
+                    musica.item.todo();
+            }
         }
         // Un clic en un enlace no puede llevarse el fondo a otra página.
         onNavigationRequested: function (peticion) {
@@ -110,7 +127,7 @@ Item {
         id: capa
         parent: raiz.Window.window ? raiz.Window.window.contentItem : raiz
         anchors.fill: parent
-        visible: raiz.visible
+        visible: raiz.visible && !raiz.quieto
         z: 100000
 
         property point ultimo

@@ -121,6 +121,9 @@ pub struct AjustesPantalla {
     pub volumen: u32,
     /// Un mismo fondo a lo ancho de todas las pantallas (`SpanScreens`).
     pub extender: bool,
+    /// Fondo quieto: no se anima ni suena (`Pausado`).
+    #[serde(default)]
+    pub pausa: bool,
 }
 
 impl Default for AjustesPantalla {
@@ -132,6 +135,7 @@ impl Default for AjustesPantalla {
             silencio: true,
             volumen: 100,
             extender: false,
+            pausa: false,
         }
     }
 }
@@ -152,6 +156,8 @@ pub struct CambioPantalla {
     pub volumen: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extender: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pausa: Option<bool>,
 }
 
 impl CambioPantalla {
@@ -185,6 +191,7 @@ impl CambioPantalla {
             silencio: self.silencio.unwrap_or(actuales.silencio),
             volumen: self.volumen.unwrap_or(actuales.volumen),
             extender: self.extender.unwrap_or(actuales.extender),
+            pausa: self.pausa.unwrap_or(actuales.pausa),
         }
     }
 }

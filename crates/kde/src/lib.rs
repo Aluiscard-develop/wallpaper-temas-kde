@@ -225,6 +225,7 @@ pub fn script_leer() -> String {
          modo:Number(d.readConfig(\"DisplayMode\",0)),fps:Number(d.readConfig(\"Fps\",15)),\
          silencio:String(d.readConfig(\"MuteAudio\",true)),volumen:Number(d.readConfig(\"Volume\",100)),\
          extender:String(d.readConfig(\"SpanScreens\",false)),\
+         pausa:String(d.readConfig(\"Pausado\",false)),\
          tam:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).width,screenGeometry(d.screen).height]:null,\
          pos:(d.screen>=0&&d.screen<screenCount)?[screenGeometry(d.screen).x,screenGeometry(d.screen).y]:null}})}});\
          print(JSON.stringify(r));"
@@ -266,6 +267,7 @@ fn ajustes_de(d: &Value) -> Option<AjustesPantalla> {
         silencio: si("silencio")?,
         volumen: numero("volumen")?.max(0.0) as u32,
         extender: si("extender")?,
+        pausa: si("pausa").unwrap_or(false),
     })
 }
 
@@ -277,6 +279,7 @@ pub fn claves_de_ajustes(a: &AjustesPantalla) -> Value {
         "MuteAudio": a.silencio,
         "Volume": a.volumen,
         "SpanScreens": a.extender,
+        "Pausado": a.pausa,
     })
 }
 
@@ -757,7 +760,7 @@ mod pruebas {
         );
         assert!(
             scripts[0].contains(
-                r#""DisplayMode":1,"Fps":60,"MuteAudio":false,"SpanScreens":false,"Volume":40"#
+                r#""DisplayMode":1,"Fps":60,"MuteAudio":false,"Pausado":false,"SpanScreens":false,"Volume":40"#
             ),
             "solo cambia lo pedido: {}",
             scripts[0]
