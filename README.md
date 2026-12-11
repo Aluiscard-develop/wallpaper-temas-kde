@@ -20,7 +20,8 @@ pinta con su propio renderizador (Vulkan) y los gestiona, sin instalar ningún o
   «Pantallas» o con `wallux atajo Meta+F9`): ← → para elegir, ↑ ↓ para cambiar de
   lista, Enter lo pone en la pantalla donde estás, Mayús+Enter en todas, Esc cierra. M cambia
   de modo (carrusel, rejilla, profundidad, abanico, rueda, panal y pila), A la animación con que
-  llegan las tarjetas y Mayús+A la de al poner el fondo (las dos, al azar si no eliges). La
+  llegan las tarjetas (al azar si no eliges) y Mayús+A una
+  animación propia al poner el fondo (por defecto ninguna: se ve solo la transición del escritorio). La
   tarjeta elegida muestra unos segundos de su vídeo (o su GIF animado) al quedarte en ella. `/` busca (título o etiqueta; `-palabra` excluye), Tab filtra por
   tipo, Alt+← → cambia el orden, R salta a uno al azar, F marca favorito, Mayús+F muestra solo
   favoritos, Espacio da la vuelta a la tarjeta para ver sus datos y T pone los colores del fondo

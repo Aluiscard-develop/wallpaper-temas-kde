@@ -131,11 +131,14 @@ impl Entrada {
     }
 }
 
-/// Animación al poner el fondo elegido, antes de cerrar el selector.
+/// Animación al poner el fondo elegido, antes de cerrar el selector. Por defecto ninguna: el
+/// selector se cierra enseguida y se ve solo la transición del escritorio (motor Wallux), para no
+/// encadenar dos animaciones.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AlPoner {
     #[default]
+    Ninguna,
     Azar,
     /// La tarjeta crece hasta llenar la pantalla.
     Expandir,
@@ -150,7 +153,8 @@ pub enum AlPoner {
 }
 
 impl AlPoner {
-    pub const TODAS: [AlPoner; 6] = [
+    pub const TODAS: [AlPoner; 7] = [
+        AlPoner::Ninguna,
         AlPoner::Azar,
         AlPoner::Expandir,
         AlPoner::Destello,
@@ -161,6 +165,7 @@ impl AlPoner {
 
     pub fn nombre(self) -> &'static str {
         match self {
+            AlPoner::Ninguna => "ninguna (solo la del escritorio)",
             AlPoner::Azar => "al azar",
             AlPoner::Expandir => "expandir",
             AlPoner::Destello => "destello",
@@ -175,9 +180,10 @@ impl AlPoner {
         mover_en(&Self::TODAS, self, paso)
     }
 
-    /// Como [`Entrada::elegir`]: número de 0 a 4 en el orden de `TODAS` sin `Azar`.
-    pub fn elegir(self, semilla: u64) -> usize {
-        elegir_estilo(&Self::TODAS, self, None, semilla)
+    /// `None` si no hay animación; si no, como [`Entrada::elegir`]: número de 0 a 4 en el orden
+    /// de `TODAS` sin `Ninguna` ni `Azar`.
+    pub fn elegir(self, semilla: u64) -> Option<usize> {
+        (self != AlPoner::Ninguna).then(|| elegir_estilo(&Self::TODAS[1..], self, None, semilla))
     }
 }
 
@@ -479,11 +485,12 @@ mod pruebas {
     fn elige_animaciones_fijas_o_al_azar_sin_repetir() {
         assert_eq!(Entrada::Subir.elegir(Some(0), 3), 0);
         assert_eq!(Entrada::Acercar.elegir(None, 3), 5);
-        assert_eq!(AlPoner::Persiana.elegir(9), 4);
+        assert_eq!(AlPoner::Persiana.elegir(9), Some(4));
+        assert_eq!(AlPoner::Ninguna.elegir(9), None);
         for semilla in 0..40 {
             let e = Entrada::Azar.elegir(Some(2), semilla);
             assert!(e < 6 && e != 2, "semilla {semilla}: {e}");
-            assert!(AlPoner::Azar.elegir(semilla) < 5);
+            assert!(AlPoner::Azar.elegir(semilla).is_some_and(|e| e < 5));
         }
     }
 
@@ -492,7 +499,7 @@ mod pruebas {
         let p: Preferencias = toml::from_str("modo = \"rejilla\"\norden = \"nombre\"\n").unwrap();
         assert_eq!(p.modo, Modo::Rejilla);
         assert_eq!(p.entrada, Entrada::Azar);
-        assert_eq!(p.al_poner, AlPoner::Azar);
+        assert_eq!(p.al_poner, AlPoner::Ninguna);
         let p: Preferencias = toml::from_str("modo = \"panal\"\nentrada = \"espiral\"").unwrap();
         assert_eq!((p.modo, p.entrada), (Modo::Panal, Entrada::Espiral));
     }
@@ -514,7 +521,7 @@ mod pruebas {
         assert_eq!(Modo::Pila.indice(), 6);
         assert!(Modo::Panal.es_cuadricula() && !Modo::Rueda.es_cuadricula());
         assert_eq!(Entrada::Acercar.mover(1), Entrada::Azar);
-        assert_eq!(AlPoner::Azar.mover(-1), AlPoner::Persiana);
+        assert_eq!(AlPoner::Ninguna.mover(-1), AlPoner::Persiana);
         assert_eq!(Orden::Lista.mover(-1), Orden::Recientes);
         assert_eq!(Orden::Recientes.mover(1), Orden::Lista);
         assert_eq!(mover_tipo(None, 1), Some(Tipo::Scene));
