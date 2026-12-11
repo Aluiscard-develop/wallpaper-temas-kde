@@ -20,10 +20,26 @@ use wallux::cliente;
 
 use crate::idioma::{self, tr, trf};
 use crate::interfaz::{Carta, Selector};
+use crate::miniaturas::Forma;
+use crate::vivo::{self, Vivo};
 use crate::{Fabrica, atender_local, miniaturas, plasma};
 
 /// Tarjetas a cada lado del centro que tienen imagen cargada en el carrusel (el .slint muestra 8).
 const ALCANCE: usize = 9;
+/// Tiempo quieto en una tarjeta antes de que empiece su vista previa animada.
+const ESPERA_VIVO: std::time::Duration = std::time::Duration::from_millis(350);
+/// Lo que dura la animación al poner un fondo (`salida` en el .slint) antes de cerrar.
+const DURA_PONER: std::time::Duration = std::time::Duration::from_millis(720);
+
+/// Forma de las tarjetas de cada modo.
+fn forma(modo: Modo) -> Forma {
+    match modo {
+        Modo::Carrusel => Forma::Inclinada,
+        Modo::Rejilla => Forma::Cuadrada,
+        Modo::Panal => Forma::Hexagono,
+        Modo::Profundidad | Modo::Abanico | Modo::Rueda | Modo::Pila => Forma::Plana,
+    }
+}
 
 /// Fecha de instalación de un fondo, para el orden «recién instalados».
 fn instalado(fondo: &Fondo) -> Option<std::time::SystemTime> {
@@ -60,11 +76,11 @@ struct Grande {
     carta: Image,
 }
 
-/// Imagen de tarjeta que falta en caché, para el modo en que se pidió.
+/// Imagen de tarjeta que falta en caché, en la forma del modo en que se pidió.
 struct Pedido {
     id: String,
     previa: PathBuf,
-    modo: Modo,
+    forma: Forma,
 }
 
 struct Estado {
@@ -91,6 +107,14 @@ struct Estado {
     pedidas: HashSet<String>,
     generador: Option<mpsc::Sender<Pedido>>,
     grandes: HashMap<String, Grande>,
+    /// Animación de entrada de la última vez (para que «al azar» no la repita).
+    entrada: Option<usize>,
+    /// Vista previa animada de la elegida, si hay; la espera antes de arrancarla, y un número
+    /// que cambia con cada tarjeta para tirar los cuadros que llegan tarde.
+    vivo: Option<Vivo>,
+    espera: slint::Timer,
+    turno: u64,
+    ui: slint::Weak<Selector>,
 }
 
 thread_local! {
@@ -101,12 +125,12 @@ fn con_estado<R>(f: impl FnOnce(&mut Estado) -> R) -> Option<R> {
     SELECTOR.with(|e| e.borrow_mut().as_mut().map(f))
 }
 
+fn buffer(rgba: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
+    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height())
+}
+
 fn imagen(rgba: &RgbaImage) -> Image {
-    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-        rgba.as_raw(),
-        rgba.width(),
-        rgba.height(),
-    ))
+    Image::from_rgba8(buffer(rgba))
 }
 
 /// Vista previa del centro (primer fotograma): entera para el fondo y en tarjeta inclinada.
@@ -153,7 +177,7 @@ impl Estado {
         let cartas: Vec<Carta> = self.ids().iter().filter_map(|id| self.carta(id)).collect();
         self.cartas.set_vec(cartas);
         ui.set_lista(self.listas[self.lista].nombre.as_str().into());
-        ui.set_rejilla(self.modo() == Modo::Rejilla);
+        ui.set_modo(i32::try_from(self.modo().indice()).unwrap_or(0));
         let tipo = tr(self.vista.tipo.map_or("todos", |t| t.nombre()));
         let favoritos = if self.vista.solo_favoritos {
             tr("  ·  ★ solo favoritos")
@@ -249,13 +273,12 @@ impl Estado {
     /// Cuántas tarjetas a cada lado se cargan: en la rejilla, las de las filas a la vista y una
     /// fila más por arriba y por abajo.
     fn medir(&mut self, ui: &Selector) {
-        self.alcance = match self.modo() {
-            Modo::Carrusel => ALCANCE,
-            Modo::Rejilla => {
-                let columnas = usize::try_from(ui.get_columnas().max(1)).unwrap_or(1);
-                let filas = usize::try_from(ui.get_filas().max(1)).unwrap_or(1);
-                columnas * (filas + 1)
-            }
+        self.alcance = if self.modo().es_cuadricula() {
+            let columnas = usize::try_from(ui.get_columnas().max(1)).unwrap_or(1);
+            let filas = usize::try_from(ui.get_filas().max(1)).unwrap_or(1);
+            columnas * (filas + 1)
+        } else {
+            ALCANCE
         };
     }
 
@@ -281,11 +304,8 @@ impl Estado {
             }
         }
 
-        let cache = match self.modo() {
-            Modo::Carrusel => miniaturas::cache_inclinadas(&self.rutas.miniaturas()),
-            Modo::Rejilla => self.rutas.miniaturas(),
-        };
-        let modo = self.modo();
+        let forma = forma(self.modo());
+        let cache = forma.cache(&self.rutas.miniaturas());
         for (fila, id) in (desde..).zip(cercanas) {
             if self.imagenes.contains_key(&id) {
                 continue;
@@ -298,7 +318,7 @@ impl Estado {
             } else if let Some(generador) = &self.generador
                 && self.pedidas.insert(id.clone())
             {
-                let _ = generador.send(Pedido { id, previa, modo });
+                let _ = generador.send(Pedido { id, previa, forma });
             }
         }
 
@@ -332,6 +352,78 @@ impl Estado {
         self.medir(ui);
         self.precargar();
         self.pintar_actual(ui);
+        self.preparar_vivo(ui);
+    }
+
+    /// La ventana ya tiene su tamaño (o cambió): en la rejilla y el panal caben otras tantas.
+    fn remedir(&mut self, ui: &Selector) {
+        self.medir(ui);
+        self.precargar();
+    }
+
+    /// Para la vista previa animada de la anterior y, si la elegida se queda un rato, arranca la
+    /// suya.
+    fn preparar_vivo(&mut self, ui: &Selector) {
+        self.vivo = None;
+        self.turno += 1;
+        ui.set_hay_vivo(false);
+        self.espera.stop();
+        let Some(fuente) = self
+            .ids()
+            .get(self.actual)
+            .and_then(|id| self.biblioteca.por_id(id))
+            .and_then(vivo::Fuente::de)
+        else {
+            return;
+        };
+        if !self.miniaturas() {
+            return;
+        }
+        let turno = self.turno;
+        self.espera
+            .start(slint::TimerMode::SingleShot, ESPERA_VIVO, move || {
+                con_estado(|e| e.arrancar_vivo(fuente.clone(), turno));
+            });
+    }
+
+    /// Con las miniaturas apagadas (pruebas) tampoco hay vista previa animada.
+    fn miniaturas(&self) -> bool {
+        self.generador.is_some()
+    }
+
+    fn arrancar_vivo(&mut self, fuente: vivo::Fuente, turno: u64) {
+        if turno != self.turno {
+            return;
+        }
+        let inclinar = self.modo() == Modo::Carrusel;
+        let debil = self.ui.clone();
+        // Si la interfaz no ha pintado el cuadro anterior se salta este, en vez de acumularlos.
+        let en_camino = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.vivo = vivo::arrancar(fuente, move |cuadro| {
+            use std::sync::atomic::Ordering;
+            if en_camino.swap(true, Ordering::AcqRel) {
+                return true;
+            }
+            let carta = inclinar.then(|| {
+                let mut c = cuadro.clone();
+                miniaturas::recortar_inclinada(&mut c);
+                buffer(&c)
+            });
+            let plano = buffer(&cuadro);
+            let listo = en_camino.clone();
+            let debil = debil.clone();
+            slint::invoke_from_event_loop(move || {
+                listo.store(false, Ordering::Release);
+                let vigente = con_estado(|e| e.turno == turno).unwrap_or(false);
+                if let (true, Some(ui)) = (vigente, debil.upgrade()) {
+                    let plano = Image::from_rgba8(plano);
+                    ui.set_vivo_carta(carta.map_or_else(|| plano.clone(), Image::from_rgba8));
+                    ui.set_vivo(plano);
+                    ui.set_hay_vivo(true);
+                }
+            })
+            .is_ok()
+        });
     }
 
     /// Vuelve a calcular qué fondos se ven, quedándose en el elegido si sigue a la vista.
@@ -351,6 +443,40 @@ impl Estado {
         self.medir(ui);
         self.precargar();
         self.pintar_actual(ui);
+        self.preparar_vivo(ui);
+    }
+
+    /// Repite la animación de entrada de las tarjetas con el estilo que toque.
+    fn entrar(&mut self, ui: &Selector) {
+        let estilo = self.preferencias.entrada.elegir(self.entrada, semilla());
+        self.entrada = Some(estilo);
+        ui.set_estilo_entrada(i32::try_from(estilo).unwrap_or(0));
+        ui.invoke_entrar();
+    }
+
+    fn cambiar_entrada(&mut self, ui: &Selector, paso: i32) {
+        self.preferencias.entrada = self.preferencias.entrada.mover(paso);
+        self.guardar_preferencias(ui);
+        ui.set_mensaje(
+            trf(
+                "Animación al abrir: {}",
+                &[&tr(self.preferencias.entrada.nombre())],
+            )
+            .into(),
+        );
+        self.entrar(ui);
+    }
+
+    fn cambiar_al_poner(&mut self, ui: &Selector, paso: i32) {
+        self.preferencias.al_poner = self.preferencias.al_poner.mover(paso);
+        self.guardar_preferencias(ui);
+        ui.set_mensaje(
+            trf(
+                "Animación al poner: {}",
+                &[&tr(self.preferencias.al_poner.nombre())],
+            )
+            .into(),
+        );
     }
 
     fn cambiar_lista(&mut self, ui: &Selector, paso: i32) {
@@ -359,6 +485,7 @@ impl Estado {
         self.lista = usize::try_from(i).unwrap_or(0);
         self.visibles.clear();
         self.recalcular(ui);
+        self.entrar(ui);
     }
 
     fn azar(&mut self, ui: &Selector) {
@@ -403,10 +530,11 @@ impl Estado {
     fn cambiar_modo(&mut self, ui: &Selector, paso: i32) {
         self.preferencias.modo = self.modo().mover(paso);
         self.guardar_preferencias(ui);
-        // Las imágenes cargadas son del otro modo.
+        // Las imágenes cargadas son de otra forma.
         self.imagenes.clear();
         self.pedidas.clear();
         self.recalcular(ui);
+        self.entrar(ui);
     }
 
     fn voltear(&mut self, ui: &Selector) {
@@ -469,11 +597,8 @@ fn generador(cache: PathBuf) -> Option<mpsc::Sender<Pedido>> {
     std::thread::Builder::new()
         .name("miniaturas".into())
         .spawn(move || {
-            for Pedido { id, previa, modo } in recibir {
-                let generada = match modo {
-                    Modo::Carrusel => miniaturas::inclinada(&cache, &id, &previa),
-                    Modo::Rejilla => miniaturas::miniatura(&cache, &id, &previa),
-                };
+            for Pedido { id, previa, forma } in recibir {
+                let generada = miniaturas::con_forma(&cache, forma, &id, &previa);
                 let Some(rgba) = generada else {
                     continue;
                 };
@@ -486,7 +611,7 @@ fn generador(cache: PathBuf) -> Option<mpsc::Sender<Pedido>> {
                     con_estado(|e| {
                         e.pedidas.remove(&id);
                         // Si entretanto se cambió de modo, la imagen ya no sirve.
-                        if e.modo() == modo
+                        if self::forma(e.modo()) == forma
                             && let Some(fila) = e.cerca(&id)
                         {
                             e.poner_imagen(fila, id, Image::from_rgba8(buffer));
@@ -583,12 +708,19 @@ pub fn montar_selector(opciones: OpcionesSelector) -> Result<Selector, slint::Pl
             None
         },
         grandes: HashMap::new(),
+        entrada: None,
+        vivo: None,
+        espera: slint::Timer::default(),
+        turno: 0,
+        ui: ui.as_weak(),
     };
     ui.set_cartas(ModelRc::from(estado.cartas.clone()));
     estado.pintar_lista(&ui);
     estado.medir(&ui);
     estado.precargar();
     estado.pintar_actual(&ui);
+    estado.entrar(&ui);
+    estado.preparar_vivo(&ui);
     SELECTOR.with(|s| *s.borrow_mut() = Some(estado));
 
     conectar(&ui);
@@ -616,9 +748,22 @@ fn conectar(ui: &Selector) {
         };
         match con_estado(|e| e.poner(todas)) {
             Some(Ok(())) => {
-                con_estado(Estado::anotar_puesto);
-                let _ = ui.hide();
-                let _ = slint::quit_event_loop();
+                let estilo = con_estado(|e| {
+                    e.anotar_puesto();
+                    e.preferencias.al_poner.elegir(semilla())
+                })
+                .unwrap_or(0);
+                // La animación y luego se cierra; la vista previa animada sigue mientras tanto.
+                ui.set_estilo_poner(i32::try_from(estilo).unwrap_or(0));
+                ui.invoke_animar_poner();
+                let debil = ui.as_weak();
+                slint::Timer::single_shot(DURA_PONER, move || {
+                    if let Some(ui) = debil.upgrade() {
+                        let _ = ui.hide();
+                    }
+                    con_estado(|e| e.vivo = None);
+                    let _ = slint::quit_event_loop();
+                });
             }
             Some(Err(error)) => ui.set_mensaje(error.to_string().into()),
             None => {}
@@ -663,6 +808,9 @@ fn conectar_vista(ui: &Selector) {
     unir!(ui, on_cambiar_orden, cambiar_orden, i32);
     unir!(ui, on_cambiar_modo, cambiar_modo, i32);
     unir!(ui, on_tema, tema, bool);
+    unir!(ui, on_medir, remedir);
+    unir!(ui, on_cambiar_entrada, cambiar_entrada, i32);
+    unir!(ui, on_cambiar_al_poner, cambiar_al_poner, i32);
     let debil = ui.as_weak();
     ui.on_buscar(move |texto| {
         if let Some(ui) = debil.upgrade() {

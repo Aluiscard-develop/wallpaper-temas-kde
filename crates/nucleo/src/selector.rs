@@ -23,22 +23,182 @@ pub enum Modo {
     Carrusel,
     /// Varias filas de miniaturas.
     Rejilla,
+    /// Una fila que se aleja hacia los lados: las de lejos, más chicas y detrás.
+    Profundidad,
+    /// Como una mano de cartas, giradas alrededor de un punto bajo la pantalla.
+    Abanico,
+    /// Un anillo que gira: las de atrás, chicas y oscuras.
+    Rueda,
+    /// Panal de hexágonos.
+    Panal,
+    /// Un mazo: las siguientes apiladas detrás, las anteriores se van.
+    Pila,
 }
 
 impl Modo {
-    pub const TODOS: [Modo; 2] = [Modo::Carrusel, Modo::Rejilla];
+    pub const TODOS: [Modo; 7] = [
+        Modo::Carrusel,
+        Modo::Rejilla,
+        Modo::Profundidad,
+        Modo::Abanico,
+        Modo::Rueda,
+        Modo::Panal,
+        Modo::Pila,
+    ];
 
     pub fn nombre(self) -> &'static str {
         match self {
             Modo::Carrusel => "Carrusel",
             Modo::Rejilla => "Rejilla",
+            Modo::Profundidad => "Profundidad",
+            Modo::Abanico => "Abanico",
+            Modo::Rueda => "Rueda",
+            Modo::Panal => "Panal",
+            Modo::Pila => "Pila",
         }
+    }
+
+    /// Filas y columnas: ↑ ↓ mueven una fila en vez de cambiar de lista.
+    pub fn es_cuadricula(self) -> bool {
+        matches!(self, Modo::Rejilla | Modo::Panal)
+    }
+
+    /// Posición en `TODOS`, que es el número que usa la interfaz.
+    pub fn indice(self) -> usize {
+        Self::TODOS.iter().position(|&m| m == self).unwrap_or(0)
     }
 
     /// El siguiente (`paso` > 0) o el anterior, dando la vuelta.
     #[must_use]
     pub fn mover(self, paso: i32) -> Self {
         mover_en(&Self::TODOS, self, paso)
+    }
+}
+
+/// Cómo llegan las tarjetas al abrir el selector, cambiar de modo o de lista.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Entrada {
+    /// Una distinta cada vez.
+    #[default]
+    Azar,
+    /// Suben un poco desde abajo.
+    Subir,
+    /// Caen desde arriba una tras otra.
+    Cascada,
+    /// Salen de un mazo en el centro, giradas, y se reparten.
+    Barajar,
+    /// Salen girando del centro en espiral.
+    Espiral,
+    /// Se reparten desde abajo como una mano de cartas.
+    Repartir,
+    /// Llegan desde delante, grandes y transparentes.
+    Acercar,
+}
+
+impl Entrada {
+    pub const TODAS: [Entrada; 7] = [
+        Entrada::Azar,
+        Entrada::Subir,
+        Entrada::Cascada,
+        Entrada::Barajar,
+        Entrada::Espiral,
+        Entrada::Repartir,
+        Entrada::Acercar,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Entrada::Azar => "al azar",
+            Entrada::Subir => "subir",
+            Entrada::Cascada => "cascada",
+            Entrada::Barajar => "barajar",
+            Entrada::Espiral => "espiral",
+            Entrada::Repartir => "repartir",
+            Entrada::Acercar => "acercar",
+        }
+    }
+
+    #[must_use]
+    pub fn mover(self, paso: i32) -> Self {
+        mover_en(&Self::TODAS, self, paso)
+    }
+
+    /// La animación que toca ahora (`Azar` elige una distinta de `anterior`); número de 0 a 5
+    /// para la interfaz, en el orden de `TODAS` sin `Azar`.
+    pub fn elegir(self, anterior: Option<usize>, semilla: u64) -> usize {
+        elegir_estilo(&Self::TODAS, self, anterior, semilla)
+    }
+}
+
+/// Animación al poner el fondo elegido, antes de cerrar el selector.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlPoner {
+    #[default]
+    Azar,
+    /// La tarjeta crece hasta llenar la pantalla.
+    Expandir,
+    /// Un destello blanco y el fondo debajo.
+    Destello,
+    /// Dos mitades que se cierran desde los lados.
+    Cortina,
+    /// Un círculo que se abre desde el centro.
+    Circulo,
+    /// Tiras horizontales que se abren una tras otra.
+    Persiana,
+}
+
+impl AlPoner {
+    pub const TODAS: [AlPoner; 6] = [
+        AlPoner::Azar,
+        AlPoner::Expandir,
+        AlPoner::Destello,
+        AlPoner::Cortina,
+        AlPoner::Circulo,
+        AlPoner::Persiana,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            AlPoner::Azar => "al azar",
+            AlPoner::Expandir => "expandir",
+            AlPoner::Destello => "destello",
+            AlPoner::Cortina => "cortina",
+            AlPoner::Circulo => "círculo",
+            AlPoner::Persiana => "persiana",
+        }
+    }
+
+    #[must_use]
+    pub fn mover(self, paso: i32) -> Self {
+        mover_en(&Self::TODAS, self, paso)
+    }
+
+    /// Como [`Entrada::elegir`]: número de 0 a 4 en el orden de `TODAS` sin `Azar`.
+    pub fn elegir(self, semilla: u64) -> usize {
+        elegir_estilo(&Self::TODAS, self, None, semilla)
+    }
+}
+
+/// El estilo fijo (su posición sin contar el primero, que es «al azar») o uno al azar distinto de
+/// `anterior`.
+fn elegir_estilo<T: Copy + PartialEq>(
+    todos: &[T],
+    elegido: T,
+    anterior: Option<usize>,
+    semilla: u64,
+) -> usize {
+    let n = todos.len() - 1;
+    match todos.iter().position(|&t| t == elegido) {
+        Some(i) if i > 0 => i - 1,
+        _ => match anterior {
+            Some(a) if a < n && n > 1 => {
+                let salto = usize::try_from(semilla % (n as u64 - 1)).unwrap_or(0);
+                (a + 1 + salto) % n
+            }
+            _ => usize::try_from(semilla % n as u64).unwrap_or(0),
+        },
     }
 }
 
@@ -106,6 +266,10 @@ pub struct Preferencias {
     /// El más reciente primero, sin repetidos.
     #[serde(default)]
     pub recientes: Vec<String>,
+    #[serde(default)]
+    pub entrada: Entrada,
+    #[serde(default)]
+    pub al_poner: AlPoner,
 }
 
 impl Preferencias {
@@ -312,6 +476,28 @@ mod pruebas {
     }
 
     #[test]
+    fn elige_animaciones_fijas_o_al_azar_sin_repetir() {
+        assert_eq!(Entrada::Subir.elegir(Some(0), 3), 0);
+        assert_eq!(Entrada::Acercar.elegir(None, 3), 5);
+        assert_eq!(AlPoner::Persiana.elegir(9), 4);
+        for semilla in 0..40 {
+            let e = Entrada::Azar.elegir(Some(2), semilla);
+            assert!(e < 6 && e != 2, "semilla {semilla}: {e}");
+            assert!(AlPoner::Azar.elegir(semilla) < 5);
+        }
+    }
+
+    #[test]
+    fn lee_preferencias_viejas_sin_animaciones() {
+        let p: Preferencias = toml::from_str("modo = \"rejilla\"\norden = \"nombre\"\n").unwrap();
+        assert_eq!(p.modo, Modo::Rejilla);
+        assert_eq!(p.entrada, Entrada::Azar);
+        assert_eq!(p.al_poner, AlPoner::Azar);
+        let p: Preferencias = toml::from_str("modo = \"panal\"\nentrada = \"espiral\"").unwrap();
+        assert_eq!((p.modo, p.entrada), (Modo::Panal, Entrada::Espiral));
+    }
+
+    #[test]
     fn recientes_con_tope() {
         let mut p = Preferencias::default();
         for i in 0..=MAX_RECIENTES {
@@ -324,7 +510,11 @@ mod pruebas {
     #[test]
     fn recorre_modos_ordenes_y_tipos() {
         assert_eq!(Modo::Carrusel.mover(1), Modo::Rejilla);
-        assert_eq!(Modo::Carrusel.mover(-1), Modo::Rejilla);
+        assert_eq!(Modo::Carrusel.mover(-1), Modo::Pila);
+        assert_eq!(Modo::Pila.indice(), 6);
+        assert!(Modo::Panal.es_cuadricula() && !Modo::Rueda.es_cuadricula());
+        assert_eq!(Entrada::Acercar.mover(1), Entrada::Azar);
+        assert_eq!(AlPoner::Azar.mover(-1), AlPoner::Persiana);
         assert_eq!(Orden::Lista.mover(-1), Orden::Recientes);
         assert_eq!(Orden::Recientes.mover(1), Orden::Lista);
         assert_eq!(mover_tipo(None, 1), Some(Tipo::Scene));

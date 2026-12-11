@@ -5,6 +5,7 @@ pub mod idioma;
 mod miniaturas;
 mod selector;
 pub mod tema;
+mod vivo;
 
 pub use selector::{OpcionesSelector, montar_selector};
 

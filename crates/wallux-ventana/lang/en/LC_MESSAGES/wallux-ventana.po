@@ -187,8 +187,8 @@ msgstr "No wallpapers match these filters"
 msgid "Escribe título o etiqueta; -palabra excluye   ·   Enter: listo   ·   Esc: borrar"
 msgstr "Type a title or tag; -word excludes   ·   Enter: done   ·   Esc: clear"
 
-msgid "← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles   ·   M modo   ·   T colores (Mayús+T: claros)"
-msgstr "← → ↑ ↓ choose   ·   Ctrl+↑ ↓ list   ·   Enter: this screen   ·   Shift+Enter: all   ·   Esc: close\n/ search   ·   Tab type   ·   Alt+← → sort   ·   R random   ·   F favorite   ·   Shift+F favorites only   ·   Space details   ·   M mode   ·   T colors (Shift+T: light)"
+msgid "← → ↑ ↓ elegir   ·   Ctrl+↑ ↓ lista   ·   Enter: esta pantalla   ·   Mayús+Enter: todas   ·   Esc: cerrar\n/ buscar   ·   Tab tipo   ·   Alt+← → orden   ·   R azar   ·   F favorito   ·   Mayús+F solo favoritos   ·   Espacio detalles\nM modo   ·   A animación al abrir   ·   Mayús+A animación al poner   ·   T colores (Mayús+T: claros)"
+msgstr "← → ↑ ↓ choose   ·   Ctrl+↑ ↓ list   ·   Enter: this screen   ·   Shift+Enter: all   ·   Esc: close\n/ search   ·   Tab type   ·   Alt+← → sort   ·   R random   ·   F favorite   ·   Shift+F favorites only   ·   Space details\nM mode   ·   A opening animation   ·   Shift+A apply animation   ·   T colors (Shift+T: light)"
 
 msgid "Buscar:"
 msgstr "Search:"

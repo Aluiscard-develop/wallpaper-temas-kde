@@ -18,14 +18,68 @@ pub const CHICA: (u32, u32) = (206, 416);
 /// Tarjeta central del selector (16:9).
 pub const GRANDE: (u32, u32) = (860, 484);
 
+/// Tarjeta 16:9 sin recortar en forma: profundidad, abanico, rueda y pila.
+pub const PLANA: (u32, u32) = (384, 216);
+
+/// Forma de las tarjetas de cada modo del selector; cada una con su caché.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forma {
+    /// Cuadrada (`LADO`), la de la ventana y la rejilla.
+    Cuadrada,
+    /// Paralelogramo inclinado (`CHICA`), el carrusel.
+    Inclinada,
+    /// 16:9 (`PLANA`).
+    Plana,
+    /// Hexágono con una punta arriba (`LADO`), el panal.
+    Hexagono,
+}
+
+impl Forma {
+    /// Carpeta de la caché de esta forma, aparte para que la limpieza de una no borre otra.
+    pub fn cache(self, cache: &Path) -> PathBuf {
+        match self {
+            Forma::Cuadrada => cache.to_path_buf(),
+            Forma::Inclinada => cache_inclinadas(cache),
+            Forma::Plana => cache.join("planas"),
+            Forma::Hexagono => cache.join("hexagonos"),
+        }
+    }
+
+    fn hacer(self, imagen: &image::DynamicImage) -> RgbaImage {
+        match self {
+            Forma::Cuadrada => imagen
+                .resize_to_fill(LADO, LADO, FilterType::Triangle)
+                .to_rgba8(),
+            Forma::Inclinada => inclinar(imagen, CHICA),
+            Forma::Plana => imagen
+                .resize_to_fill(PLANA.0, PLANA.1, FilterType::Triangle)
+                .to_rgba8(),
+            Forma::Hexagono => {
+                let mut salida = imagen
+                    .resize_to_fill(LADO, LADO, FilterType::Triangle)
+                    .to_rgba8();
+                recortar_hexagono(&mut salida);
+                salida
+            }
+        }
+    }
+}
+
 /// Recorta la imagen al tamaño pedido y deja transparente lo que queda fuera del paralelogramo
 /// inclinado hacia la derecha, con el borde suavizado.
 pub fn inclinar(imagen: &image::DynamicImage, (ancho, alto): (u32, u32)) -> RgbaImage {
     let mut salida = imagen
         .resize_to_fill(ancho, alto, FilterType::Triangle)
         .to_rgba8();
+    recortar_inclinada(&mut salida);
+    salida
+}
+
+/// Deja transparente lo que queda fuera del paralelogramo inclinado (también para los cuadros de
+/// la vista previa animada).
+pub fn recortar_inclinada(salida: &mut RgbaImage) {
     #[allow(clippy::cast_precision_loss)] // tamaños de unos cientos de píxeles
-    let (w, h) = (ancho as f32, alto as f32);
+    let (w, h) = (salida.width() as f32, salida.height() as f32);
     let desplazamiento = INCLINACION * h;
     for (x, y, pixel) in salida.enumerate_pixels_mut() {
         #[allow(clippy::cast_precision_loss)]
@@ -34,11 +88,35 @@ pub fn inclinar(imagen: &image::DynamicImage, (ancho, alto): (u32, u32)) -> Rgba
         let derecha = w - desplazamiento * cy / h;
         let cobertura =
             (cx - izquierda + 0.5).clamp(0.0, 1.0) * (derecha - cx + 0.5).clamp(0.0, 1.0);
+        if cobertura < 1.0 {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0..=255
+            let alfa = (f32::from(pixel[3]) * cobertura).round() as u8;
+            pixel[3] = alfa;
+        }
+    }
+}
+
+/// Deja transparente lo que queda fuera del hexágono con una punta arriba que cabe en la imagen
+/// (de alto completo y ancho √3/2 del alto), con el borde suavizado.
+pub fn recortar_hexagono(salida: &mut RgbaImage) {
+    #[allow(clippy::cast_precision_loss)]
+    let (w, h) = (salida.width() as f32, salida.height() as f32);
+    let r = (h / 2.0).min(w / 3f32.sqrt());
+    let medio = 3f32.sqrt() / 2.0;
+    for (x, y, pixel) in salida.enumerate_pixels_mut() {
+        #[allow(clippy::cast_precision_loss)]
+        let (dx, dy) = (
+            (x as f32 + 0.5 - w / 2.0).abs(),
+            (y as f32 + 0.5 - h / 2.0).abs(),
+        );
+        // Distancia con signo al borde más cercano (positiva dentro).
+        let lado = r * medio - dx;
+        let inclinado = (r - dx / 3f32.sqrt() - dy) * medio;
+        let cobertura = (lado.min(inclinado) + 0.5).clamp(0.0, 1.0);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0..=255
         let alfa = (f32::from(pixel[3]) * cobertura).round() as u8;
         pixel[3] = alfa;
     }
-    salida
 }
 
 fn ruta_en_cache(cache: &Path, id: &str, vista_previa: &Path) -> PathBuf {
@@ -64,17 +142,12 @@ pub fn cache_inclinadas(cache: &Path) -> PathBuf {
 
 /// Devuelve la miniatura de un fondo, de la caché o generándola. `None` si no hay imagen usable.
 pub fn miniatura(cache: &Path, id: &str, vista_previa: &Path) -> Option<RgbaImage> {
-    generar(cache, id, vista_previa, |i| {
-        i.resize_to_fill(LADO, LADO, FilterType::Triangle)
-            .to_rgba8()
-    })
+    con_forma(cache, Forma::Cuadrada, id, vista_previa)
 }
 
-/// Tarjeta lateral inclinada del selector, de la caché (`cache_inclinadas`) o generándola.
-pub fn inclinada(cache: &Path, id: &str, vista_previa: &Path) -> Option<RgbaImage> {
-    generar(&cache_inclinadas(cache), id, vista_previa, |i| {
-        inclinar(i, CHICA)
-    })
+/// Tarjeta del selector en la forma pedida, de su caché (`Forma::cache`) o generándola.
+pub fn con_forma(cache: &Path, forma: Forma, id: &str, vista_previa: &Path) -> Option<RgbaImage> {
+    generar(&forma.cache(cache), id, vista_previa, |i| forma.hacer(i))
 }
 
 fn generar(
@@ -145,5 +218,24 @@ mod pruebas {
         // El borde izquierdo a media altura está en x = 0.2 * 50 / 2 = 5.
         assert_eq!(alfa(3, 25), 0);
         assert_eq!(alfa(7, 25), 255);
+    }
+
+    #[test]
+    fn el_hexagono_deja_las_esquinas_transparentes() {
+        let original = image::DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            50,
+            50,
+            image::Rgba([0, 255, 0, 255]),
+        ));
+        let t = Forma::Hexagono.hacer(&original);
+        let alfa = |x, y| t.get_pixel(x, y)[3];
+        assert_eq!(t.dimensions(), (LADO, LADO));
+        let c = LADO / 2;
+        assert_eq!(alfa(c, c), 255);
+        assert!(alfa(c, 1) > 0, "la punta de arriba queda dentro");
+        assert_eq!(alfa(2, 2), 0, "las esquinas quedan fuera");
+        assert_eq!(alfa(LADO - 3, LADO - 3), 0);
+        assert_eq!(alfa(4, c), 0, "los lados quedan un poco hacia dentro");
+        assert_eq!(Forma::Plana.hacer(&original).dimensions(), PLANA);
     }
 }

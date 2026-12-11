@@ -545,10 +545,35 @@ fn vista_del_selector(ui: &wallux_ventana::Selector, rutas: &Rutas) {
         "Biblioteca",
         "en la rejilla ↑ ↓ no cambian de lista"
     );
-    teclear(ui, "M");
+    // Profundidad, abanico, rueda, panal (con filas otra vez) y pila; de vuelta al carrusel.
+    for modo in 2..=6 {
+        teclear(ui, "m");
+        assert_eq!(ui.get_modo(), modo);
+        assert_eq!(ui.get_cuadricula(), modo == 5);
+        tecla(ui, Key::RightArrow);
+        tecla(ui, Key::LeftArrow);
+        assert_eq!(ui.get_actual(), 0);
+    }
+    teclear(ui, "m");
     assert!(!ui.get_rejilla());
+    teclear(ui, "m");
+    teclear(ui, "M");
+    assert_eq!(ui.get_modo(), 0);
     let guardadas = nucleo::selector::Preferencias::leer(&rutas.selector()).unwrap();
     assert_eq!(guardadas.modo, nucleo::selector::Modo::Carrusel);
+
+    teclear(ui, "a");
+    assert!(ui.get_mensaje().contains("subir"), "{}", ui.get_mensaje());
+    teclear(ui, "A");
+    assert!(
+        ui.get_mensaje().contains("expandir"),
+        "{}",
+        ui.get_mensaje()
+    );
+    let guardadas = nucleo::selector::Preferencias::leer(&rutas.selector()).unwrap();
+    assert_eq!(guardadas.entrada, nucleo::selector::Entrada::Subir);
+    assert_eq!(guardadas.al_poner, nucleo::selector::AlPoner::Expandir);
+    ui.set_mensaje("".into());
     tecla(ui, Key::RightArrow);
 }
 
