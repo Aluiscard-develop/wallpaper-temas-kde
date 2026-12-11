@@ -98,6 +98,8 @@ Item {
 
         HoverHandler {
             id: encima
+            // En la raíz y no en la capa: encima de los iconos les taparía el paso del ratón.
+            parent: capa.parent
             onPointChanged: if (hovered) capa.mover(point.scenePosition)
             onHoveredChanged: if (!hovered && !capa.apretado) raiz.contar("salir", capa.ultimo)
         }

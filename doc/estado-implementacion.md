@@ -158,6 +158,10 @@ rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por
   un fondo puede abarcar todas (escenas repartidas en `wallux-render`, vídeo y web en el QML). Las
   escenas en perspectiva (con cámara 3D) no se reparten: cada pantalla ve la suya entera. RSS del
   rotador con dos playlists en marcha: 4,7 MB.
+- Ratón en los fondos web (2026-12-11): el escritorio se queda con el ratón, así que `Web.qml` lo mira
+  desde encima sin quitárselo y `raton.js` lo repite dentro de la página (mover, clic izquierdo,
+  rueda). No pasa el teclado ni el clic derecho. El `HoverHandler` va en la raíz de la ventana: en un
+  elemento hermano por encima, los iconos dejan de notar el ratón.
 - Plasma ofrece sus formatos de PipeWire en un orden que cambia en cada arranque: con RGBx entre los
   de memoria a veces ganaba a dmabuf (plasmashell al 13 % de CPU en vez de 2,5 %). Solo se ofrece RGBA.
 - El plugin **sí lee las playlists de Wallpaper Engine** (`WallpaperListModel.qml`, `loadPlaylists`),
