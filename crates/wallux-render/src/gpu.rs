@@ -17,7 +17,7 @@ use wgpu::util::DeviceExt as _;
 
 use crate::audio::{Audio, Espectro};
 use crate::efectos::{self, EfectosGpu, Entorno, Salidas};
-use crate::geometria::{Vista, esquinas};
+use crate::geometria::{Trozo, Vista, esquinas};
 use crate::guiones::{Cambio, Guiones, Marco};
 use crate::mips::{self, Mipmaps};
 use crate::mundo::{self, MundoGpu};
@@ -980,6 +980,8 @@ pub struct EscenaGpu {
     pintada: Option<[u32; 2]>,
     /// Ratón global y esquina de esta pantalla en el escritorio.
     raton: Option<(Arc<Raton>, [i32; 2])>,
+    /// Esta pantalla es solo una parte de un fondo extendido.
+    trozo: Option<Trozo>,
     /// Ratón en la pantalla (0 a 1, `y` hacia abajo), suavizado; y el del cuadro anterior.
     puntero: [f32; 2],
     puntero_anterior: [f32; 2],
@@ -1060,6 +1062,7 @@ impl EscenaGpu {
             ultimo: 0.0,
             pintada: None,
             raton: None,
+            trozo: None,
             puntero: [0.5, 0.5],
             puntero_anterior: [0.5, 0.5],
             puntero_meta: [0.5, 0.5],
@@ -1103,6 +1106,12 @@ impl EscenaGpu {
     /// Sigue al ratón (`raton` global; la pantalla empieza en `origen` del escritorio).
     pub fn con_raton(&mut self, raton: Arc<Raton>, origen: [i32; 2]) {
         self.raton = Some((raton, origen));
+    }
+
+    /// Pinta solo la parte de un fondo extendido que toca a esta pantalla. Las escenas en
+    /// perspectiva no se reparten: su cámara se abre a cada pantalla.
+    pub fn con_trozo(&mut self, trozo: Trozo) {
+        self.trozo = self.escena.mundo.camara.is_none().then_some(trozo);
     }
 
     /// Si algo de la escena se mueve con el ratón.
@@ -1334,7 +1343,9 @@ impl EscenaGpu {
         segundos: f32,
     ) -> bool {
         let audio = self.audio.as_ref().map(|a| a.leer()).unwrap_or_default();
-        let cambio = self.guiones(gpu, tam, segundos, &audio);
+        // Extendida, el ratón y los guiones ven el conjunto de pantallas como una sola.
+        let total = self.trozo.map_or(tam, |t| t.total);
+        let cambio = self.guiones(gpu, total, segundos, &audio);
         // Un reloj solo cambia una vez por minuto: si nada se movió, ni se pinta ni se envía.
         if !cambio && !self.continua() && self.pintada == Some(tam) {
             return false;
@@ -1351,7 +1362,8 @@ impl EscenaGpu {
         } else {
             encaje
         };
-        let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
+        let entera = Vista::nueva([e.ancho, e.alto], total, encaje);
+        let vista = self.trozo.map_or(entera, |t| entera.trozo(t, tam));
         let cuadro = mundo::cuadro(&e.mundo, &vista, tam, segundos);
         #[allow(clippy::cast_precision_loss)] // tamaño de pantalla
         let camara = (e.mundo.camara.is_some())
@@ -1378,8 +1390,8 @@ impl EscenaGpu {
             })
             .collect();
         let raton = [
-            vista.centro[0] + (self.puntero[0] * 2.0 - 1.0) * vista.medio[0],
-            vista.centro[1] - (self.puntero[1] * 2.0 - 1.0) * vista.medio[1],
+            entera.centro[0] + (self.puntero[0] * 2.0 - 1.0) * entera.medio[0],
+            entera.centro[1] - (self.puntero[1] * 2.0 - 1.0) * entera.medio[1],
         ];
         for (p, sitio) in self.particulas.iter_mut().zip(&sitios) {
             p.preparar(gpu, &vista, segundos, sitio, raton, camara);

@@ -609,3 +609,66 @@ fn cambiar_de_motor_conserva_el_fondo_y_restaurar_vuelve_al_plugin() {
         "file:/home/u/orig/1/scene.json+scene"
     );
 }
+
+#[test]
+fn cada_pantalla_con_su_playlist_y_una_extendida_para_todas() {
+    use nucleo::propias::Propias;
+    let e = Entorno::nuevo();
+    let mut propias = Propias::default();
+    for (nombre, pantalla, extender, ids) in [
+        ("H", Some(0), false, ["111", "222"]),
+        ("V", Some(1), false, ["333", "222"]),
+        ("X", None, true, ["222", "111"]),
+    ] {
+        propias.crear(nombre).unwrap();
+        let ids = ids.map(str::to_owned);
+        propias.anadir(nombre, &ids).unwrap();
+        let ajustes = nucleo::we::Ajustes {
+            intervalo_min: if nombre == "V" { 5 } else { 10 },
+            orden: nucleo::we::Orden::Secuencial,
+        };
+        propias.ajustar(nombre, ajustes).unwrap();
+        propias.situar(nombre, pantalla, extender).unwrap();
+    }
+    propias.guardar(&e.rutas.playlists_propias()).unwrap();
+
+    let mut s = e.servicio();
+    let puestos = || {
+        (
+            e.plasma.clave(500, "workshop"),
+            e.plasma.clave(501, "workshop"),
+        )
+    };
+    let par = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    s.atender(reproducir("H"), 0).unwrap();
+    assert_eq!(puestos(), par("111", ""));
+    let estado = s.atender(reproducir("V"), 0).unwrap();
+    assert_eq!(puestos(), par("111", "333"));
+    assert_eq!(estado.reproducciones().count(), 2);
+
+    // Cada una va a su ritmo.
+    assert_eq!(s.espera(0), Some(300));
+    s.tick(300).unwrap();
+    assert_eq!(puestos(), par("111", "222"));
+    s.tick(600).unwrap();
+    assert_eq!(puestos(), par("222", "333"));
+
+    // Tras reiniciar siguen las dos.
+    let mut s = e.servicio();
+    s.reanudar(0).unwrap();
+    assert_eq!(s.estado_actual(0).reproducciones().count(), 2);
+
+    // La extendida las sustituye en todas las pantallas.
+    let estado = s.atender(reproducir("X"), 0).unwrap();
+    assert_eq!(estado.reproducciones().count(), 1);
+    assert_eq!(puestos(), par("222", "222"));
+    assert_eq!(e.plasma.clave(500, "extender"), "true");
+    assert_eq!(e.plasma.clave(501, "extender"), "true");
+
+    // Y al volver a una por pantalla se deja de extender.
+    s.atender(reproducir("V"), 0).unwrap();
+    assert_eq!(e.plasma.clave(500, "extender"), "false");
+    assert_eq!(puestos(), par("222", "333"));
+    s.atender(Peticion::Detener, 0).unwrap();
+    assert!(s.estado_actual(0).reproduccion.is_none());
+}

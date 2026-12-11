@@ -215,7 +215,6 @@ impl App {
             .collect();
         self.tarjetas.set_vec(tarjetas);
         ui.set_total(i32::try_from(self.biblioteca.len()).unwrap_or(i32::MAX));
-        let sonando = self.estado.reproduccion.as_ref();
         let items: Vec<ItemPlaylist> = self
             .playlists
             .iter()
@@ -237,7 +236,7 @@ impl App {
                     nombre: p.nombre.as_str().into(),
                     detalle: detalle.into(),
                     propia: p.origen == Origen::Propia,
-                    sonando: sonando.is_some_and(|r| r.nombre == p.nombre && r.origen == p.origen),
+                    sonando: self.estado.suena(&p.nombre, p.origen),
                 }
             })
             .collect();
@@ -278,9 +277,7 @@ impl App {
             );
             ui.set_vista_propia(p.origen == Origen::Propia);
             ui.set_vista_ajustada(p.ajustada);
-            ui.set_vista_sonando(
-                sonando.is_some_and(|r| r.nombre == p.nombre && r.origen == p.origen),
-            );
+            ui.set_vista_sonando(self.estado.suena(&p.nombre, p.origen));
             ui.set_vista_intervalo(i32::try_from(p.ajustes.intervalo_min).unwrap_or(30));
             ui.set_vista_orden(i32::from(p.ajustes.orden == Orden::Secuencial));
         } else {
@@ -976,6 +973,14 @@ fn conectar_fondos_de_playlist(ui: &Ventana) {
 
 const SIN_FONDOS: &str = "No encuentro fondos de Wallpaper Engine en {}. Indica tu carpeta de Steam en ~/.config/wallux/config.toml (steam = \"…\").";
 
+/// El fondo puesto y las playlists en marcha: si cambian, hay que repintar la lista.
+fn que_suena(estado: &EstadoRotador) -> (Option<String>, Vec<String>) {
+    (
+        estado.fondo.as_ref().map(|f| f.id.clone()),
+        estado.reproducciones().map(|r| r.nombre.clone()).collect(),
+    )
+}
+
 /// Crea la ventana con sus datos y callbacks. El temporizador devuelto refresca el estado del
 /// rotador; hay que mantenerlo vivo mientras la ventana esté abierta.
 pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::PlatformError> {
@@ -1058,15 +1063,9 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         move || {
             if let Some(ui) = debil.upgrade() {
                 con_app(|app| {
-                    let antes = (
-                        app.estado.fondo.clone(),
-                        app.estado.reproduccion.as_ref().map(|r| r.nombre.clone()),
-                    );
+                    let antes = que_suena(&app.estado);
                     if app.consultar() {
-                        let ahora = (
-                            app.estado.fondo.clone(),
-                            app.estado.reproduccion.as_ref().map(|r| r.nombre.clone()),
-                        );
+                        let ahora = que_suena(&app.estado);
                         if antes != ahora {
                             app.marcar_actual();
                             app.pintar(&ui);

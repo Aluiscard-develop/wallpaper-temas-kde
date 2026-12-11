@@ -51,6 +51,7 @@ Playlists propias:
   wallux propia anadir <nombre> <id>...
   wallux propia quitar <nombre> <id>
   wallux propia ajustar <nombre> [--intervalo MIN] [--orden aleatorio|secuencial]
+                 [--pantalla N|todas|extendida]  dónde sale si no se dice otra cosa
 
 Selector:
   wallux atajo                             muestra el atajo que abre el selector
@@ -131,30 +132,30 @@ fn describir(estado: &EstadoRotador) {
         Some(f) => println!("Fondo: {}  [{}]", f.titulo, f.id),
         None => println!("Fondo: (desconocido)"),
     }
-    match &estado.reproduccion {
-        Some(r) => {
-            let pantalla = r
-                .pantalla
-                .map_or_else(|| "todas".to_owned(), |p| p.to_string());
-            println!(
-                "Playlist: {} ({}) · {}/{} · cada {} min, {} · pantallas: {pantalla}",
-                r.nombre,
-                r.origen.nombre(),
-                r.lugar,
-                r.total,
-                r.intervalo_min,
-                r.orden.nombre()
-            );
-            println!(
-                "Siguiente en {} min {} s",
-                r.segundos_restantes / 60,
-                r.segundos_restantes % 60
-            );
-            if r.faltan > 0 {
-                println!("⚠ {} fondos de la playlist no están instalados", r.faltan);
-            }
+    for r in estado.reproducciones() {
+        let pantalla = r
+            .pantalla
+            .map_or_else(|| "todas".to_owned(), |p| p.to_string());
+        println!(
+            "Playlist: {} ({}) · {}/{} · cada {} min, {} · pantallas: {pantalla}",
+            r.nombre,
+            r.origen.nombre(),
+            r.lugar,
+            r.total,
+            r.intervalo_min,
+            r.orden.nombre()
+        );
+        println!(
+            "Siguiente en {} min {} s",
+            r.segundos_restantes / 60,
+            r.segundos_restantes % 60
+        );
+        if r.faltan > 0 {
+            println!("⚠ {} fondos de la playlist no están instalados", r.faltan);
         }
-        None => println!("Playlist: ninguna"),
+    }
+    if estado.reproduccion.is_none() {
+        println!("Playlist: ninguna");
     }
 }
 
@@ -586,8 +587,10 @@ fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
     let mut valores: Vec<String> = Vec::new();
     let mut intervalo = None;
     let mut orden = None;
+    let mut donde = None;
     while let Some(arg) = args.next().map_err(error_args)? {
         match arg {
+            Long("pantalla") => donde = Some(texto(args)?),
             Long("intervalo") => intervalo = Some(minutos(&texto(args)?)?),
             Long("orden") => orden = Some(orden_de(&texto(args)?)?),
             Value(v) => valores.push(v.string().map_err(error_args)?),
@@ -634,6 +637,12 @@ fn propia(rutas: &Rutas, args: &mut lexopt::Parser) -> Resultado<()> {
                 orden: orden.unwrap_or(actual.orden),
             };
             propias.ajustar(&nombre, ajustes)?;
+            match donde.as_deref() {
+                None => {}
+                Some("todas") => propias.situar(&nombre, None, false)?,
+                Some("extendida") => propias.situar(&nombre, None, true)?,
+                Some(n) => propias.situar(&nombre, Some(pantalla(n.into())?), false)?,
+            }
             format!(
                 "«{nombre}»: cada {} min, {}.",
                 ajustes.intervalo_min,

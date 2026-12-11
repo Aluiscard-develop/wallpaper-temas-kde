@@ -62,18 +62,44 @@ WallpaperItem {
         color: "black"
     }
 
-    Loader {
-        id: cargador
-        anchors.fill: parent
-        source: raiz.tipo === "scene" ? "Escena.qml"
-              : raiz.tipo === "video" ? "Video.qml"
-              : raiz.tipo === "web" ? "Web.qml" : ""
-        onLoaded: {
-            item.archivo = Qt.binding(() => raiz.archivo);
-            item.configuracion = Qt.binding(() => raiz.configuration);
+    // Extendido por todas las pantallas («SpanScreens»): vídeo y web ocupan el rectángulo que las
+    // abarca a todas y aquí se ve solo el trozo de esta. Las escenas las reparte wallux-render.
+    readonly property bool extendido: raiz.configuration.SpanScreens === true
+        && (tipo === "video" || tipo === "web") && Qt.application.screens.length > 1
+    readonly property rect conjunto: {
+        if (!extendido)
+            return Qt.rect(0, 0, width, height);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of Qt.application.screens) {
+            x0 = Math.min(x0, p.virtualX);
+            y0 = Math.min(y0, p.virtualY);
+            x1 = Math.max(x1, p.virtualX + p.width);
+            y1 = Math.max(y1, p.virtualY + p.height);
         }
-        onStatusChanged: if (status === Loader.Error)
-            console.warn("wallux: no se pudo cargar", source, "(¿falta un módulo de Qt?)")
+        return Qt.rect(x0 - Screen.virtualX, y0 - Screen.virtualY, x1 - x0, y1 - y0);
+    }
+
+    Item {
+        id: caja
+        anchors.fill: parent
+        clip: raiz.extendido
+
+        Loader {
+            id: cargador
+            x: raiz.conjunto.x
+            y: raiz.conjunto.y
+            width: raiz.conjunto.width
+            height: raiz.conjunto.height
+            source: raiz.tipo === "scene" ? "Escena.qml"
+                  : raiz.tipo === "video" ? "Video.qml"
+                  : raiz.tipo === "web" ? "Web.qml" : ""
+            onLoaded: {
+                item.archivo = Qt.binding(() => raiz.archivo);
+                item.configuracion = Qt.binding(() => raiz.configuration);
+            }
+            onStatusChanged: if (status === Loader.Error)
+                console.warn("wallux: no se pudo cargar", source, "(¿falta un módulo de Qt?)")
+        }
     }
 
     Connections {
@@ -90,7 +116,7 @@ WallpaperItem {
     Transicion {
         id: transicion
         anchors.fill: parent
-        fuente: cargador
+        fuente: caja
         efecto: raiz.configuration.Transicion || "azar"
         duracion: raiz.configuration.DuracionTransicion === undefined
             ? 1100 : raiz.configuration.DuracionTransicion

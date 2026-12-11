@@ -11,6 +11,7 @@ use nucleo::estado::Encaje;
 
 use crate::audio::Audio;
 use crate::dmabuf;
+use crate::geometria::Trozo;
 use crate::gpu::{EscenaGpu, Gpu, Lienzo};
 use crate::raton::Raton;
 use crate::salida::{ANILLO, Plano};
@@ -29,6 +30,8 @@ pub struct Pedido {
     pub volumen: u32,
     /// Esquina superior izquierda de la pantalla en el escritorio (para situar el ratón).
     pub origen: [i32; 2],
+    /// Si el fondo se extiende por varias pantallas, la parte que toca a esta.
+    pub trozo: Option<Trozo>,
 }
 
 pub enum Orden {
@@ -231,7 +234,14 @@ impl Hilo<'_> {
         };
         let Some(g) = &self.gpu else { return true };
         escena.con_audio(Arc::clone(self.audio));
-        escena.con_raton(Arc::clone(self.raton), pedido.origen);
+        let mut origen = pedido.origen;
+        if let Some(trozo) = pedido.trozo {
+            escena.con_trozo(trozo);
+            for (o, d) in origen.iter_mut().zip(trozo.desfase) {
+                *o -= i32::try_from(d).unwrap_or(0);
+            }
+        }
+        escena.con_raton(Arc::clone(self.raton), origen);
         let usar_dmabuf = *self.dmabuf.get_or_insert_with(|| {
             let si =
                 std::env::var("WALLUX_DMABUF").map_or(true, |v| v != "0") && dmabuf::disponible(g);
@@ -279,12 +289,22 @@ impl Hilo<'_> {
             }
         }
         let ahora = Instant::now();
+        // Las partes de un mismo fondo extendido llevan el mismo reloj, para que casen.
+        let inicio = self
+            .activas
+            .values()
+            .find(|a| {
+                a.pedido.trozo.is_some()
+                    && pedido.trozo.is_some()
+                    && a.pedido.carpeta == pedido.carpeta
+            })
+            .map_or(ahora, |a| a.inicio);
         let mut activa = Activa {
             pedido,
             escena,
             lienzo,
             sonidos,
-            inicio: ahora,
+            inicio,
             proximo: ahora,
             mirando: true,
             anillo,

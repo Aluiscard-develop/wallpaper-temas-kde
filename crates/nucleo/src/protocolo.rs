@@ -75,7 +75,22 @@ pub struct InfoReproduccion {
 pub struct EstadoRotador {
     pub fondo: Option<FondoActual>,
     pub reproduccion: Option<InfoReproduccion>,
+    /// Las demás playlists en marcha, si cada pantalla tiene la suya.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub otras: Vec<InfoReproduccion>,
     pub hay_respaldo: bool,
+}
+
+impl EstadoRotador {
+    /// Todas las playlists en marcha.
+    pub fn reproducciones(&self) -> impl Iterator<Item = &InfoReproduccion> {
+        self.reproduccion.iter().chain(&self.otras)
+    }
+
+    pub fn suena(&self, nombre: &str, origen: Origen) -> bool {
+        self.reproducciones()
+            .any(|r| r.nombre == nombre && r.origen == origen)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

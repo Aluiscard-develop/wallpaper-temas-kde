@@ -22,10 +22,44 @@ use nucleo::estado::{Encaje, Escritorio};
 use pipewire as pw;
 
 use crate::audio::{Audio, Captura};
+use crate::geometria::Trozo;
 pub use crate::hilo::Pedido;
 use crate::hilo::{Cuadro, Envio, Orden};
 use crate::raton::Raton;
 use crate::salida::{Aviso, Salida};
+
+/// Dónde cae cada escritorio si su fondo se extiende por varias pantallas: las que tienen
+/// «extender» y el mismo fondo.
+fn trozo_de(e: &Escritorio, todos: &[Escritorio]) -> Option<Trozo> {
+    let extendido = |x: &Escritorio| {
+        x.plugin == PLUGIN_WALLUX && x.fuente == e.fuente && x.ajustes.is_some_and(|a| a.extender)
+    };
+    if !extendido(e) {
+        return None;
+    }
+    let cajas: Vec<[i32; 4]> = todos
+        .iter()
+        .filter(|x| extendido(x))
+        .filter_map(|x| {
+            let ((px, py), (w, h)) = (x.posicion?, x.tamano?);
+            Some([px, py, px + w, py + h])
+        })
+        .collect();
+    let [x0, y0, x1, y1] = cajas.iter().copied().reduce(|a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    })?;
+    let (px, py) = e.posicion?;
+    let positivo = |v: i32| u32::try_from(v).ok();
+    (cajas.len() > 1).then_some(Trozo {
+        desfase: [positivo(px - x0)?, positivo(py - y0)?],
+        total: [positivo(x1 - x0)?, positivo(y1 - y0)?],
+    })
+}
 
 /// Escritorios con el plugin de Wallux y una escena puesta.
 pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
@@ -37,6 +71,8 @@ pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
             if !tipo.eq_ignore_ascii_case("scene") {
                 return None;
             }
+            let trozo = trozo_de(e, escritorios);
+            let encaje = e.ajustes.map_or(Encaje::Recortar, |a| a.encaje);
             let tam = e
                 .tamano
                 .and_then(|(w, h)| Some([u32::try_from(w).ok()?, u32::try_from(h).ok()?]))
@@ -49,7 +85,13 @@ pub fn pedidos(escritorios: &[Escritorio]) -> BTreeMap<i64, Pedido> {
                     carpeta: ruta.parent()?.to_path_buf(),
                     archivo: ruta.file_name()?.to_string_lossy().into_owned(),
                     tam,
-                    encaje: e.ajustes.map_or(Encaje::Recortar, |a| a.encaje),
+                    // Extendido no hay bandas: las dos pantallas tienen que casar.
+                    encaje: if trozo.is_some() && encaje == Encaje::Ajustar {
+                        Encaje::Recortar
+                    } else {
+                        encaje
+                    },
+                    trozo,
                     volumen: e
                         .ajustes
                         .filter(|a| !a.silencio)
@@ -368,7 +410,44 @@ mod pruebas {
                 volumen: 0,
                 fps: 15,
                 origen: [0, 0],
+                trozo: None,
             }
         );
+    }
+
+    #[test]
+    fn extendido_reparte_el_mismo_fondo_entre_las_pantallas() {
+        let mut lista = [
+            escritorio(500, PLUGIN_WALLUX, "file:///w/1/scene.json+scene"),
+            escritorio(501, PLUGIN_WALLUX, "file:///w/1/scene.json+scene"),
+        ];
+        for e in &mut lista {
+            e.ajustes = Some(AjustesPantalla {
+                extender: true,
+                ..AjustesPantalla::default()
+            });
+        }
+        lista[0].tamano = Some((1920, 1080));
+        lista[0].posicion = Some((1080, 513));
+        let p = pedidos(&lista);
+        let total = [3000, 1920];
+        assert_eq!(
+            p[&500].trozo,
+            Some(Trozo {
+                desfase: [1080, 513],
+                total
+            })
+        );
+        assert_eq!(
+            p[&501].trozo,
+            Some(Trozo {
+                desfase: [0, 0],
+                total
+            })
+        );
+        assert_eq!(p[&500].encaje, Encaje::Recortar);
+        // Con fondos distintos no hay nada que repartir.
+        lista[1].fuente = "file:///w/2/scene.json+scene".into();
+        assert_eq!(pedidos(&lista)[&500].trozo, None);
     }
 }

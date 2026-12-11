@@ -201,6 +201,9 @@ pub struct Reproduccion {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Estado {
     pub reproduccion: Option<Reproduccion>,
+    /// Las demás playlists en marcha, si cada pantalla tiene la suya.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub otras: Vec<Reproduccion>,
     /// Configuración del plugin antes del primer cambio; `restaurar` la devuelve.
     pub respaldo: Option<Vec<Escritorio>>,
 }
@@ -285,6 +288,7 @@ mod pruebas {
                     historial: vec!["6".into()],
                 },
             }),
+            otras: Vec::new(),
             respaldo: Some(vec![Escritorio {
                 id: 500,
                 pantalla: 0,

@@ -4,6 +4,15 @@
 use escena::escena::Colocacion;
 use nucleo::estado::Encaje;
 
+/// Sitio de una pantalla en un fondo extendido por varias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trozo {
+    /// Esquina de arriba a la izquierda de la pantalla dentro del total.
+    pub desfase: [u32; 2],
+    /// Lo que ocupan todas las pantallas juntas.
+    pub total: [u32; 2],
+}
+
 /// Rectángulo visible de la escena: centro y semiancho/semialto en unidades de escena.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vista {
@@ -33,6 +42,23 @@ impl Vista {
             }
         };
         Self { centro, medio }
+    }
+
+    /// Solo la parte que toca a una pantalla `tam` en `desfase` (hacia abajo) de un total.
+    #[must_use]
+    pub fn trozo(&self, trozo: Trozo, tam: [u32; 2]) -> Self {
+        #[allow(clippy::cast_precision_loss)] // resoluciones de pantalla
+        let [total, desfase, tam] = [trozo.total, trozo.desfase, tam].map(|p| p.map(|v| v as f32));
+        let parte = |i: usize| tam[i] / total[i].max(1.0);
+        // Centro de la pantalla dentro del total, de −1 a 1.
+        let sitio = |i: usize| (desfase[i] * 2.0 + tam[i]) / total[i].max(1.0) - 1.0;
+        Self {
+            centro: [
+                self.centro[0] + sitio(0) * self.medio[0],
+                self.centro[1] - sitio(1) * self.medio[1],
+            ],
+            medio: [self.medio[0] * parte(0), self.medio[1] * parte(1)],
+        }
     }
 
     pub fn a_recorte(&self, p: [f32; 2]) -> [f32; 2] {
@@ -88,6 +114,20 @@ mod pruebas {
         assert!(cerca(estirar.medio, [960.0, 540.0]));
         assert!(cerca(estirar.a_recorte([0.0, 0.0]), [-1.0, -1.0]));
         assert!(cerca(estirar.a_recorte([1920.0, 1080.0]), [1.0, 1.0]));
+    }
+
+    #[test]
+    fn dos_pantallas_se_reparten_la_escena_sin_hueco() {
+        // Vertical a la izquierda, horizontal a la derecha y más abajo.
+        let total = [3000, 1920];
+        let entera = Vista::nueva([3000.0, 1920.0], total, Encaje::Recortar);
+        let pieza = |desfase, tam| entera.trozo(Trozo { desfase, total }, tam);
+        let vertical = pieza([0, 0], [1080, 1920]);
+        assert!(cerca(vertical.centro, [540.0, 960.0]));
+        assert!(cerca(vertical.medio, [540.0, 960.0]));
+        let horizontal = pieza([1080, 513], [1920, 1080]);
+        assert!(cerca(horizontal.centro, [2040.0, 1920.0 - 513.0 - 540.0]));
+        assert!(cerca(horizontal.medio, [960.0, 540.0]));
     }
 
     #[test]

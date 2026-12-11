@@ -17,6 +17,12 @@ pub struct PlaylistPropia {
     pub nombre: String,
     pub intervalo_min: u32,
     pub orden: Orden,
+    /// Pantalla en la que se reproduce si no se pide otra; sin ella, en todas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pantalla: Option<i32>,
+    /// Cada fondo abarca todas las pantallas a la vez.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extender: bool,
     #[serde(default)]
     pub fondos: Vec<String>,
 }
@@ -119,6 +125,8 @@ impl Propias {
             nombre,
             intervalo_min: ajustes.intervalo_min,
             orden: ajustes.orden,
+            pantalla: None,
+            extender: false,
             fondos: Vec::new(),
         });
         Ok(())
@@ -167,6 +175,19 @@ impl Propias {
         let playlist = self.buscar_mut(nombre)?;
         playlist.intervalo_min = ajustes.intervalo_min;
         playlist.orden = ajustes.orden;
+        Ok(())
+    }
+
+    /// Dónde se reproduce: en una pantalla, en todas (`None`) o extendida por todas.
+    pub fn situar(&mut self, nombre: &str, pantalla: Option<i32>, extender: bool) -> Resultado<()> {
+        if extender && pantalla.is_some() {
+            return Err(Error::usuario(
+                "una playlist extendida ocupa todas las pantallas: no puede ir en una sola",
+            ));
+        }
+        let playlist = self.buscar_mut(nombre)?;
+        playlist.pantalla = pantalla;
+        playlist.extender = extender;
         Ok(())
     }
 
@@ -227,6 +248,9 @@ pub struct Playlist {
     pub ajustes: Ajustes,
     /// De Wallpaper Engine, pero con intervalo y orden cambiados en Wallux.
     pub ajustada: bool,
+    /// Como en [`PlaylistPropia`]; las de Wallpaper Engine no lo traen.
+    pub pantalla: Option<i32>,
+    pub extender: bool,
     pub ids: Vec<String>,
 }
 
@@ -238,6 +262,8 @@ pub fn todas(we: &[PlaylistWe], propias: &Propias) -> Vec<Playlist> {
             origen: Origen::We,
             ajustes: propio.unwrap_or(p.ajustes),
             ajustada: propio.is_some(),
+            pantalla: None,
+            extender: false,
             ids: p.ids(),
         }
     });
@@ -249,6 +275,8 @@ pub fn todas(we: &[PlaylistWe], propias: &Propias) -> Vec<Playlist> {
             orden: p.orden,
         },
         ajustada: false,
+        pantalla: p.pantalla,
+        extender: p.extender,
         ids: p.fondos.clone(),
     });
     de_we.chain(mias).collect()
@@ -320,6 +348,11 @@ mod pruebas {
             .is_err()
         );
         p.crear("Días").unwrap();
+        p.situar("Días", Some(1), false).unwrap();
+        assert_eq!(todas(&[], &p)[1].pantalla, Some(1));
+        p.situar("Días", None, true).unwrap();
+        assert!(todas(&[], &p)[1].extender);
+        assert!(p.situar("Días", Some(1), true).is_err());
         assert!(p.renombrar("Noches", "Días").is_err());
         p.renombrar("Noches", "Madrugadas").unwrap();
         p.borrar("Días").unwrap();
