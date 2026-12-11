@@ -1,0 +1,24 @@
+{
+  "title": "Wallux Grieta",
+  "description": "Cortes de luz rasgan la pantalla y abren grietas con una galaxia girando dentro, con bordes eléctricos. Se cortan solas o arrastrando el ratón. Original de Wallux.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.gif",
+  "tags": ["Abstract", "Sci-Fi"],
+  "contentrating": "Everyone",
+  "general": {
+    "properties": {
+      "color": { "order": 0, "text": "Color", "type": "combo", "value": "violeta", "options": [
+        { "label": "Violeta", "value": "violeta" }, { "label": "Cian", "value": "cian" },
+        { "label": "Rojo", "value": "rojo" }, { "label": "Oro", "value": "oro" } ] },
+      "fondo": { "order": 1, "text": "Fondo", "type": "combo", "value": "cuadricula", "options": [
+        { "label": "Cuadrícula (transparente)", "value": "cuadricula" }, { "label": "Oscuro", "value": "oscuro" },
+        { "label": "Estrellas", "value": "estrellas" } ] },
+      "auto": { "order": 2, "text": "Cortes automáticos", "type": "bool", "value": true },
+      "frecuencia": { "order": 3, "text": "Segundos entre cortes", "type": "slider", "min": 2, "max": 30, "value": 5, "editable": true },
+      "duracion": { "order": 4, "text": "Segundos abierta", "type": "slider", "min": 1, "max": 20, "value": 5, "editable": true },
+      "raton": { "order": 5, "text": "Cortar con el ratón (arrastrar)", "type": "bool", "value": true },
+      "fps": { "order": 6, "text": "Cuadros por segundo", "type": "slider", "min": 15, "max": 60, "value": 60, "editable": true }
+    }
+  }
+}

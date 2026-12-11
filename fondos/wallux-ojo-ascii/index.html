@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Wallux Ojo ASCII</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #07040c; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<script>
+"use strict";
+// Wallux Ojo ASCII: un ojo enorme hecho de caracteres que parpadea, mira al
+// cursor (o a puntos al azar) y tiene un iris en espiral que gira.
+// Un único archivo, sin subrecursos.
+
+const conf = {
+  paleta: "morado",   // morado | rojo | verde | hielo | oro
+  glifos: "ascii",    // ascii | kanji | binario | bloques
+  patron: "espiral",  // espiral | radial | anillos
+  tamano: 12,
+  parpadeo: true,
+  raton: true,
+  apertura: 0.85,     // 0..1, abertura base
+  pupila: 1,          // 0.5..1.8
+  venas: 0.5,         // 0..1
+  fondo: true,
+  fps: 30,
+};
+for (const [k, v] of new URLSearchParams(location.search)) {
+  if (!(k in conf)) continue;
+  conf[k] = typeof conf[k] === "number" ? Number(v) : typeof conf[k] === "boolean" ? v !== "0" && v !== "false" : v;
+}
+
+const PALETAS = {
+  //            fondo      esclera    iris claro iris osc.  vena       párpado    brillo
+  morado: ["#07040c", "#d9d2ff", "#b06cff", "#3a1670", "#ff3b5c", "#5b3aa8", "#ffffff"],
+  rojo:   ["#0b0303", "#ffe2dc", "#ff4a3a", "#5a0d0d", "#ff9a3a", "#8a1f1f", "#ffffff"],
+  verde:  ["#020904", "#d8ffe2", "#43ff8a", "#0c4a22", "#ffd34a", "#1e7a3e", "#ffffff"],
+  hielo:  ["#02060c", "#e2f4ff", "#5fd0ff", "#0e3560", "#ff5fa8", "#2a6aa8", "#ffffff"],
+  oro:    ["#0a0702", "#fff3d6", "#ffc040", "#5a3a08", "#ff4a4a", "#a87a1e", "#ffffff"],
+};
+const RAMPAS = {
+  ascii: " .:-=+*cxoO#%&@$",
+  kanji: " ・ノ一二人口日目田回眼瞳曜鬱龍",
+  binario: " ..::0011010101",
+  bloques: " ░░▒▒▒▓▓▓███",
+};
+
+const lienzo = document.getElementById("lienzo");
+const ctx = lienzo.getContext("2d", { alpha: false });
+let cw, ch, cols, filas, dpr;
+
+function medir() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  lienzo.width = Math.floor(innerWidth * dpr);
+  lienzo.height = Math.floor(innerHeight * dpr);
+  ch = Math.max(6, conf.tamano) * dpr;
+  cw = conf.glifos === "kanji" ? ch : ch * 0.6;
+  cols = Math.ceil(lienzo.width / cw);
+  filas = Math.ceil(lienzo.height / ch);
+  ctx.font = `${ch * 0.95}px "DejaVu Sans Mono", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace`;
+  ctx.textBaseline = "top";
+}
+addEventListener("resize", medir);
+
+// ---------- colores: 7 materiales x 12 niveles ----------
+const NIV = 12;
+let tabla = [];
+function hex(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+function preparar() {
+  const p = (PALETAS[conf.paleta] ?? PALETAS.morado).map(hex);
+  const f = p[0];
+  const mezcla = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+  tabla = p.map((c, m) => Array.from({ length: NIV }, (_, i) => {
+    const t = (i + 1) / NIV;
+    if (m === 2) { // iris: oscuro -> color -> casi blanco
+      const claro = mezcla(c, p[6], 0.45);
+      return css(t < 0.5 ? mezcla(mezcla(f, p[3], 0.6), c, t * 2) : mezcla(c, claro, (t - 0.5) * 2));
+    }
+    return css(mezcla(f, c, Math.pow(t, 0.9)));
+  }));
+}
+
+// ---------- ruido ----------
+const P = new Uint8Array(512);
+(() => { let s = 7; const a = [...Array(256).keys()]; for (let i = 255; i > 0; i--) { s = (s * 16807) % 2147483647; const j = s % (i + 1); [a[i], a[j]] = [a[j], a[i]]; } for (let i = 0; i < 512; i++) P[i] = a[i & 255]; })();
+const sv = t => t * t * (3 - 2 * t);
+function r2(x, y) { const xi = Math.floor(x), yi = Math.floor(y), u = sv(x - xi), v = sv(y - yi);
+  const h = (a, b) => P[P[a & 255] + (b & 255)] / 255;
+  return (h(xi, yi) * (1 - u) + h(xi + 1, yi) * u) * (1 - v) + (h(xi, yi + 1) * (1 - u) + h(xi + 1, yi + 1) * u) * v; }
+
+// ---------- estado del ojo (muelles) ----------
+const ojo = {
+  abre: 1, abreV: 0,            // párpado (muelle)
+  mx: 0, my: 0, mvx: 0, mvy: 0, // mirada (muelle), en -1..1
+  objX: 0, objY: 0,
+  pup: 1, pupV: 0,
+  proxParpadeo: 2, proxSacada: 1,
+  cerrar: 0,
+};
+let raton = null, ultimoRaton = -10;
+addEventListener("mousemove", e => { raton = [e.clientX / innerWidth, e.clientY / innerHeight]; ultimoRaton = tiempo; });
+addEventListener("mousedown", () => { ojo.cerrar = 0.25; ojo.pupV -= 6; });
+
+function muelle(pos, vel, obj, k, amort, dt) {
+  const a = (obj - pos) * k - vel * amort;
+  vel += a * dt; pos += vel * dt; return [pos, vel];
+}
+
+function actualizar(t, dt) {
+  // parpadeo automático (a veces doble)
+  if (conf.parpadeo && t > ojo.proxParpadeo) {
+    ojo.cerrar = 0.14;
+    ojo.proxParpadeo = t + 2.5 + Math.random() * 5 + (Math.random() < 0.2 ? -2.3 : 0);
+  }
+  ojo.cerrar -= dt;
+  const objAbre = ojo.cerrar > 0 ? 0 : conf.apertura;
+  [ojo.abre, ojo.abreV] = muelle(ojo.abre, ojo.abreV, objAbre, 260, 18, dt);
+
+  // mirada: cursor si se movió hace poco; si no, sacadas al azar
+  if (conf.raton && raton && t - ultimoRaton < 4) {
+    ojo.objX = (raton[0] - 0.5) * 2.2; ojo.objY = (raton[1] - 0.5) * 2.2;
+  } else if (t > ojo.proxSacada) {
+    ojo.objX = (Math.random() - 0.5) * 1.6; ojo.objY = (Math.random() - 0.5) * 1.0;
+    ojo.proxSacada = t + 0.6 + Math.random() * 2.2;
+  }
+  ojo.objX = Math.max(-1, Math.min(1, ojo.objX)); ojo.objY = Math.max(-1, Math.min(1, ojo.objY));
+  [ojo.mx, ojo.mvx] = muelle(ojo.mx, ojo.mvx, ojo.objX, 180, 22, dt);
+  [ojo.my, ojo.mvy] = muelle(ojo.my, ojo.mvy, ojo.objY, 180, 22, dt);
+  // la pupila "respira" y reacciona al clic
+  const objPup = conf.pupila * (1 + 0.08 * Math.sin(t * 0.9));
+  [ojo.pup, ojo.pupV] = muelle(ojo.pup, ojo.pupV, objPup, 40, 6, dt);
+}
+
+// ---------- dibujo por celdas ----------
+let mat = new Uint8Array(0), niv = new Uint8Array(0);
+const cubetas = new Map();
+
+function pintar(t) {
+  const n = cols * filas;
+  if (mat.length !== n) { mat = new Uint8Array(n); niv = new Uint8Array(n); }
+  const asp = cw / ch;
+  const cx = cols / 2, cy = filas / 2;
+  const R = Math.min(cols * asp * 0.44, filas * 0.9); // semiancho del ojo en altos de celda
+  const alto = R * 0.55 * Math.max(0, ojo.abre);         // semialto
+  const rIris = R * 0.36, rPup = rIris * 0.38 * ojo.pup;
+  const ix = ojo.mx * R * 0.42, iy = ojo.my * alto * 0.55;
+  const giro = t * 0.35;
+
+  for (let y = 0; y < filas; y++) {
+    for (let x = 0; x < cols; x++) {
+      const i = y * cols + x;
+      const px = (x - cx) * asp, py = y - cy;
+      const u = px / R;
+      // borde del ojo: dos parábolas (párpado superior más curvo)
+      const lim = 1 - u * u;
+      const sup = -alto * lim * 1.05, inf = alto * lim * 0.85;
+      let m = 0, b = 0;
+      if (Math.abs(u) < 1 && py > sup && py < inf && alto > 0.5) {
+        const dx = px - ix, dy = py - iy;
+        const d = Math.hypot(dx, dy);
+        const bordeIn = Math.min(py - sup, inf - py) / Math.max(1, alto); // 0 en el borde
+        const sombra = Math.min(1, bordeIn * 3.5);
+        if (d < rPup) { m = 3; b = 0.08; }
+        else if (d < rIris) {
+          const a = Math.atan2(dy, dx), rr = (d - rPup) / (rIris - rPup);
+          let pat;
+          if (conf.patron === "radial") pat = 0.5 + 0.5 * Math.sin(a * 28 + r2(a * 4, rr * 3) * 6);
+          else if (conf.patron === "anillos") pat = 0.5 + 0.5 * Math.sin(rr * 22 - t * 2);
+          else pat = 0.5 + 0.5 * Math.sin(a * 7 + Math.log(d + 1) * 9 - giro * 4);
+          pat = pat * 0.75 + r2(a * 5 + giro, rr * 4) * 0.25;
+          m = 2;
+          b = (0.35 + 0.65 * pat) * (0.65 + 0.35 * rr) * sombra;
+          if (rr < 0.12) { m = 3; b = 0.7; } // borde de la pupila
+          if (rr > 0.92) { m = 3; b = 0.9; } // anillo exterior oscuro pero visible
+        } else {
+          // esclera con venas que salen de las esquinas
+          // venas: líneas finas de ruido "en cresta", más hacia las esquinas
+          const vena = conf.venas > 0 && Math.abs(u) > 0.25
+            && Math.abs(r2(px * 0.14 + 50, py * 0.3) - 0.5) < 0.018 + conf.venas * 0.03 * (Math.abs(u) - 0.25);
+          m = vena ? 4 : 1;
+          b = (vena ? 0.7 : 0.3 + 0.35 * (1 - Math.abs(u))) * sombra * (0.6 + 0.4 * (1 - Math.min(1, (d - rIris) / R)));
+        }
+        // brillo especular
+        const bx = px - (ix - rIris * 0.35), by = py - (iy - rIris * 0.35);
+        if (bx * bx + by * by < (rIris * 0.13) ** 2) { m = 6; b = 1; }
+      } else if (Math.abs(u) < 1.08) {
+        // pestañas y piel del párpado
+        const dist = py < 0 ? sup - py : py - inf;
+        if (dist >= 0 && dist < R * 0.12) { m = 5; b = (1 - dist / (R * 0.12)) * 0.9; }
+        else if (py < 0 && dist < R * 0.26 && Math.abs(u) < 0.95) {
+          const pliegue = Math.abs(dist - R * 0.2) < 0.8; // pliegue del párpado
+          m = 5; b = pliegue ? 0.55 : 0.12;
+        }
+      }
+      if (m === 0 && conf.fondo) {
+        // fondo: lluvia tenue de caracteres
+        const z = r2(x * 0.15, y * 0.15 - t * 0.6);
+        if (z > 0.62) { m = 5; b = (z - 0.62) * 1.2; }
+      }
+      mat[i] = m; niv[i] = Math.max(0, Math.min(NIV - 1, Math.floor(b * NIV)));
+    }
+  }
+
+  const fondo = (PALETAS[conf.paleta] ?? PALETAS.morado)[0];
+  ctx.fillStyle = fondo; ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+  const rampa = RAMPAS[conf.glifos] ?? RAMPAS.ascii;
+  cubetas.clear();
+  for (let i = 0; i < n; i++) {
+    if (mat[i] === 0 || niv[i] === 0) continue;
+    const k = mat[i] * NIV + niv[i];
+    let l = cubetas.get(k); if (!l) cubetas.set(k, l = []); l.push(i);
+  }
+  for (const [k, l] of cubetas) {
+    const m = (k / NIV) | 0, v = k % NIV;
+    ctx.fillStyle = tabla[m][v];
+    const car = m === 3 && v < 3 ? "." : rampa[Math.min(rampa.length - 1, 1 + Math.floor(v / (NIV - 1) * (rampa.length - 2)))];
+    for (const i of l) ctx.fillText(car, (i % cols) * cw, ((i / cols) | 0) * ch);
+  }
+}
+
+let tiempo = 0, ultimo = performance.now(), acum = 0;
+function cuadro(ahora) {
+  requestAnimationFrame(cuadro);
+  const dt = Math.min(0.1, (ahora - ultimo) / 1000); ultimo = ahora; acum += dt;
+  if (acum < 1 / Math.max(5, conf.fps)) return;
+  // el muelle se integra en pasos pequeños para que no explote a pocos fps
+  const pasos = Math.ceil(acum / 0.008);
+  for (let s = 0; s < pasos; s++) { tiempo += acum / pasos; actualizar(tiempo, acum / pasos); }
+  acum = 0;
+  pintar(tiempo);
+}
+
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    for (const k of ["paleta", "glifos", "patron"]) if (p[k]) conf[k] = p[k].value;
+    if (p.tamano) conf.tamano = Number(p.tamano.value);
+    if (p.apertura) conf.apertura = Number(p.apertura.value) / 100;
+    if (p.pupila) conf.pupila = Number(p.pupila.value) / 100;
+    if (p.venas) conf.venas = Number(p.venas.value) / 100;
+    if (p.fps) conf.fps = Number(p.fps.value);
+    for (const k of ["parpadeo", "raton", "fondo"]) if (p[k]) conf[k] = !!p[k].value;
+    preparar(); medir();
+  },
+};
+
+preparar(); medir(); requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "title": "Wallux Ojo ASCII",
+  "description": "Un ojo enorme hecho de caracteres que parpadea, mira al cursor o a puntos al azar y tiene un iris que gira. Original de Wallux.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.gif",
+  "tags": ["Abstract", "Retro"],
+  "contentrating": "Everyone",
+  "general": {
+    "properties": {
+      "paleta": { "order": 0, "text": "Colores", "type": "combo", "value": "morado", "options": [
+        { "label": "Morado", "value": "morado" }, { "label": "Rojo", "value": "rojo" },
+        { "label": "Verde", "value": "verde" }, { "label": "Hielo", "value": "hielo" }, { "label": "Oro", "value": "oro" } ] },
+      "glifos": { "order": 1, "text": "Caracteres", "type": "combo", "value": "ascii", "options": [
+        { "label": "ASCII", "value": "ascii" }, { "label": "Kanji", "value": "kanji" },
+        { "label": "Binario", "value": "binario" }, { "label": "Bloques", "value": "bloques" } ] },
+      "patron": { "order": 2, "text": "Iris", "type": "combo", "value": "espiral", "options": [
+        { "label": "Espiral", "value": "espiral" }, { "label": "Radial", "value": "radial" }, { "label": "Anillos", "value": "anillos" } ] },
+      "tamano": { "order": 3, "text": "Tamaño de letra", "type": "slider", "min": 6, "max": 28, "value": 12, "editable": true },
+      "apertura": { "order": 4, "text": "Apertura (%)", "type": "slider", "min": 30, "max": 100, "value": 85, "editable": true },
+      "pupila": { "order": 5, "text": "Pupila (%)", "type": "slider", "min": 50, "max": 180, "value": 100, "editable": true },
+      "venas": { "order": 6, "text": "Venas (%)", "type": "slider", "min": 0, "max": 100, "value": 50, "editable": true },
+      "parpadeo": { "order": 7, "text": "Parpadeo automático", "type": "bool", "value": true },
+      "raton": { "order": 8, "text": "Mirar al cursor", "type": "bool", "value": true },
+      "fondo": { "order": 9, "text": "Caracteres de fondo", "type": "bool", "value": true },
+      "fps": { "order": 10, "text": "Cuadros por segundo", "type": "slider", "min": 10, "max": 60, "value": 30, "editable": true }
+    }
+  }
+}
