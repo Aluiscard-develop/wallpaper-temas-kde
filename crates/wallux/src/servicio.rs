@@ -113,6 +113,44 @@ impl<S: Shell> Servicio<S> {
         }
     }
 
+    /// Si a una playlist en curso le añadiste o quitaste fondos (o se instaló o desinstaló alguno),
+    /// sigue con la lista nueva desde donde iba, sin cambiar el fondo ni la hora del próximo.
+    fn actualizar_fondos(&mut self, ahora: u64) {
+        let viejos = std::mem::take(&mut self.en_curso);
+        for e in viejos {
+            let (hay, _) = self.biblioteca.resolver(
+                propias::buscar(&self.playlists, &e.playlist.nombre, Some(e.playlist.origen))
+                    .map(|p| p.ids.as_slice())
+                    .unwrap_or_default(),
+            );
+            let ids: Vec<&str> = hay.iter().map(|f| f.id.as_str()).collect();
+            if ids
+                == e.reproductor
+                    .ids()
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+            {
+                self.en_curso.push(e);
+                continue;
+            }
+            match self.preparar(
+                &e.playlist.nombre,
+                Some(e.playlist.origen),
+                e.pantalla,
+                e.reproductor.posicion().clone(),
+                ahora,
+            ) {
+                Ok(nueva) => self.en_curso.push(EnCurso {
+                    proximo: e.proximo,
+                    ..nueva
+                }),
+                // Sin fondos instalados: sigue con lo que tenía hasta que se pare.
+                Err(_) => self.en_curso.push(e),
+            }
+        }
+    }
+
     /// Retoma las playlists que sonaban antes de reiniciar, sin cambiar el fondo ahora.
     pub fn reanudar(&mut self, ahora: u64) -> Resultado<()> {
         let guardadas: Vec<Reproduccion> = (self.estado.reproduccion.iter())
@@ -175,6 +213,7 @@ impl<S: Shell> Servicio<S> {
             Peticion::Recargar => {
                 self.recargar();
                 self.actualizar_intervalo(ahora);
+                self.actualizar_fondos(ahora);
             }
         }
         Ok(self.estado_actual(ahora))

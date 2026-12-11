@@ -325,6 +325,38 @@ fn reproduce_playlists_propias() {
 }
 
 #[test]
+fn anadir_fondos_a_una_playlist_en_marcha_cuenta_sin_cambiar_el_fondo() {
+    let e = Entorno::nuevo();
+    let ruta = e.rutas.playlists_propias();
+    let mut propias = nucleo::propias::Propias::default();
+    propias.crear("Mía").unwrap();
+    propias.anadir("Mía", &["333".into()]).unwrap();
+    propias.guardar(&ruta).unwrap();
+    let mut s = e.servicio();
+    s.atender(Peticion::Recargar, 0).unwrap();
+    s.atender(reproducir("Mía"), 0).unwrap();
+    let antes = fondo(&s.atender(Peticion::Estado, 0).unwrap());
+
+    let mut propias = nucleo::propias::Propias::leer(&ruta).unwrap();
+    propias
+        .anadir("Mía", &["111".into(), "222".into()])
+        .unwrap();
+    propias.guardar(&ruta).unwrap();
+    let info = s
+        .atender(Peticion::Recargar, 100)
+        .unwrap()
+        .reproduccion
+        .unwrap();
+    assert_eq!(info.total, 3, "la playlist en marcha ve los fondos nuevos");
+    assert_eq!(
+        info.segundos_restantes,
+        30 * 60 - 100,
+        "no se adelanta el cambio"
+    );
+    assert_eq!(fondo(&s.atender(Peticion::Estado, 100).unwrap()), antes);
+}
+
+#[test]
 fn intervalo_propio_para_una_playlist_de_we_se_aplica_en_marcha() {
     let e = Entorno::nuevo();
     let mut s = e.servicio();

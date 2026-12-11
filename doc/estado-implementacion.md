@@ -158,6 +158,9 @@ rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por
   un fondo puede abarcar todas (escenas repartidas en `wallux-render`, vídeo y web en el QML). Las
   escenas en perspectiva (con cámara 3D) no se reparten: cada pantalla ve la suya entera. RSS del
   rotador con dos playlists en marcha: 4,7 MB.
+- Playlists en marcha (2026-12-11): al recargar (`Peticion::Recargar`, que mandan `propia anadir`,
+  `quitar`, etc.) una playlist que suena toma su lista nueva sin cambiar el fondo ni la hora del
+  próximo (`Servicio::actualizar_fondos`). Antes seguía con la lista de cuando empezó.
 - Ajustes de cada fondo (2026-12-11): las propiedades de usuario de `project.json` (color,
   deslizador, interruptor, desplegable, texto) se ven y se cambian en la ventana (botón «Ajustes»,
   vista -3, `ajustes.rs`) o con `wallux propiedades`. Lo cambiado va a
