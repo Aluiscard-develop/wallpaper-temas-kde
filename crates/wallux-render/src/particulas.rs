@@ -307,7 +307,9 @@ fn instancias(
         }
         return;
     }
-    datos.extend(sistema.particulas.iter().filter_map(|p| {
+    // Una partícula transparente del todo no se ve, pero la gráfica la pintaría igual.
+    let se_ve = |p: &&Particula| d.material.refracta || p.alfa > 1.0 / 512.0;
+    datos.extend(sistema.particulas.iter().filter(se_ve).filter_map(|p| {
         let (uv, relacion) = trozo(d, p);
         let ([x, y], aumento) = sitio(p)?;
         let tam = p.tam * escala * aumento;

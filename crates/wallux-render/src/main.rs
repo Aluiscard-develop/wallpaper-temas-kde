@@ -61,9 +61,9 @@ fn ejecutar() -> Result<(), String> {
             Long("alto") => alto = numero(&mut args)?,
             Long("encaje") => {
                 let texto = args.value().map_err(|e| e.to_string())?;
-                encaje = Encaje::TODOS
-                    .into_iter()
-                    .find(|e| texto == e.nombre().to_lowercase().as_str())
+                encaje = texto
+                    .to_str()
+                    .and_then(Encaje::desde_clave)
                     .ok_or("encaje: ajustar, recortar o estirar")?;
             }
             Value(v) => posicionales.push(v.string().map_err(|e| e.to_string())?),

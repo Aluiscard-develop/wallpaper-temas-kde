@@ -23,6 +23,7 @@ use crate::mips::{self, Mipmaps};
 use crate::mundo::{self, MundoGpu};
 use crate::particulas::ParticulasGpu;
 use crate::raton::Raton;
+use crate::trozos::Rejilla;
 use crate::video::Video;
 use escena::guion::Propiedad;
 
@@ -711,6 +712,7 @@ impl MallaGpu {
         gpu.cola
             .write_buffer(&self.vertices, 0, bytemuck::cast_slice(&datos));
         let mut uvs = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let mut casillas = Rejilla::default();
         for triangulo in m.indices.as_chunks::<3>().0 {
             let Some(v) = triangulo
                 .iter()
@@ -724,14 +726,23 @@ impl MallaGpu {
             if fuera {
                 continue;
             }
+            let mut suyo = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
             for p in v {
                 for k in 0..2 {
-                    uvs[k] = uvs[k].min(p[k + 2]);
-                    uvs[k + 2] = uvs[k + 2].max(p[k + 2]);
+                    suyo[k] = suyo[k].min(p[k + 2]);
+                    suyo[k + 2] = suyo[k + 2].max(p[k + 2]);
                 }
             }
+            casillas.marcar_uv(suyo);
+            for k in 0..2 {
+                uvs[k] = uvs[k].min(suyo[k]);
+                uvs[k + 2] = uvs[k + 2].max(suyo[k + 2]);
+            }
         }
-        (uvs[0] <= uvs[2]).then_some(uvs)
+        (uvs[0] <= uvs[2]).then_some(efectos::Visible {
+            uv: uvs,
+            casillas: Some(casillas),
+        })
     }
 }
 
@@ -1572,7 +1583,10 @@ fn visible(esquinas: &[[f32; 4]; 4]) -> Option<efectos::Visible> {
             caja[k + 2] = caja[k + 2].max(uv);
         }
     }
-    Some(caja)
+    Some(efectos::Visible {
+        uv: caja,
+        casillas: None,
+    })
 }
 
 /// Si se mezcla con lo de debajo de una forma que la GPU no hace sola.

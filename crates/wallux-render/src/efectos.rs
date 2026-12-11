@@ -14,7 +14,8 @@ use escena::shader::{self, Uniforme, enlace_muestreo, enlace_textura};
 use escena::tex::Textura;
 
 use crate::audio::Espectro;
-use crate::gpu::{FORMATO, Gpu};
+use crate::gpu::{FORMATO, Gpu, pase_sobre};
+use crate::trozos::{self, Entrada, Rejilla};
 
 /// Tubería de un pase y su disposición de enlaces, o por qué no se pudo compilar.
 pub type Tuberia = Result<(wgpu::RenderPipeline, wgpu::BindGroupLayout), String>;
@@ -53,13 +54,91 @@ pub struct Entorno<'a> {
     pub puntero_anterior: [f32; 2],
 }
 
-struct PaseGpu {
+pub(crate) struct PaseGpu {
     tuberia: wgpu::RenderPipeline,
     uniforme: wgpu::Buffer,
     bloque: Vec<u8>,
     dinamicos: Vec<(Uniforme, Dinamico)>,
     grupo: wgpu::BindGroup,
     destino: usize,
+    /// Si solo cambia un trozo de la imagen: cuál.
+    trozo: Option<Trozo>,
+}
+
+/// Lo único que cambia un pase: se pinta en `destino` y se copia sobre `origen`, que sigue siendo
+/// la imagen de la capa.
+struct Trozo {
+    origen: usize,
+    cambia: Rejilla,
+}
+
+impl PaseGpu {
+    /// Sube sus uniformes.
+    pub(crate) fn preparar(&self, gpu: &Gpu, entorno: &Entorno<'_>) {
+        if self.dinamicos.is_empty() {
+            gpu.cola.write_buffer(&self.uniforme, 0, &self.bloque);
+        } else {
+            let mut bloque = self.bloque.clone();
+            for (u, d) in &self.dinamicos {
+                escribir_dinamico(&mut bloque, u, d, entorno);
+            }
+            gpu.cola.write_buffer(&self.uniforme, 0, &bloque);
+        }
+    }
+
+    /// Pinta en `destino` solo esos rectángulos, o todo.
+    pub(crate) fn dibujar(
+        &self,
+        gpu: &Gpu,
+        codificador: &mut wgpu::CommandEncoder,
+        destino: &wgpu::TextureView,
+        rectangulos: Option<&[[u32; 4]]>,
+    ) {
+        let load = if rectangulos.is_some() {
+            wgpu::LoadOp::Load
+        } else {
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+        };
+        let mut p = pase_sobre(codificador, destino, load);
+        p.set_pipeline(&self.tuberia);
+        p.set_bind_group(0, &self.grupo, &[]);
+        p.set_vertex_buffer(0, gpu.cuadrado.slice(..));
+        match rectangulos {
+            None => p.draw(0..4, 0..1),
+            Some(lista) => {
+                for [x, y, w, h] in lista {
+                    p.set_scissor_rect(*x, *y, *w, *h);
+                    p.draw(0..4, 0..1);
+                }
+            }
+        }
+    }
+}
+
+/// Copia esos rectángulos (o todo) de una textura a otra del mismo tamaño.
+fn copiar(
+    codificador: &mut wgpu::CommandEncoder,
+    origen: &wgpu::Texture,
+    destino: &wgpu::Texture,
+    rectangulos: Option<&[[u32; 4]]>,
+) {
+    let tam = origen.size();
+    let todo = [[0, 0, tam.width, tam.height]];
+    for &[x, y, width, height] in rectangulos.unwrap_or(&todo) {
+        let sitio = |texture| wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            ..wgpu::Texture::as_image_copy(texture)
+        };
+        codificador.copy_texture_to_texture(
+            sitio(origen),
+            sitio(destino),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
 }
 
 enum PasoGpu {
@@ -68,6 +147,13 @@ enum PasoGpu {
     Copia {
         origen: usize,
         destino: usize,
+    },
+    /// Vuelve a dejar la imagen de la capa en `destino`, en lo que cambian los pases que siguen;
+    /// `None` = entera, porque alguno la pinta entera.
+    Reponer {
+        origen: usize,
+        destino: usize,
+        cambia: Option<Rejilla>,
     },
 }
 
@@ -82,8 +168,14 @@ pub struct EfectosGpu {
     pintada: Cell<bool>,
 }
 
-/// Parte de la capa que se ve, en UV: `[u0, v0, u1, v1]`.
-pub(crate) type Visible = [f32; 4];
+/// Parte de la capa que se ve.
+#[derive(Debug, Clone, Copy)]
+pub struct Visible {
+    /// En UV: `[u0, v0, u1, v1]`.
+    pub uv: [f32; 4],
+    /// Si es una marioneta, las casillas de su textura que usa lo que se ve.
+    pub casillas: Option<Rejilla>,
+}
 
 /// Cuánto se pinta alrededor de lo visible (en UV), por los efectos que desplazan la imagen.
 const MARGEN: f32 = 0.1;
@@ -108,11 +200,15 @@ const DE_LEJOS: [&str; 16] = [
     "motionblur",
 ];
 
+fn de_lejos(e: &Efecto) -> bool {
+    DE_LEJOS.iter().any(|n| e.nombre.contains(n))
+}
+
 /// Rectángulo en píxeles de una textura de `tam` que cubre `visible` con su margen; `None` si no
 /// se ahorra lo bastante para recortar.
 fn recorte(visible: Visible, tam: wgpu::Extent3d) -> Option<[u32; 4]> {
-    let [u0, v0, u1, v1] = visible;
-    if !visible.iter().all(|x| x.is_finite()) {
+    let [u0, v0, u1, v1] = visible.uv;
+    if !visible.uv.iter().all(|x| x.is_finite()) {
         return None;
     }
     #[allow(
@@ -528,13 +624,22 @@ impl EfectosGpu {
                 }
             }
         }
+        // Un pase entero escribe en las dos texturas de ida y vuelta: hay que reponerla entera.
+        if pases
+            .iter()
+            .any(|p| matches!(p, PasoGpu::Shader(p) if p.trozo.is_none()))
+        {
+            for p in &mut pases {
+                if let PasoGpu::Reponer { cambia, .. } = p {
+                    *cambia = None;
+                }
+            }
+        }
         Self {
             pases,
             objetivos: objetivos.into_iter().map(|o| o.vista).collect(),
             salida: actual,
-            locales: efectos
-                .iter()
-                .all(|e| !DE_LEJOS.iter().any(|n| e.nombre.contains(n))),
+            locales: !efectos.iter().any(de_lejos),
             pintada: Cell::new(false),
         }
     }
@@ -561,6 +666,11 @@ impl EfectosGpu {
             });
             intermedias.insert(i.nombre.as_str(), objetivos.len() - 1);
         }
+        // Un efecto de un solo pase puede cambiar solo un trozo.
+        let de_un_pase = efecto.pases.len() == 1
+            && !de_lejos(efecto)
+            && objetivos[0].vista.texture().size() == tam
+            && objetivos[0].vista.texture().format() == FORMATO;
         for paso in &efecto.pases {
             let pase = match paso {
                 Paso::Shader(p) => p,
@@ -587,7 +697,7 @@ impl EfectosGpu {
                     }
                 }
             };
-            let mut entradas: Vec<(usize, wgpu::TextureView, [f32; 4], bool)> = Vec::new();
+            let mut entradas: Vec<Entrada> = Vec::new();
             for (ranura, origen) in &pase.texturas {
                 let (vista, res, repetir) = entrada(
                     gpu,
@@ -604,11 +714,19 @@ impl EfectosGpu {
                 entradas.push((*ranura, vista, res, repetir));
             }
             let destino_res = objetivos[destino].resolucion;
+            let destino_res = [destino_res[0], destino_res[1]];
+            if de_un_pase
+                && pase.destino.is_none()
+                && let Some(r) = trozos::de_pase(gpu, pase, &entradas, destino_res)
+            {
+                actual = Self::por_trozo(gpu, pase, entradas, objetivos, pases, actual, &r)?;
+                continue;
+            }
             pases.push(PasoGpu::Shader(Self::pase(
                 gpu,
                 pase,
                 &entradas,
-                [destino_res[0], destino_res[1]],
+                destino_res,
                 destino,
             )?));
             if pase.destino.is_none() {
@@ -618,10 +736,59 @@ impl EfectosGpu {
         Ok(actual)
     }
 
-    fn pase(
+    /// Añade un pase que solo cambia `cambia`: lo pinta en la otra textura y lo copia de vuelta.
+    /// Devuelve dónde queda la imagen.
+    fn por_trozo(
+        gpu: &Gpu,
+        pase: &Pase,
+        mut entradas: Vec<Entrada>,
+        objetivos: &[Objetivo],
+        pases: &mut Vec<PasoGpu>,
+        actual: usize,
+        cambia: &Rejilla,
+    ) -> Result<usize, String> {
+        let origen = actual.max(1);
+        let destino = 3 - origen;
+        if actual == 0 {
+            // La imagen original no se toca: se trabaja sobre una copia.
+            pases.push(PasoGpu::Reponer {
+                origen: 0,
+                destino: origen,
+                cambia: Some(Rejilla::default()),
+            });
+            for e in &mut entradas {
+                if matches!(pase.texturas.get(&e.0), Some(Origen::Anterior)) {
+                    e.1 = objetivos[origen].vista.clone();
+                }
+            }
+        }
+        let [w, h, ..] = objetivos[destino].resolucion;
+        let mut hecho = Self::pase(gpu, pase, &entradas, [w, h], destino)?;
+        // Al empezar el cuadro se repone lo que cambia, si no lo repinta otro pase entero.
+        for p in pases.iter_mut().rev() {
+            match p {
+                PasoGpu::Shader(p) if p.trozo.is_some() => {}
+                PasoGpu::Reponer { cambia: todo, .. } => {
+                    if let Some(todo) = todo {
+                        todo.unir(cambia);
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        hecho.trozo = Some(Trozo {
+            origen,
+            cambia: *cambia,
+        });
+        pases.push(PasoGpu::Shader(hecho));
+        Ok(origen)
+    }
+
+    pub(crate) fn pase(
         gpu: &Gpu,
         de: &Pase,
-        entradas: &[(usize, wgpu::TextureView, [f32; 4], bool)],
+        entradas: &[Entrada],
         destino: [f32; 2],
         indice_destino: usize,
     ) -> Result<PaseGpu, String> {
@@ -695,6 +862,7 @@ impl EfectosGpu {
             dinamicos,
             grupo,
             destino: indice_destino,
+            trozo: None,
         })
     }
 
@@ -743,57 +911,62 @@ impl EfectosGpu {
             return;
         }
         let visible = visible.filter(|_| self.locales && !primera);
+        // Rectángulos de lo que cambia, sin lo que no se ve.
+        let a_la_vista = |cambia: &Rejilla, tam| {
+            let cambia = match visible.and_then(|v| v.casillas) {
+                Some(se_ven) => cambia.comun(&se_ven),
+                None => *cambia,
+            };
+            let mut lista = cambia.rectangulos(tam);
+            if let Some(v) = visible.and_then(|v| recorte(v, tam)) {
+                lista = lista.iter().filter_map(|r| trozos::comun(*r, v)).collect();
+            }
+            lista
+        };
+        let textura = |i: usize| self.objetivos[i].texture();
         for paso in &self.pases {
             let pase = match paso {
                 PasoGpu::Shader(p) => p,
                 PasoGpu::Copia { origen, destino } => {
-                    let origen = self.objetivos[*origen].texture();
-                    codificador.copy_texture_to_texture(
-                        origen.as_image_copy(),
-                        self.objetivos[*destino].texture().as_image_copy(),
-                        origen.size(),
+                    copiar(codificador, textura(*origen), textura(*destino), None);
+                    continue;
+                }
+                PasoGpu::Reponer {
+                    origen,
+                    destino,
+                    cambia,
+                } => {
+                    let tam = textura(*destino).size();
+                    let lista = cambia
+                        .filter(|_| quieta && !primera)
+                        .map(|r| a_la_vista(&r, tam));
+                    copiar(
+                        codificador,
+                        textura(*origen),
+                        textura(*destino),
+                        lista.as_deref(),
                     );
                     continue;
                 }
             };
-            if pase.dinamicos.is_empty() {
-                gpu.cola.write_buffer(&pase.uniforme, 0, &pase.bloque);
-            } else {
-                let mut bloque = pase.bloque.clone();
-                for (u, d) in &pase.dinamicos {
-                    escribir_dinamico(&mut bloque, u, d, entorno);
+            let destino = &self.objetivos[pase.destino];
+            let tam = destino.texture().size();
+            pase.preparar(gpu, entorno);
+            if let Some(t) = &pase.trozo {
+                let lista = a_la_vista(&t.cambia, tam);
+                if !lista.is_empty() {
+                    pase.dibujar(gpu, codificador, destino, Some(&lista));
+                    copiar(
+                        codificador,
+                        destino.texture(),
+                        textura(t.origen),
+                        Some(&lista),
+                    );
                 }
-                gpu.cola.write_buffer(&pase.uniforme, 0, &bloque);
+            } else {
+                let recortar = visible.and_then(|v| recorte(v, tam)).map(|r| [r]);
+                pase.dibujar(gpu, codificador, destino, recortar.as_ref().map(|r| &r[..]));
             }
-            let tam = self.objetivos[pase.destino].texture().size();
-            let recortar = visible.and_then(|v| recorte(v, tam));
-            let mut p = codificador.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("efecto"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.objetivos[pase.destino],
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: if recortar.is_some() {
-                            wgpu::LoadOp::Load
-                        } else {
-                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                        },
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if let Some([x, y, w, h]) = recortar {
-                p.set_scissor_rect(x, y, w, h);
-            }
-            p.set_pipeline(&pase.tuberia);
-            p.set_bind_group(0, &pase.grupo, &[]);
-            p.set_vertex_buffer(0, gpu.cuadrado.slice(..));
-            p.draw(0..4, 0..1);
         }
     }
 }
