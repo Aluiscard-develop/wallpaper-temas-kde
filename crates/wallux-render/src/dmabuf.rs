@@ -1,8 +1,8 @@
 //! Cuadros por dmabuf: la imagen pintada se queda en la memoria de vídeo y Plasma la lee de ahí,
 //! sin el viaje GPU → CPU → memoria compartida → GPU del camino por memoria compartida.
 //!
-//! Cada pantalla tiene un anillo de imágenes RGBA lineales (modificador `DRM_FORMAT_MOD_LINEAR`,
-//! el que entienden todos los controladores) exportadas como dmabuf. El hilo de pintado copia el
+//! Cada pantalla tiene un anillo de imágenes RGBA exportadas como dmabuf, con la disposición en
+//! memoria (modificador) que prefiere la GPU. El hilo de pintado copia el
 //! lienzo a la que `PipeWire` le deja libre; el otro hilo la entrega. wgpu no sabe exportar
 //! memoria, así que la imagen se crea con Vulkan crudo y se envuelve como textura de wgpu.
 
@@ -27,6 +27,8 @@ pub struct Imagen {
     /// Bytes por fila.
     pub stride: u32,
     pub offset: u32,
+    /// Disposición en memoria (`DRM_FORMAT_MOD_…`).
+    pub modificador: u64,
     /// Tamaño de la memoria exportada.
     pub tam: u32,
 }
@@ -48,7 +50,7 @@ fn tiene(extensiones: &[&CStr], nombre: &CStr) -> bool {
     extensiones.contains(&nombre)
 }
 
-/// Si la GPU puede exportar imágenes RGBA lineales como dmabuf.
+/// Si la GPU puede exportar imágenes RGBA como dmabuf.
 pub fn disponible(gpu: &Gpu) -> bool {
     // SAFETY: solo se consultan propiedades; el dispositivo de wgpu vive más que la consulta.
     let Some(hal) = (unsafe { gpu.dispositivo.as_hal::<Vulkan>() }) else {
@@ -60,23 +62,93 @@ pub fn disponible(gpu: &Gpu) -> bool {
     {
         return false;
     }
+    let modificadores = tiene(ext, ash::ext::image_drm_format_modifier::NAME);
+    !candidatos(&hal, modificadores).is_empty()
+}
+
+type Dispositivo = wgpu::hal::vulkan::Device;
+
+/// Modificadores en los que la GPU sabe exportar una imagen RGBA: los suyos propios o, si no
+/// tiene, el lineal. NVIDIA no deja a Plasma leer imágenes lineales, por eso van primero.
+fn candidatos(hal: &Dispositivo, con_modificadores: bool) -> Vec<u64> {
     let instancia = hal.shared_instance().raw_instance();
+    let fisico = hal.raw_physical_device();
+    if !con_modificadores {
+        return if exportable(hal, None) {
+            vec![MODIFICADOR_LINEAL]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut lista = vk::DrmFormatModifierPropertiesListEXT::default();
+    let mut props = vk::FormatProperties2::default().push_next(&mut lista);
+    // SAFETY: estructuras válidas; la primera llamada solo cuenta.
+    unsafe {
+        instancia.get_physical_device_format_properties2(
+            fisico,
+            vk::Format::R8G8B8A8_UNORM,
+            &mut props,
+        );
+    }
+    let cuantos = lista.drm_format_modifier_count as usize;
+    let mut datos = vec![vk::DrmFormatModifierPropertiesEXT::default(); cuantos];
+    let mut lista = vk::DrmFormatModifierPropertiesListEXT::default()
+        .drm_format_modifier_properties(&mut datos);
+    let mut props = vk::FormatProperties2::default().push_next(&mut lista);
+    // SAFETY: `datos` tiene sitio para los que contó la llamada anterior.
+    unsafe {
+        instancia.get_physical_device_format_properties2(
+            fisico,
+            vk::Format::R8G8B8A8_UNORM,
+            &mut props,
+        );
+    }
+    let validos: Vec<u64> = datos
+        .iter()
+        .filter(|d| {
+            d.drm_format_modifier_plane_count == 1
+                && d.drm_format_modifier_tiling_features
+                    .contains(vk::FormatFeatureFlags::TRANSFER_DST)
+        })
+        .map(|d| d.drm_format_modifier)
+        .filter(|&m| exportable(hal, Some(m)))
+        .collect();
+    let propios: Vec<u64> = validos
+        .iter()
+        .copied()
+        .filter(|&m| m != MODIFICADOR_LINEAL)
+        .collect();
+    if propios.is_empty() { validos } else { propios }
+}
+
+/// Si una imagen RGBA con ese modificador (o lineal, sin él) se puede exportar como dmabuf.
+fn exportable(hal: &Dispositivo, modificador: Option<u64>) -> bool {
     let mut externa = vk::PhysicalDeviceExternalImageFormatInfo::default().handle_type(DMA_BUF);
-    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+    let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+        .drm_format_modifier(modificador.unwrap_or(MODIFICADOR_LINEAL))
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    let mut info = vk::PhysicalDeviceImageFormatInfo2::default()
         .format(vk::Format::R8G8B8A8_UNORM)
         .ty(vk::ImageType::TYPE_2D)
-        .tiling(vk::ImageTiling::LINEAR)
         .usage(vk::ImageUsageFlags::TRANSFER_DST)
         .push_next(&mut externa);
+    info = if modificador.is_some() {
+        info.tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .push_next(&mut drm)
+    } else {
+        info.tiling(vk::ImageTiling::LINEAR)
+    };
     let mut props_externas = vk::ExternalImageFormatProperties::default();
     let mut props = vk::ImageFormatProperties2::default().push_next(&mut props_externas);
     // SAFETY: estructuras válidas y encadenadas por ash.
     let ok = unsafe {
-        instancia.get_physical_device_image_format_properties2(
-            hal.raw_physical_device(),
-            &info,
-            &mut props,
-        )
+        hal.shared_instance()
+            .raw_instance()
+            .get_physical_device_image_format_properties2(
+                hal.raw_physical_device(),
+                &info,
+                &mut props,
+            )
     }
     .is_ok();
     ok && props_externas
@@ -97,8 +169,15 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
         let disp = hal.raw_device();
         let instancia = hal.shared_instance().raw_instance();
         let fisico = hal.raw_physical_device();
+        let con_modificadores = tiene(
+            hal.enabled_device_extensions(),
+            ash::ext::image_drm_format_modifier::NAME,
+        );
+        let lista = candidatos(&hal, con_modificadores);
+        let mut drm =
+            vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(&lista);
         let mut externa = vk::ExternalMemoryImageCreateInfo::default().handle_types(DMA_BUF);
-        let creacion = vk::ImageCreateInfo::default()
+        let mut creacion = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(vk::Format::R8G8B8A8_UNORM)
             .extent(vk::Extent3D {
@@ -114,6 +193,12 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED)
             .push_next(&mut externa);
+        if con_modificadores {
+            // El controlador elige de la lista el que más le conviene.
+            creacion = creacion
+                .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+                .push_next(&mut drm);
+        }
         let imagen = disp
             .create_image(&creacion, None)
             .map_err(|e| format!("vkCreateImage: {e}"))?;
@@ -158,10 +243,24 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
                 return Err(format!("vkGetMemoryFdKHR: {e}"));
             }
         };
+        let mut modificador = MODIFICADOR_LINEAL;
+        if con_modificadores {
+            let mut elegido = vk::ImageDrmFormatModifierPropertiesEXT::default();
+            let drm_fn = ash::ext::image_drm_format_modifier::Device::new(instancia, disp);
+            if let Err(e) = drm_fn.get_image_drm_format_modifier_properties(imagen, &mut elegido) {
+                liberar();
+                return Err(format!("vkGetImageDrmFormatModifierPropertiesEXT: {e}"));
+            }
+            modificador = elegido.drm_format_modifier;
+        }
         let disposicion = disp.get_image_subresource_layout(
             imagen,
             vk::ImageSubresource {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
+                aspect_mask: if con_modificadores {
+                    vk::ImageAspectFlags::MEMORY_PLANE_0_EXT
+                } else {
+                    vk::ImageAspectFlags::COLOR
+                },
                 mip_level: 0,
                 array_layer: 0,
             },
@@ -181,6 +280,7 @@ pub fn crear(gpu: &Gpu, tam: [u32; 2]) -> Result<Imagen, String> {
             fd,
             stride,
             offset,
+            modificador,
             tam: bytes,
         })
     }

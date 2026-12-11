@@ -261,6 +261,7 @@ impl Hilo<'_> {
                         fd: i.fd.try_clone().ok()?,
                         stride: i.stride,
                         offset: i.offset,
+                        modificador: i.modificador,
                         tam: i.tam,
                     })
                 })
@@ -324,6 +325,12 @@ fn crear_anillo(gpu: &Gpu, tam: [u32; 2]) -> Result<Anillo, String> {
     let imagenes = (0..ANILLO)
         .map(|_| dmabuf::crear(gpu, tam))
         .collect::<Result<Vec<_>, _>>()?;
+    if imagenes
+        .iter()
+        .any(|i| i.modificador != imagenes[0].modificador || i.stride != imagenes[0].stride)
+    {
+        return Err("las imágenes del anillo no son iguales".into());
+    }
     Ok(Anillo {
         imagenes,
         libre: Arc::new(AtomicI32::new(-1)),

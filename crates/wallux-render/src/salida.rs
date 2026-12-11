@@ -35,6 +35,8 @@ pub struct Plano {
     pub fd: OwnedFd,
     pub stride: u32,
     pub offset: u32,
+    /// Disposición en memoria (`DRM_FORMAT_MOD_…`).
+    pub modificador: u64,
     pub tam: u32,
 }
 
@@ -168,7 +170,7 @@ fn bufers(tam: [u32; 2]) -> Result<Vec<u8>, pw::Error> {
     serializar(&Value::Object(objeto))
 }
 
-fn formato_dmabuf(tam: [u32; 2]) -> Result<Vec<u8>, pw::Error> {
+fn formato_dmabuf(tam: [u32; 2], modificador: u64) -> Result<Vec<u8>, pw::Error> {
     use spa::param::format::{FormatProperties, MediaSubtype, MediaType};
     use spa::param::video::VideoFormat;
     let propiedad = |clave: FormatProperties, flags: PropertyFlags, value: Value| Property {
@@ -196,12 +198,11 @@ fn formato_dmabuf(tam: [u32; 2]) -> Result<Vec<u8>, pw::Error> {
                 nada,
                 Value::Id(spa::utils::Id(VideoFormat::RGBA.as_raw())),
             ),
-            // Un solo modificador: lineal. Obligatorio, así solo casa con quien acepta dmabuf.
+            // Un solo modificador: el de las imágenes del anillo. Obligatorio, así solo casa con quien acepta dmabuf.
             propiedad(
                 FormatProperties::VideoModifier,
                 PropertyFlags::MANDATORY,
-                #[allow(clippy::cast_possible_wrap)] // DRM_FORMAT_MOD_LINEAR es 0
-                Value::Long(crate::dmabuf::MODIFICADOR_LINEAL as i64),
+                Value::Long(modificador.cast_signed()),
             ),
             propiedad(
                 FormatProperties::VideoSize,
@@ -443,7 +444,7 @@ impl Salida {
                 *pw::keys::NODE_DESCRIPTION => "Fondo de Wallux",
             },
         )?;
-        let propios = !planos.is_empty();
+        let modificador = planos.first().map(|p| p.modificador);
         let estado = Rc::new(RefCell::new(Estado {
             tam,
             rgba: Vec::new(),
@@ -508,8 +509,8 @@ impl Salida {
             })
             .register()?;
         let mut formatos = Vec::new();
-        if propios {
-            formatos.push(formato_dmabuf(tam)?);
+        if let Some(m) = modificador {
+            formatos.push(formato_dmabuf(tam, m)?);
         }
         formatos.push(formato(tam)?);
         let mut pods: Vec<&Pod> = formatos
@@ -517,7 +518,7 @@ impl Salida {
             .map(|d| Pod::from_bytes(d).ok_or(pw::Error::CreationFailed))
             .collect::<Result<_, _>>()?;
         let mut banderas = pw::stream::StreamFlags::DRIVER | pw::stream::StreamFlags::MAP_BUFFERS;
-        if propios {
+        if modificador.is_some() {
             banderas |= pw::stream::StreamFlags::ALLOC_BUFFERS;
         }
         flujo.connect(spa::utils::Direction::Output, None, banderas, &mut pods)?;
