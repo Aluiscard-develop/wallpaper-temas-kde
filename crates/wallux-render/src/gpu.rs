@@ -20,6 +20,7 @@ use crate::efectos::{self, EfectosGpu, Entorno, Salidas};
 use crate::geometria::{Vista, esquinas};
 use crate::guiones::{Cambio, Guiones, Marco};
 use crate::mips::{self, Mipmaps};
+use crate::mundo::{self, MundoGpu};
 use crate::particulas::ParticulasGpu;
 use crate::raton::Raton;
 use crate::video::Video;
@@ -904,6 +905,15 @@ fn aligerar_capas(capas: &mut [Capa], ligeras: &mut Ligeras) {
 }
 
 /// Una escena ya subida a la GPU.
+/// Capas seguidas que se pintan en un mismo pase, con las partículas de entre medias.
+struct Tramo {
+    rango: std::ops::Range<usize>,
+    /// Con las partículas de antes de la primera capa.
+    primeras: bool,
+    /// Con las de después de la última.
+    ultimas: bool,
+}
+
 pub struct EscenaGpu {
     pub escena: Escena,
     capas: Vec<CapaGpu>,
@@ -917,6 +927,8 @@ pub struct EscenaGpu {
     particulas: Vec<ParticulasGpu>,
     /// Se crea al pintar, cuando se sabe el tamaño de la salida.
     bloom: Option<crate::bloom::BloomGpu>,
+    /// Modelos 3D.
+    mundo: Option<MundoGpu>,
     guiones: Option<Guiones>,
     /// Espectro de audio compartido con la captura; `None` = silencio.
     audio: Option<Arc<Audio>>,
@@ -976,6 +988,9 @@ impl EscenaGpu {
                 )
             })
             .collect();
+        let mundo = MundoGpu::nuevo(gpu, &escena.mundo, &mut vistas);
+        // Todo lo suyo está ya en la GPU.
+        escena.mundo.objetos = Vec::new();
         aligerar_capas(&mut escena.capas, &mut ligeras);
         let guiones = Guiones::nuevos(&escena);
         if let Some(g) = &guiones {
@@ -992,6 +1007,7 @@ impl EscenaGpu {
             copia: None,
             particulas,
             bloom: None,
+            mundo,
             guiones,
             audio: None,
             ultimo: 0.0,
@@ -1029,6 +1045,7 @@ impl EscenaGpu {
             || self.capas.iter().any(|c| c.video.is_some())
             || !self.particulas.is_empty()
             || self.escena.temblor.is_some()
+            || self.mundo.is_some()
     }
 
     /// Toma el audio del equipo para las escenas que reaccionan al sonido.
@@ -1272,7 +1289,17 @@ impl EscenaGpu {
             p.objeto.enganche.clone_from(&o.enganche);
         }
         let e = &self.escena;
+        // En perspectiva no hay bandas ni recortes: la cámara se abre a lo que mida la pantalla.
+        let encaje = if e.mundo.camara.is_some() {
+            Encaje::Estirar
+        } else {
+            encaje
+        };
         let vista = Vista::nueva([e.ancho, e.alto], tam, encaje);
+        let cuadro = mundo::cuadro(&e.mundo, &vista, tam, segundos);
+        #[allow(clippy::cast_precision_loss)] // tamaño de pantalla
+        let camara = (e.mundo.camara.is_some())
+            .then(|| (cuadro.vista(), tam[0] as f32 / tam[1].max(1) as f32));
         let listas = self.preparar_capas(gpu, &vista, segundos);
         let mut codificador =
             gpu.dispositivo
@@ -1299,7 +1326,7 @@ impl EscenaGpu {
             vista.centro[1] - (self.puntero[1] * 2.0 - 1.0) * vista.medio[1],
         ];
         for (p, sitio) in self.particulas.iter_mut().zip(&sitios) {
-            p.preparar(gpu, &vista, segundos, sitio, raton);
+            p.preparar(gpu, &vista, segundos, sitio, raton, camara);
         }
         for g in &mut self.capas {
             if let Some((video, destino)) = &mut g.video {
@@ -1339,15 +1366,43 @@ impl EscenaGpu {
         let mut load = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
         // La escena se pinta por tramos: una capa que lee lo de debajo obliga a cerrar el pase.
         let mut desde = 0;
-        for i in 0..e.capas.len() {
+        if let Some(m) = &mut self.mundo {
+            let fondo = wgpu::Color { r, g, b, a: 1.0 };
+            m.preparar(gpu, &mut codificador, &cuadro, tam, &entorno, fondo);
+        }
+        // Si faltan por pintar las partículas que van justo antes del tramo.
+        let mut primeras = true;
+        for i in 0..=e.capas.len() {
+            if let Some(m) = self.mundo.as_ref().filter(|m| m.hay_en(i)) {
+                // Los modelos van antes que las partículas de su mismo sitio.
+                let tramo = Tramo {
+                    rango: desde..i,
+                    primeras: primeras && i > desde,
+                    ultimas: false,
+                };
+                self.tramo(gpu, &mut codificador, lienzo, load, &listas, &tramo);
+                m.pintar(&mut codificador, lienzo, i);
+                load = wgpu::LoadOp::Load;
+                desde = i;
+                primeras = true;
+            }
+            if i == e.capas.len() {
+                break;
+            }
             let captura = e.capas[i].clase == Clase::Captura;
             let usada = self.usadas.contains(&e.capas[i].id);
             if !(listas[i].visible && lee_lo_de_debajo(&e.capas[i]) || captura && usada) {
                 continue;
             }
-            self.tramo(gpu, &mut codificador, lienzo, load, &listas, desde..i);
+            let tramo = Tramo {
+                rango: desde..i,
+                primeras,
+                ultimas: true,
+            };
+            self.tramo(gpu, &mut codificador, lienzo, load, &listas, &tramo);
             load = wgpu::LoadOp::Load;
             desde = i;
+            primeras = false;
             if captura {
                 self.efectos_de_capa(gpu, &mut codificador, i, &listas[i], &entorno, Some(lienzo));
             }
@@ -1367,7 +1422,11 @@ impl EscenaGpu {
             lienzo,
             load,
             &listas,
-            desde..e.capas.len(),
+            &Tramo {
+                rango: desde..e.capas.len(),
+                primeras,
+                ultimas: true,
+            },
         );
         if let Some(b) = &self.bloom {
             b.pintar(&mut codificador, destino);
@@ -1385,9 +1444,8 @@ impl EscenaGpu {
         lienzo: &wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
         listas: &[CapaLista],
-        rango: std::ops::Range<usize>,
+        tramo: &Tramo,
     ) {
-        let primero = matches!(load, wgpu::LoadOp::Clear(_));
         let mut pase = pase_sobre(codificador, lienzo, load);
         let particulas = |pase: &mut wgpu::RenderPass<'_>, despues_de: usize| {
             for p in self
@@ -1398,10 +1456,10 @@ impl EscenaGpu {
                 p.dibujar(gpu, pase);
             }
         };
-        if primero {
-            particulas(&mut pase, 0);
+        if tramo.primeras {
+            particulas(&mut pase, tramo.rango.start);
         }
-        for i in rango {
+        for i in tramo.rango.clone() {
             let (capa, g) = (&self.escena.capas[i], &self.capas[i]);
             if listas[i].visible {
                 let imagen = listas[i].imagen.min(g.grupos.len().saturating_sub(1));
@@ -1428,7 +1486,9 @@ impl EscenaGpu {
                     pase.draw(0..6, 0..1);
                 }
             }
-            particulas(&mut pase, i + 1);
+            if tramo.ultimas || i + 1 < tramo.rango.end {
+                particulas(&mut pase, i + 1);
+            }
         }
     }
 }

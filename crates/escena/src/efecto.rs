@@ -64,7 +64,7 @@ pub struct Efecto {
 }
 
 /// Uniformes que pone el renderizador en cada cuadro; el resto sale del material.
-pub const DEL_SISTEMA: [&str; 16] = [
+pub const DEL_SISTEMA: [&str; 23] = [
     "g_Time",
     "g_Daytime",
     "g_PointerPosition",
@@ -81,6 +81,13 @@ pub const DEL_SISTEMA: [&str; 16] = [
     "g_ParallaxPosition",
     "g_Brightness",
     "g_UserAlpha",
+    "g_EyePosition",
+    "g_ViewUp",
+    "g_ViewRight",
+    "g_LightsPosition",
+    "g_LightsColorRadius",
+    "g_LightAmbientColor",
+    "g_LightSkylightColor",
 ];
 
 fn es_del_sistema(nombre: &str) -> bool {
@@ -185,6 +192,37 @@ impl Cargador<'_> {
         }))
     }
 
+    /// El material de una pieza de un modelo 3D, con el formato de sus texturas en los combos
+    /// (`TEX1FORMAT`…) como hace WE.
+    pub fn pieza(&mut self, ruta: &str) -> Resultado<Pase> {
+        let material = self.fuente.leer_json(ruta)?;
+        let mut combos = serde_json::Map::new();
+        let texturas = material.pointer("/passes/0/textures");
+        for (i, t) in texturas
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if let Some(n) = t.as_str().filter(|n| !n.starts_with("_rt_")) {
+                let formato = match (self.texturas)(n)?.formato {
+                    tex::Formato::Rgba8888 => 0,
+                    tex::Formato::Dxt5 => 4,
+                    tex::Formato::Dxt3 => 6,
+                    tex::Formato::Dxt1 => 7,
+                    tex::Formato::Rg88 => 8,
+                    tex::Formato::R8 => 9,
+                };
+                combos.insert(format!("TEX{i}FORMAT"), formato.into());
+            }
+        }
+        self.pase(
+            &serde_json::json!({ "material": ruta }),
+            Some(&serde_json::json!({ "combos": combos })),
+            &[],
+        )
+    }
+
     /// El material de una capa como si fuera un efecto de un pase, para los materiales que traen
     /// su propio shader.
     pub fn material(&mut self, ruta: &str) -> Resultado<Efecto> {
@@ -259,18 +297,7 @@ impl Cargador<'_> {
             texturas.insert(m.ranura, origen);
         }
 
-        // Constantes: las del material, luego las de la escena; si no, la de por defecto.
-        let mut valores: BTreeMap<String, Value> = BTreeMap::new();
-        for fuente in [Some(pase_material), ajustes].into_iter().flatten() {
-            if let Some(c) = fuente
-                .get("constantshadervalues")
-                .and_then(Value::as_object)
-            {
-                for (k, v) in c {
-                    valores.insert(k.clone(), v.clone());
-                }
-            }
-        }
+        let valores = self.valores(pase_material, ajustes);
         let constantes = traducido
             .uniformes
             .iter()
@@ -306,6 +333,35 @@ impl Cargador<'_> {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         })
+    }
+
+    /// Constantes de un pase: las del material, luego las de la escena y por último las que manda
+    /// una propiedad del fondo.
+    fn valores(&self, pase_material: &Value, ajustes: Option<&Value>) -> BTreeMap<String, Value> {
+        let mut valores: BTreeMap<String, Value> = BTreeMap::new();
+        for fuente in [Some(pase_material), ajustes].into_iter().flatten() {
+            if let Some(c) = fuente
+                .get("constantshadervalues")
+                .and_then(Value::as_object)
+            {
+                for (k, v) in c {
+                    valores.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        // Las que manda una propiedad del fondo (`usershadervalues`: propiedad → constante).
+        if let Some(mandan) = pase_material
+            .get("usershadervalues")
+            .and_then(Value::as_object)
+        {
+            let propiedades = crate::escena::propiedades(self.fuente);
+            for (propiedad, constante) in mandan {
+                if let (Some(v), Some(c)) = (propiedades.get(propiedad), constante.as_str()) {
+                    valores.insert(c.to_owned(), v.clone());
+                }
+            }
+        }
+        valores
     }
 }
 
@@ -358,7 +414,7 @@ fn combos_de(pase_material: &Value, ajustes: Option<&Value>) -> BTreeMap<String,
             for (k, v) in c {
                 #[allow(clippy::cast_possible_truncation)] // opciones pequeñas
                 if let Some(n) = v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)) {
-                    combos.insert(k.clone(), n);
+                    combos.insert(k.to_uppercase(), n);
                 }
             }
         }

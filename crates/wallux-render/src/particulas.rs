@@ -9,6 +9,7 @@ use escena::tex::Formato;
 
 use crate::geometria::Vista;
 use crate::gpu::Gpu;
+use escena::glam::{Mat4, Vec3};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -30,6 +31,33 @@ struct UniformeVista {
     escala: [f32; 2],
     giro: [f32; 2],
     textura: [f32; 2],
+}
+
+/// Cómo se ven en perspectiva las partículas de un objeto.
+#[derive(Clone, Copy)]
+pub struct Perspectiva {
+    /// Del objeto a coordenadas de recorte.
+    matriz: Mat4,
+    aspecto: f32,
+    /// Lo que mide en pantalla algo de tamaño 1 a distancia 1.
+    aumento: f32,
+}
+
+impl Perspectiva {
+    /// `vista` va del mundo a recorte y `objeto`, del objeto al mundo.
+    pub fn nueva(vista: Mat4, objeto: Mat4, aspecto: f32) -> Self {
+        Self {
+            matriz: vista * objeto,
+            aspecto,
+            aumento: vista.row(1).truncate().length() * objeto.x_axis.truncate().length(),
+        }
+    }
+
+    /// Sitio en pantalla (alto de −1 a 1) y aumento; `None` si queda detrás de la cámara.
+    fn de(&self, p: [f32; 3]) -> Option<([f32; 2], f32)> {
+        let r = self.matriz * Vec3::from(p).extend(1.0);
+        (r.w > 0.01).then(|| ([r.x / r.w * self.aspecto, r.y / r.w], self.aumento / r.w))
+    }
 }
 
 /// Un sistema y los que salen de él.
@@ -147,8 +175,14 @@ impl Grupo {
         }
     }
 
-    fn subir(&mut self, gpu: &Gpu, vista: &Vista, sitio: &Colocacion) {
-        instancias(&self.sistema, self.escala, &mut self.datos);
+    fn subir(
+        &mut self,
+        gpu: &Gpu,
+        vista: &Vista,
+        sitio: &Colocacion,
+        perspectiva: Option<&Perspectiva>,
+    ) {
+        instancias(&self.sistema, self.escala, perspectiva, &mut self.datos);
         self.vivas = u32::try_from(self.datos.len()).unwrap_or(0);
         if !self.datos.is_empty() {
             gpu.cola
@@ -170,7 +204,7 @@ impl Grupo {
         gpu.cola
             .write_buffer(&self.uniforme, 0, bytemuck::bytes_of(&u));
         for (.., hijo) in &mut self.hijos {
-            hijo.subir(gpu, vista, sitio);
+            hijo.subir(gpu, vista, sitio, perspectiva);
         }
     }
 
@@ -224,26 +258,38 @@ fn trozo(d: &Definicion, p: &Particula) -> ([f32; 4], f32) {
 }
 
 #[allow(clippy::many_single_char_names)] // cuentas con vectores
-fn instancias(sistema: &Sistema, escala: f32, datos: &mut Vec<Instancia>) {
+fn instancias(
+    sistema: &Sistema,
+    escala: f32,
+    perspectiva: Option<&Perspectiva>,
+    datos: &mut Vec<Instancia>,
+) {
     let d = &sistema.definicion;
     datos.clear();
     let tinte = f32::from(u8::from(d.material.refracta));
+    // Dónde se ve y cuánto se agranda.
     let sitio = |p: &Particula| {
-        [
+        let [x, y] = [
             p.posicion[0] + p.desplazamiento[0],
             p.posicion[1] + p.desplazamiento[1],
-        ]
+        ];
+        match perspectiva {
+            Some(per) => per.de([x, y, p.posicion[2]]),
+            None => Some(([x, y], 1.0)),
+        }
     };
     let color = |p: &Particula| [p.color[0], p.color[1], p.color[2], p.alfa.clamp(0.0, 1.0)];
     if d.dibujo == Dibujo::Cuerda {
         #[allow(clippy::cast_precision_loss)] // pocas
         let tramos = sistema.particulas.len().saturating_sub(1).max(1) as f32;
-        let mut k = 0.0;
+        let mut tramo = 0.0;
         for par in sistema.particulas.windows(2) {
-            let (a, b) = (sitio(&par[0]), sitio(&par[1]));
+            let (Some((a, k)), Some((b, _))) = (sitio(&par[0]), sitio(&par[1])) else {
+                continue;
+            };
             let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
             let largo = dx.hypot(dy).max(1e-3);
-            let ancho = f32::midpoint(par[0].tam, par[1].tam) * escala / largo;
+            let ancho = f32::midpoint(par[0].tam, par[1].tam) * escala * k / largo;
             let [u0, v0, u1, v1] = trozo(d, &par[0]).0;
             let v = |f: f32| v0 + (v1 - v0) * f / tramos;
             datos.push(Instancia {
@@ -254,17 +300,17 @@ fn instancias(sistema: &Sistema, escala: f32, datos: &mut Vec<Instancia>) {
                     -dx * ancho,
                 ],
                 alto: [dx, dy, tinte, 0.0],
-                uv: [u0, v(k + 1.0), u1, v(k)],
+                uv: [u0, v(tramo + 1.0), u1, v(tramo)],
                 color: color(&par[0]),
             });
-            k += 1.0;
+            tramo += 1.0;
         }
         return;
     }
-    datos.extend(sistema.particulas.iter().map(|p| {
+    datos.extend(sistema.particulas.iter().filter_map(|p| {
         let (uv, relacion) = trozo(d, p);
-        let tam = p.tam * escala;
-        let [x, y] = sitio(p);
+        let ([x, y], aumento) = sitio(p)?;
+        let tam = p.tam * escala * aumento;
         let (ancho, alto) = match d.dibujo {
             Dibujo::Estela {
                 longitud,
@@ -286,12 +332,12 @@ fn instancias(sistema: &Sistema, escala: f32, datos: &mut Vec<Instancia>) {
                 )
             }
         };
-        Instancia {
+        Some(Instancia {
             sitio: [x, y, ancho[0], ancho[1]],
             alto: [alto[0], alto[1], tinte, 0.0],
             uv,
             color: color(p),
-        }
+        })
     }));
 }
 
@@ -313,7 +359,8 @@ impl ParticulasGpu {
     }
 
     /// Simula hasta el segundo `segundos` y sube las instancias y la vista; `sitio` es dónde está
-    /// el objeto en la escena y `raton`, dónde está el cursor.
+    /// el objeto en la escena y `raton`, dónde está el cursor. `camara`: en una escena en
+    /// perspectiva, del mundo a recorte y la proporción de la pantalla.
     pub fn preparar(
         &mut self,
         gpu: &Gpu,
@@ -321,6 +368,7 @@ impl ParticulasGpu {
         segundos: f32,
         sitio: &Colocacion,
         raton: [f32; 2],
+        camara: Option<(Mat4, f32)>,
     ) {
         self.visible = sitio.visible;
         let dt = self.ultimo.map_or(0.0, |u| (segundos - u).max(0.0));
@@ -344,7 +392,25 @@ impl ParticulasGpu {
             self.grupo.avanzar(paso, Salidas::Propia);
             resto -= paso;
         }
-        self.grupo.subir(gpu, vista, sitio);
+        let perspectiva =
+            camara.map(|(vista, aspecto)| Perspectiva::nueva(vista, self.objeto.matriz, aspecto));
+        if let Some(p) = &perspectiva {
+            // La cuenta ya está hecha: la vista es la pantalla.
+            let pantalla = Vista {
+                centro: [0.0; 2],
+                medio: [p.aspecto, 1.0],
+            };
+            let sitio = Colocacion {
+                centro: [0.0; 2],
+                escala: [1.0; 2],
+                angulo: 0.0,
+                ..*sitio
+            };
+            self.grupo
+                .subir(gpu, &pantalla, &sitio, perspectiva.as_ref());
+        } else {
+            self.grupo.subir(gpu, vista, sitio, None);
+        }
     }
 
     /// Si alguna partícula sigue al ratón.

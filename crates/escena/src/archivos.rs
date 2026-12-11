@@ -73,8 +73,12 @@ impl Fuente {
     }
 }
 
-/// Quita las comas antes de `]` o `}`: Wallpaper Engine las acepta.
+/// Quita las comas antes de `]` o `}` y las líneas comentadas: Wallpaper Engine las acepta.
 fn sin_comas_de_mas(texto: &str) -> String {
+    let texto: String = texto
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .fold(String::new(), |t, l| t + l + "\n");
     let mut salida = String::with_capacity(texto.len());
     let (mut en_cadena, mut escapado) = (false, false);
     for (i, c) in texto.char_indices() {

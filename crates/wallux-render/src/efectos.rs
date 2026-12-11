@@ -23,7 +23,7 @@ pub type Salidas = HashMap<i64, (wgpu::TextureView, [f32; 4])>;
 
 /// Uniformes que cambian en cada cuadro.
 #[derive(Debug, Clone)]
-enum Dinamico {
+pub(crate) enum Dinamico {
     /// Constante con fotogramas clave.
     Animacion(Animacion),
     Tiempo,
@@ -121,7 +121,7 @@ const IDENTIDAD: [f32; 16] = [
 ];
 
 /// Valores fijos de los uniformes del sistema; `None` si cambia cada cuadro o no se conoce.
-fn valor_fijo(
+pub(crate) fn valor_fijo(
     nombre: &str,
     resoluciones: &HashMap<usize, [f32; 4]>,
     destino: [f32; 2],
@@ -152,7 +152,7 @@ fn valor_fijo(
     })
 }
 
-fn dinamico(nombre: &str) -> Option<Dinamico> {
+pub(crate) fn dinamico(nombre: &str) -> Option<Dinamico> {
     match nombre {
         "g_Time" => Some(Dinamico::Tiempo),
         "g_Daytime" => Some(Dinamico::HoraDelDia),
@@ -174,7 +174,7 @@ fn dinamico(nombre: &str) -> Option<Dinamico> {
 }
 
 /// Enlaces de un pase: el bloque de uniformes y textura + muestreo por ranura.
-fn disposicion_de_pase(gpu: &Gpu, t: &shader::Traducido) -> wgpu::BindGroupLayout {
+pub(crate) fn disposicion_de_pase(gpu: &Gpu, t: &shader::Traducido) -> wgpu::BindGroupLayout {
     let visible = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let mut entradas_layout = vec![wgpu::BindGroupLayoutEntry {
         binding: 0,
@@ -259,22 +259,50 @@ fn error_de_shader(modulo: &wgpu::ShaderModule, codigo: &str) -> Result<(), Stri
     }
 }
 
+/// Compila un shader ya traducido.
+pub(crate) fn modulo(
+    gpu: &Gpu,
+    codigo: &str,
+    etapa: wgpu::naga::ShaderStage,
+) -> Result<wgpu::ShaderModule, String> {
+    let m = gpu
+        .dispositivo
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("efecto"),
+            source: wgpu::ShaderSource::Glsl {
+                shader: Cow::Owned(codigo.to_owned()),
+                stage: etapa,
+                defines: &[],
+            },
+        });
+    error_de_shader(&m, codigo)?;
+    Ok(m)
+}
+
+/// Escribe en el bloque un uniforme que cambia cada cuadro.
+pub(crate) fn escribir_dinamico(
+    bloque: &mut [u8],
+    u: &Uniforme,
+    d: &Dinamico,
+    entorno: &Entorno<'_>,
+) {
+    match d {
+        Dinamico::Tiempo => shader::escribir(bloque, u, &[entorno.segundos]),
+        Dinamico::Animacion(a) => shader::escribir(bloque, u, &a.en(entorno.segundos)),
+        Dinamico::HoraDelDia => shader::escribir(bloque, u, &[entorno.dia]),
+        Dinamico::Audio { bandas, derecha } => {
+            shader::escribir(bloque, u, &entorno.audio.bandas(*bandas, *derecha));
+        }
+        Dinamico::Puntero { anterior: true } => {
+            shader::escribir(bloque, u, &entorno.puntero_anterior);
+        }
+        Dinamico::Puntero { anterior: false } => shader::escribir(bloque, u, &entorno.puntero),
+    }
+}
+
 fn tuberia_nueva(gpu: &Gpu, t: &shader::Traducido) -> Tuberia {
-    let modulo = |codigo: &str, etapa: wgpu::naga::ShaderStage| {
-        gpu.dispositivo
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("efecto"),
-                source: wgpu::ShaderSource::Glsl {
-                    shader: Cow::Owned(codigo.to_owned()),
-                    stage: etapa,
-                    defines: &[],
-                },
-            })
-    };
-    let vertice = modulo(&t.vertice, wgpu::naga::ShaderStage::Vertex);
-    let fragmento = modulo(&t.fragmento, wgpu::naga::ShaderStage::Fragment);
-    error_de_shader(&vertice, &t.vertice)?;
-    error_de_shader(&fragmento, &t.fragmento)?;
+    let vertice = modulo(gpu, &t.vertice, wgpu::naga::ShaderStage::Vertex)?;
+    let fragmento = modulo(gpu, &t.fragmento, wgpu::naga::ShaderStage::Fragment)?;
     let disposicion = disposicion_de_pase(gpu, t);
     let layout = gpu
         .dispositivo
@@ -659,25 +687,7 @@ impl EfectosGpu {
             } else {
                 let mut bloque = pase.bloque.clone();
                 for (u, d) in &pase.dinamicos {
-                    match d {
-                        Dinamico::Tiempo => shader::escribir(&mut bloque, u, &[entorno.segundos]),
-                        Dinamico::Animacion(a) => {
-                            shader::escribir(&mut bloque, u, &a.en(entorno.segundos));
-                        }
-                        Dinamico::HoraDelDia => shader::escribir(&mut bloque, u, &[entorno.dia]),
-                        Dinamico::Audio { bandas, derecha } => {
-                            let valores = entorno.audio.bandas(*bandas, *derecha);
-                            shader::escribir(&mut bloque, u, &valores);
-                        }
-                        Dinamico::Puntero { anterior } => {
-                            let p = if *anterior {
-                                entorno.puntero_anterior
-                            } else {
-                                entorno.puntero
-                            };
-                            shader::escribir(&mut bloque, u, &p);
-                        }
-                    }
+                    escribir_dinamico(&mut bloque, u, d, entorno);
                 }
                 gpu.cola.write_buffer(&pase.uniforme, 0, &bloque);
             }

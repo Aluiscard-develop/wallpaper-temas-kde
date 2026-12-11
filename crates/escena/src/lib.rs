@@ -16,6 +16,7 @@ pub mod guion;
 pub use glam;
 mod lector;
 pub mod marioneta;
+pub mod modelo;
 pub mod particulas;
 pub mod pkg;
 pub mod preproceso;

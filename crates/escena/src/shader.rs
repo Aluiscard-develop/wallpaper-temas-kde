@@ -44,7 +44,7 @@ const CABECERA: &str = "\
 #define CAST4(x) (vec4(x))
 #define CAST3X3(x) (mat3(x))
 #define ddx dFdx
-#define ddy(x) dFdy(-(x))
+#define ddy dFdy
 #define atan2 atan
 #define fmod(x, y) ((x) - (y) * trunc((x) / (y)))
 #define sample wallux_sample
@@ -328,6 +328,43 @@ fn sin_comentarios_de_bloque(fuente: &str) -> String {
     salida
 }
 
+/// Cambia los nombres que son otra forma de llamar a una textura (`#define X g_Texture1`).
+fn sin_alias(codigo: &str) -> String {
+    let mut codigo = codigo.to_owned();
+    let alias: Vec<(String, String)> = codigo
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.trim().strip_prefix("#define ")?.split_whitespace();
+            let (nombre, valor) = (p.next()?, p.next()?);
+            let n = valor.strip_prefix("g_Texture")?;
+            n.parse::<usize>().ok()?;
+            Some((nombre.to_owned(), valor.to_owned()))
+        })
+        .collect();
+    for (nombre, valor) in alias {
+        let mut salida = String::with_capacity(codigo.len());
+        for linea in codigo.lines() {
+            if linea.trim_start().starts_with("#define") && linea.contains(&nombre) {
+                salida.push('\n');
+                continue;
+            }
+            let mut resto = linea;
+            while let Some(i) = resto.find(&nombre) {
+                let fin = i + nombre.len();
+                let suelto = !resto[..i].ends_with(identificador)
+                    && !resto[fin..].starts_with(identificador);
+                salida.push_str(&resto[..i]);
+                salida.push_str(if suelto { &valor } else { &nombre });
+                resto = &resto[fin..];
+            }
+            salida.push_str(resto);
+            salida.push('\n');
+        }
+        codigo = salida;
+    }
+    codigo
+}
+
 /// Traduce el par vértice/fragmento (ya con los `#include` expandidos). `combos` manda sobre los
 /// valores por defecto; `texturas` dice qué ranuras tienen textura (para los combos de
 /// muestreador, que valen 1 si hay textura).
@@ -367,6 +404,9 @@ pub fn traducir(
     }
     let vertice = preproceso::resolver(&vertice, &macros);
     let fragmento = preproceso::resolver(&fragmento, &macros);
+
+    let vertice = sin_alias(&vertice);
+    let fragmento = sin_alias(&fragmento);
 
     let mut t = Traductor::default();
     let mut cuerpo_v = String::new();

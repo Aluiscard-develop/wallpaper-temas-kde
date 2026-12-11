@@ -16,6 +16,7 @@ use crate::archivos::Fuente;
 use crate::efecto::{self, Efecto};
 use crate::guion::{self, Guion, Propiedad};
 use crate::marioneta::{CapaAnimacion, Marioneta, Pose};
+use crate::modelo::{self, Camara, Luz, Mundo, Objeto, Pieza};
 use crate::particulas::{Definicion, Hijo, Material, TipoHijo};
 use crate::tex::{self, Textura};
 use crate::texto;
@@ -127,6 +128,8 @@ pub struct ObjetoParticulas {
     pub origen: [f32; 2],
     pub escala: [f32; 2],
     pub angulo: f32,
+    /// Sitio en el mundo, para las escenas en 3D.
+    pub matriz: glam::Mat4,
     /// `parallaxDepth`.
     pub profundidad: [f32; 2],
     pub definicion: Definicion,
@@ -234,7 +237,7 @@ fn nombre_de(objeto: &Value) -> String {
 }
 
 /// Valores de las propiedades de usuario de `project.json`.
-fn propiedades(fuente: &Fuente) -> serde_json::Map<String, Value> {
+pub(crate) fn propiedades(fuente: &Fuente) -> serde_json::Map<String, Value> {
     let Ok(json) = fuente.leer_json("project.json") else {
         return serde_json::Map::new();
     };
@@ -261,6 +264,8 @@ pub struct Escena {
     /// Sistemas de partículas, cada uno con su sitio entre las capas.
     pub particulas: Vec<ObjetoParticulas>,
     pub sonidos: Vec<Sonido>,
+    /// Modelos 3D y la cámara en perspectiva.
+    pub mundo: Mundo,
     /// Los demás objetos con nombre, que los guiones pueden buscar.
     pub otros: Vec<String>,
     /// Propiedades de usuario del fondo (`project.json`): nombre → valor.
@@ -426,6 +431,7 @@ pub fn cargar(fuente: &Fuente, archivo: &str) -> Resultado<Escena> {
         texturas: HashMap::new(),
         omitido: BTreeMap::new(),
         avisos: Vec::new(),
+        mundo: Mundo::default(),
     }
     .cargar(archivo)
 }
@@ -435,6 +441,7 @@ struct Cargador<'a> {
     texturas: HashMap<String, Arc<Textura>>,
     omitido: BTreeMap<String, usize>,
     avisos: Vec<String>,
+    mundo: Mundo,
 }
 
 impl Cargador<'_> {
@@ -451,8 +458,15 @@ impl Cargador<'_> {
             numero(proyeccion.and_then(|p| p.get("width")), 0.0),
             numero(proyeccion.and_then(|p| p.get("height")), 0.0),
         );
-        if proyeccion.is_none() || general.get("perspectiveoverride").is_some() {
-            self.omitir("cámara en perspectiva");
+        let color = |k: &str| vector_n(general.get(k), [0.3; 3]);
+        self.mundo.ambiente = color("ambientcolor");
+        self.mundo.cielo = color("skylightcolor");
+        if proyeccion.is_none_or(Value::is_null) {
+            self.mundo.camara = Camara::leer(&json, |r| self.fuente.leer_json(r).ok());
+            if self.mundo.camara.is_some() {
+                // Las capas de una escena en perspectiva llenan la pantalla, mida lo que mida.
+                [ancho, alto] = [1920.0, 1080.0];
+            }
         }
         let fondo = vector_n(general.get("clearcolor"), [0.0, 0.0, 0.0]);
         let bloom = booleano(general.get("bloom"), false).then(|| Bloom {
@@ -535,6 +549,9 @@ impl Cargador<'_> {
                 [c.tam[0] * c.escala[0], c.tam[1] * c.escala[1]]
             });
         }
+        if let Some(camara) = &self.mundo.camara {
+            modelo::ordenar(&mut self.mundo.objetos, camara.en(0.0).ojo);
+        }
         let mut escena = Escena {
             ancho,
             alto,
@@ -547,6 +564,7 @@ impl Cargador<'_> {
             sonidos: objetos.iter().filter_map(Sonido::leer).collect(),
             otros: objetos.iter().map(nombre_de).collect(),
             propiedades: propiedades(self.fuente),
+            mundo: self.mundo,
             omitido: self.omitido,
             avisos: self.avisos,
         };
@@ -583,18 +601,28 @@ impl Cargador<'_> {
             }
             return;
         }
-        // Los modelos 3D («model») son mallas .mdl como las marionetas: se pintan de frente.
+        if objeto.get("light").is_some_and(Value::is_string) {
+            self.mundo.luces.push(Luz::leer(objeto));
+            return;
+        }
+        let es_mdl = |m: &&str| m.to_ascii_lowercase().ends_with(".mdl");
+        if let Some(ruta) = objeto.get("model").and_then(Value::as_str).filter(es_mdl) {
+            match self.modelo(objeto, ruta, capas.len()) {
+                Ok(o) => self.mundo.objetos.push(o),
+                Err(e) => {
+                    self.omitir("modelos 3D");
+                    self.avisos.push(format!("modelo {ruta}: {e}"));
+                }
+            }
+            return;
+        }
         let imagen = ["image", "model"]
             .into_iter()
             .find_map(|k| objeto.get(k).and_then(Value::as_str))
             .filter(|s| !s.is_empty());
         let Some(imagen) = imagen else {
             if objeto.get("sound").is_none() {
-                self.omitir(if objeto.get("light").is_some() {
-                    "luces"
-                } else {
-                    "objeto desconocido"
-                });
+                self.omitir("objeto desconocido");
             }
             return;
         };
@@ -607,6 +635,26 @@ impl Cargador<'_> {
                 self.avisos.push(format!("{imagen}: {e}"));
             }
         }
+    }
+
+    /// Un modelo 3D con el material de cada malla.
+    fn modelo(&mut self, objeto: &Value, ruta: &str, despues_de: usize) -> Resultado<Objeto> {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // índice pequeño
+        let piel = numero(objeto.get("skin"), 0.0).max(0.0) as usize;
+        let mut piezas = Vec::new();
+        for malla in modelo::leer(&self.fuente.leer(ruta)?)? {
+            let material = malla.materiales.get(piel).unwrap_or(&malla.materiales[0]);
+            let json = self.fuente.leer_json(material)?;
+            let pase = self.cargador_de_efectos(|c| c.pieza(material))?;
+            let primero = json.pointer("/passes/0").unwrap_or(&Value::Null);
+            piezas.push(Pieza::nueva(Arc::new(malla), pase, primero));
+        }
+        Ok(Objeto {
+            despues_de,
+            matriz: modelo::matriz(objeto),
+            reflejado: booleano(objeto.get("reflected"), false),
+            piezas,
+        })
     }
 
     /// Una capa de texto: la textura sale de rasterizar el texto.
@@ -719,6 +767,18 @@ impl Cargador<'_> {
             Clase::Imagen
         };
         let mut efectos = efectos;
+        // Un material con shader propio se pinta como un efecto más, el primero.
+        let comun = shader.starts_with("genericimage")
+            || ["", "flat", "passthrough", "composelayer"].contains(&shader);
+        if !comun {
+            match self.cargador_de_efectos(|c| c.material(material_ruta)) {
+                Ok(e) => efectos.insert(0, e),
+                Err(e) => {
+                    self.omitir(&format!("shader {shader}"));
+                    self.avisos.push(format!("shader {shader}: {e}"));
+                }
+            }
+        }
         let textura = if captura {
             if efectos.is_empty() && modo_mezcla(objeto) == 0 {
                 // Sin efectos dejaría lo de debajo igual.
@@ -745,17 +805,6 @@ impl Cargador<'_> {
         } else {
             lisa(en_pixeles(tam_objeto.unwrap_or(escena)), [255; 4])
         };
-        // Un material con shader propio se pinta como un efecto más, el primero.
-        if !captura && !shader.starts_with("genericimage") && !shader.is_empty() && shader != "flat"
-        {
-            match self.cargador_de_efectos(|c| c.material(material_ruta)) {
-                Ok(e) => efectos.insert(0, e),
-                Err(e) => {
-                    self.omitir(&format!("shader {shader}"));
-                    self.avisos.push(format!("shader {shader}: {e}"));
-                }
-            }
-        }
         let mezcla = Mezcla::desde(pase.get("blending").and_then(Value::as_str).unwrap_or(""));
 
         #[allow(clippy::cast_precision_loss)] // tamaños de textura
@@ -893,6 +942,7 @@ impl Cargador<'_> {
             origen: [origen[0], origen[1]],
             escala: [escala[0], escala[1]],
             angulo: vector_n(objeto.get("angles"), [0.0; 3])[2],
+            matriz: modelo::matriz(objeto),
             profundidad: vector_n(objeto.get("parallaxDepth"), [1.0, 1.0]),
             definicion,
         })

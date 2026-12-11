@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod guiones;
 pub mod hilo;
 pub mod mips;
+pub mod mundo;
 pub mod particulas;
 pub mod raton;
 pub mod salida;
