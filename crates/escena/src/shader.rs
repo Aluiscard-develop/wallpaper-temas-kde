@@ -474,6 +474,112 @@ pub fn traducir(
 /// Prefijo de los uniformes array dentro del bloque.
 const BLOQUE: &str = "wallux_b_";
 
+/// Cómo se usa un array en un sitio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Uso {
+    /// Lee un elemento.
+    Lee,
+    /// Escribe en un elemento.
+    Escribe,
+    /// Entero: se pasa o se copia.
+    Entero,
+}
+
+/// Dónde empieza cada aparición de la palabra `nombre`.
+fn apariciones<'a>(codigo: &'a str, nombre: &'a str) -> impl Iterator<Item = usize> + 'a {
+    codigo.match_indices(nombre).map(|(i, _)| i).filter(|&i| {
+        !codigo[..i].ends_with(identificador)
+            && !codigo[i + nombre.len()..].starts_with(identificador)
+    })
+}
+
+fn renombrar(codigo: &str, de: &str, a: &str) -> String {
+    let mut salida = String::with_capacity(codigo.len());
+    let mut desde = 0;
+    for i in apariciones(codigo, de) {
+        salida.push_str(&codigo[desde..i]);
+        salida.push_str(a);
+        desde = i + de.len();
+    }
+    salida.push_str(&codigo[desde..]);
+    salida
+}
+
+fn usos<'a>(codigo: &'a str, nombre: &'a str) -> impl Iterator<Item = Uso> + 'a {
+    apariciones(codigo, nombre).map(|i| {
+        let tras = codigo[i + nombre.len()..].trim_start();
+        if !tras.starts_with('[') {
+            return Uso::Entero;
+        }
+        let mut hondo = 0;
+        let fin = tras.find(|c| {
+            hondo += match c {
+                '[' => 1,
+                ']' => -1,
+                _ => 0,
+            };
+            hondo == 0
+        });
+        let sigue = fin.map_or("", |f| tras[f + 1..].trim_start());
+        let asigna = sigue.starts_with('=') && !sigue.starts_with("==");
+        let opera = ["+=", "-=", "*=", "/=", "++", "--", "."]
+            .iter()
+            .any(|o| sigue.starts_with(o));
+        if asigna || opera {
+            Uso::Escribe
+        } else {
+            Uso::Lee
+        }
+    })
+}
+
+/// Quita las copias locales del uniforme array `nombre` (`float a[64] = g_AudioSpectrum64Left;`)
+/// que solo se leen: su sitio lo ocupa el uniforme.
+fn sin_copias(codigo: &str, nombre: &str) -> String {
+    let mut codigo = codigo.to_owned();
+    let mut desde = 0;
+    loop {
+        let sitio = apariciones(&codigo, nombre).find(|&i| i >= desde);
+        let Some(i) = sitio else {
+            return codigo;
+        };
+        desde = i + nombre.len();
+        let linea = codigo[..i].rfind('\n').map_or(0, |n| n + 1);
+        // `tipo copia[N] = ` antes y `;` después.
+        let Some(copia) = codigo[linea..i]
+            .trim()
+            .strip_suffix('=')
+            .and_then(|d| d.trim_end().strip_suffix(']')?.split_once('['))
+            .and_then(|(d, _)| d.trim_end().split_once(char::is_whitespace))
+            .map(|(_, n)| n.trim().to_owned())
+            .filter(|n| !n.is_empty() && n.chars().all(identificador))
+        else {
+            continue;
+        };
+        let Some(tras) = codigo[desde..].trim_start().strip_prefix(';') else {
+            continue;
+        };
+        let inicio = codigo.len() - tras.len();
+        // Hasta donde acaba su bloque.
+        let mut hondo = 0;
+        let fin = tras
+            .find(|c| {
+                hondo += match c {
+                    '{' => 1,
+                    '}' => -1,
+                    _ => 0,
+                };
+                hondo < 0
+            })
+            .map_or(codigo.len(), |f| inicio + f);
+        if usos(&codigo[inicio..fin], &copia).all(|u| u == Uso::Lee) {
+            let bloque = renombrar(&codigo[inicio..fin], &copia, nombre);
+            codigo = format!("{}{bloque}{}", &codigo[..linea], &codigo[fin..]);
+            desde = linea;
+        }
+    }
+}
+
 /// Une la parte común y el cuerpo de una etapa, con un `main` que hace lo de `antes` y `despues`
 /// alrededor del suyo.
 fn componer(
@@ -485,11 +591,18 @@ fn componer(
 ) -> String {
     let mut globales = String::new();
     let mut entrada = String::new();
+    let mut cuerpo = cuerpo.to_owned();
     for u in uniformes {
-        let Some(n) = u.array.filter(|_| cuerpo.contains(&u.nombre)) else {
+        let nombre = &u.nombre;
+        let Some(n) = u.array.filter(|_| cuerpo.contains(nombre)) else {
             continue;
         };
-        let nombre = &u.nombre;
+        cuerpo = sin_copias(&cuerpo, nombre);
+        // Si solo se lee por índice vale el del bloque: copiarlo en cada píxel es carísimo.
+        if usos(&cuerpo, nombre).all(|u| u == Uso::Lee) {
+            cuerpo = renombrar(&cuerpo, nombre, &format!("{BLOQUE}{nombre}"));
+            continue;
+        }
         let _ = writeln!(globales, "{} {nombre}[{n}];", u.tipo.glsl());
         let _ = writeln!(
             entrada,
@@ -893,5 +1006,36 @@ void main() {
         let s = preproceso::resolver(&s, &BTreeMap::new());
         assert_eq!(s.matches("int a;").count(), 1);
         assert_eq!(s.matches("int b;").count(), 1);
+    }
+
+    #[test]
+    fn los_arrays_que_solo_se_leen_no_se_copian() {
+        let traduce = |cuerpo: &str| {
+            let f = format!(
+                "varying vec2 v_TexCoord;\nuniform float g_AudioSpectrum16Left[16];\n{cuerpo}"
+            );
+            let v = "attribute vec3 a_Position;\nvarying vec2 v_TexCoord;\n\
+                     void main() {\n v_TexCoord = a_Position.xy;\n \
+                     gl_Position = vec4(a_Position, 1.0);\n}\n";
+            traducir(v, &f, &BTreeMap::new(), &BTreeSet::new())
+                .unwrap()
+                .fragmento
+        };
+        let leido = traduce(
+            "void main() {\n float a[16] = g_AudioSpectrum16Left;\n int i = int(v_TexCoord.x);\n \
+             gl_FragColor = vec4(a[i] + g_AudioSpectrum16Left[i + 1]);\n}\n",
+        );
+        assert!(!leido.contains("for ("), "{leido}");
+        assert!(!leido.contains("a[16]"), "{leido}");
+        assert!(
+            leido.contains("wallux_b_g_AudioSpectrum16Left[i]"),
+            "{leido}"
+        );
+        // Si la copia se cambia, sigue siendo una copia.
+        let escrito = traduce(
+            "void main() {\n float a[16] = g_AudioSpectrum16Left;\n a[0] = 1.0;\n \
+             gl_FragColor = vec4(a[1]);\n}\n",
+        );
+        assert!(escrito.contains("for ("), "{escrito}");
     }
 }

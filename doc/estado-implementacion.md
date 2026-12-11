@@ -82,12 +82,14 @@ y 37 W). Wallux = kwin + plasmashell + wallux-render + ffmpeg.
 | 2967942442 | 5,1 / 4,7 % / sin medir | 4,9 / 5,3 % / sin medir | sin medir |
 | 2990901174 | 11,5 / 7,7 % / 38,0 | 3,8 / 5,6 % / 37,8 | sin medir |
 | 3784370784 (Miyabi) | 23,2 / 27,2 % / 47,6 | 9,7 / 33,6 % / 61,7 | no la muestra (199 % de CPU) |
-| 3675966045 (Abyss) | 10,6 / 39,1 % / **88,8** | 8,5 / 33,3 % / **49,6** | no la muestra (199 % de CPU) |
+| 3675966045 (Abyss) | 8,8 / 24,6 % / 42,3 | 8,8 / 35,2 % / 46,6 | no la muestra (199 % de CPU) |
 | vídeo 886053580 | 10,1 / 10,3 % | 7,9 / 11,2 % | 10,4 / 10,5 % |
 
-En gráfica Wallux gasta menos o lo mismo en 5 de 7; en CPU skwd-wall suele gastar algo menos. Abyss
-es donde más se pierde: una marioneta de 4608×3200 con 14 pases a tamaño completo (skwd-wall no le
-pinta las partículas). Memoria de `wallux-render`: unos 236 MB, frente a 120–149 MB de skwd-wall.
+En gráfica Wallux gasta menos o lo mismo en 6 de 7; en CPU skwd-wall suele gastar algo menos. Abyss
+está medido el mismo día tras dos arreglos (antes: 39 % y 89 W; el CPU es kwin + el motor): los
+efectos con máscara solo pintan su trozo (`trozos.rs`; el personaje, de 4608×3200, repintaba 14
+enteros) y los uniformes en lista, como el espectro de audio, ya no se copian en cada píxel
+(`shader::sin_copias`; las barras de música pasaban de 6 ms por cuadro). Memoria de `wallux-render`: unos 236 MB, frente a 120–149 MB de skwd-wall.
 
 Cómo se ven: con las 51 escenas instaladas, contra la vista previa del autor. De ahí salieron los
 arreglos de los valores de `project.json`, el color de las partículas, los textos partidos o

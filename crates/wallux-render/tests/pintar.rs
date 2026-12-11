@@ -205,6 +205,117 @@ void main() {
     );
 }
 
+/// Un efecto con máscara solo repinta su trozo, y el siguiente cuadro parte de la imagen limpia.
+#[test]
+#[allow(clippy::too_many_lines)] // la escena de prueba ocupa casi todo
+fn los_efectos_con_mascara_no_se_acumulan() {
+    let gpu = match Gpu::nueva() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("se omite: {e}");
+            return;
+        }
+    };
+    let gris: Vec<u8> = [64u8, 64, 64, 255].repeat(64 * 64);
+    let mascara: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| {
+            let v = if i % 64 < 8 && i / 64 < 8 { 255 } else { 0 };
+            [v, v, v, 255]
+        })
+        .collect();
+    let aclarar = "\
+#include \"common.h\"
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1; // {\"mode\":\"opacitymask\",\"combo\":\"MASK\"}
+uniform float g_Time;
+void main() {
+    vec4 c = texSample2D(g_Texture0, v_TexCoord);
+    float m = texSample2D(g_Texture1, v_TexCoord).r;
+    gl_FragColor = vec4(c.rgb + m * (0.25 + g_Time * 0.0), c.a);
+}
+";
+    let apagar = "\
+#include \"common.h\"
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform float g_Time;
+void main() {
+    vec4 c = texSample2D(g_Texture0, v_TexCoord);
+    gl_FragColor = vec4(c.rg, c.b * 0.5 + g_Time * 0.0, c.a);
+}
+";
+    for con_entero in [false, true] {
+        let entero = if con_entero {
+            // Dos, para que escriban en las dos texturas de ida y vuelta.
+            r#",{"file":"effects/apagar/effect.json"},{"file":"effects/apagar/effect.json"}"#
+        } else {
+            ""
+        };
+        let json = format!(
+            r#"{{"general":{{"orthogonalprojection":{{"width":64,"height":64}}}},
+                "objects":[{{"image":"models/gris.json","origin":"32 32 0","size":"64 64",
+                  "effects":[{{"file":"effects/aclarar/effect.json",
+                               "passes":[{{"textures":[null,"mascara"]}}]}}{entero}]}}]}}"#
+        );
+        let datos = construir(&[
+            ("scene.json", json.as_bytes()),
+            ("models/gris.json", br#"{"material":"materials/gris.json"}"#),
+            (
+                "materials/gris.json",
+                br#"{"passes":[{"blending":"translucent","textures":["gris"]}]}"#,
+            ),
+            (
+                "materials/gris.tex",
+                &tex::construir(3, 0, (64, 64), (64, 64), -1, false, &gris),
+            ),
+            (
+                "materials/mascara.tex",
+                &tex::construir(3, 0, (64, 64), (64, 64), -1, false, &mascara),
+            ),
+            (
+                "effects/aclarar/effect.json",
+                br#"{"passes":[{"material":"materials/effects/aclarar.json"}]}"#,
+            ),
+            (
+                "materials/effects/aclarar.json",
+                br#"{"passes":[{"shader":"effects/aclarar"}]}"#,
+            ),
+            (
+                "effects/apagar/effect.json",
+                br#"{"passes":[{"material":"materials/effects/apagar.json"}]}"#,
+            ),
+            (
+                "materials/effects/apagar.json",
+                br#"{"passes":[{"shader":"effects/apagar"}]}"#,
+            ),
+            ("shaders/common.h", b"#define M_PI 3.14159265359\n"),
+            ("shaders/effects/aclarar.vert", VERTICE_WE.as_bytes()),
+            ("shaders/effects/aclarar.frag", aclarar.as_bytes()),
+            ("shaders/effects/apagar.vert", VERTICE_WE.as_bytes()),
+            ("shaders/effects/apagar.frag", apagar.as_bytes()),
+        ]);
+        let fuente = Fuente::desde_paquete(Paquete::leer(datos).unwrap(), Path::new("/no-existe"));
+        let escena = escena::escena::cargar(&fuente, "scene.json").unwrap();
+        assert!(escena.omitido.is_empty(), "{:?}", escena.avisos);
+        let mut escena = EscenaGpu::subir(&gpu, escena);
+        let lienzo = Lienzo::nuevo(&gpu, [64, 64]);
+        let azul = |v: u8| if con_entero { v / 4 } else { v };
+        for cuadro in 0..4u8 {
+            let t = f32::from(cuadro);
+            escena.pintar(&gpu, &lienzo.vista, [64, 64], Encaje::Estirar, t);
+            let rgba = lienzo.leer(&gpu).unwrap();
+            for (x, y, v) in [(3, 3, 128u8), (40, 40, 64)] {
+                let p = &rgba[(y * 64 + x) * 4..][..3];
+                assert!(
+                    p[0].abs_diff(v) <= 2 && p[2].abs_diff(azul(v)) <= 2,
+                    "cuadro {cuadro}, ({x}, {y}): {p:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn pinta_particulas() {
     let gpu = match Gpu::nueva() {
