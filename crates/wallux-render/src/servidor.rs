@@ -336,12 +336,14 @@ pub fn servir<S: Shell + 'static>(
     let (cuadros_tx, cuadros_rx) = pw::channel::channel::<Cuadro>();
     let assets = assets.to_path_buf();
     let audio = Arc::new(Audio::default());
-    // Sin él los fondos web no oyen la música, pero las escenas siguen igual.
-    if let Err(e) = crate::oyentes::servir(Arc::clone(&audio), anotacion_audio) {
-        eprintln!("wallux-render: sin audio para los fondos web: {e}");
+    let raton = Arc::new(Raton::nuevo());
+    // Sin él los fondos web no oyen la música ni siguen al ratón tras las ventanas; las escenas
+    // siguen igual.
+    if let Err(e) = crate::oyentes::servir(Arc::clone(&audio), Arc::clone(&raton), anotacion_audio)
+    {
+        eprintln!("wallux-render: sin audio ni ratón para los fondos web: {e}");
     }
     let audio_hilo = Arc::clone(&audio);
-    let raton = Arc::new(Raton::nuevo());
     let raton_hilo = Arc::clone(&raton);
     // El script de KWin «wallux-raton» manda aquí el cursor; sin él no hay parallax con el ratón.
     let _bus = match crate::raton::publicar(raton) {

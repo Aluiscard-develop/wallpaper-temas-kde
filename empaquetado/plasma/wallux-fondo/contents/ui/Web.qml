@@ -8,6 +8,7 @@
 // Audio y música: wallpaper.js da a la página las funciones de Wallpaper Engine para oír el sonido
 // del equipo (lo manda wallux-render) y saber qué suena (Musica.qml, de MPRIS).
 import QtQuick
+import QtQuick.Window
 import QtCore
 import QtWebEngine
 
@@ -75,6 +76,7 @@ Item {
             if (carga.status === WebEngineView.LoadSucceededStatus) {
                 pagina.runJavaScript("window.__walluxGeneral&&__walluxGeneral({fps:"
                     + (raiz.configuracion ? raiz.configuracion.Fps : 30) + "})");
+                raiz.avisarOrigen();
                 if (musica.item)
                     musica.item.todo();
             }
@@ -104,9 +106,19 @@ Item {
         function onAviso(tipo, datos) { raiz.medio(tipo, datos); }
     }
 
+    // Esquina de la página en el escritorio (píxeles lógicos), para seguir al ratón tras las
+    // ventanas (wallpaper.js).
+    function avisarOrigen() {
+        const p = pagina.mapToItem(null, 0, 0);
+        pagina.runJavaScript("window.__walluxOrigen&&__walluxOrigen(" + (Screen.virtualX + p.x) + ","
+                             + (Screen.virtualY + p.y) + ")");
+    }
+    onXChanged: avisarOrigen()
+    onYChanged: avisarOrigen()
+
     function contar(tipo, escena, dx, dy) {
         const p = pagina.mapFromItem(null, escena.x, escena.y);
-        pagina.runJavaScript("window.__walluxRaton&&__walluxRaton('" + tipo + "'," + p.x + ","
+        pagina.runJavaScript("window.__walluxCapa=Date.now();window.__walluxRaton&&__walluxRaton('" + tipo + "'," + p.x + ","
                              + p.y + "," + (dx || 0) + "," + (dy || 0) + ")");
     }
 

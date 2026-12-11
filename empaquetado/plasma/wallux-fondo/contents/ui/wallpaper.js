@@ -49,6 +49,49 @@
         setTimeout(conectar, 5000);
     }
 
+    // ----- Ratón tras las ventanas -----
+    // Encima del escritorio, Web.qml ya pasa el ratón (con clics). Con ventanas delante no le
+    // llega nada, así que se sigue la posición global que manda wallux-render (/raton) y se
+    // convierte a la página con `origen` (su esquina en el escritorio, de Web.qml).
+    let origen = null, fuenteRaton = null;
+
+    function conectarRaton() {
+        if (fuenteRaton || !origen || !window.__walluxRuntime)
+            return;
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", window.__walluxRuntime + "/wallux-audio.json");
+        xhr.onload = () => {
+            let d = null;
+            try { d = JSON.parse(xhr.responseText); } catch (_) { /* aún no está */ }
+            if (!d)
+                return setTimeout(conectarRaton, 5000);
+            fuenteRaton = new EventSource("http://127.0.0.1:" + d.puerto + "/raton?clave=" + d.clave);
+            fuenteRaton.onmessage = m => {
+                const [gx, gy] = m.data.split(" ").map(Number);
+                const x = gx - origen[0], y = gy - origen[1];
+                const reciente = window.__walluxCapa && Date.now() - window.__walluxCapa < 300;
+                if (reciente || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight
+                        || !window.__walluxRaton)
+                    return;
+                window.__walluxRaton("mover", x, y, 0, 0);
+            };
+            fuenteRaton.onerror = () => {
+                fuenteRaton.close();
+                fuenteRaton = null;
+                setTimeout(conectarRaton, 5000);
+            };
+        };
+        xhr.onerror = () => setTimeout(conectarRaton, 5000);
+        xhr.send();
+    }
+
+    Object.defineProperty(window, "__walluxOrigen", {
+        value: function (x, y) {
+            origen = [x, y];
+            conectarRaton();
+        }
+    });
+
     window.wallpaperRegisterAudioListener = function (f) {
         if (typeof f === "function") {
             oyentes.push(f);

@@ -158,6 +158,14 @@ rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por
   un fondo puede abarcar todas (escenas repartidas en `wallux-render`, vídeo y web en el QML). Las
   escenas en perspectiva (con cámara 3D) no se reparten: cada pantalla ve la suya entera. RSS del
   rotador con dos playlists en marcha: 4,7 MB.
+- Ratón tras las ventanas en fondos web (2026-12-11): con ventanas delante, Plasma no da el ratón
+  al fondo. `wallux-render` reparte la posición global del script de KWin en `/raton` (mismo
+  servidor local y clave que el audio) y `wallpaper.js` la pasa a la página con la esquina que le da
+  `Web.qml` (`__walluxOrigen`). Sobre el escritorio manda `Web.qml` (con clics); `__walluxCapa`
+  evita duplicados. Las escenas ya seguían el ratón por el mismo script; los clics en escenas
+  (`cursorClick` de SceneScript) aún no llegan.
+- Restaurar sin el plugin de Wallpaper Engine: si ya no está instalado, `restaurar` pone el mismo
+  fondo con el plugin de Wallux y `wallux motor plugin` avisa en vez de romper el escritorio.
 - Playlists en marcha (2026-12-11): al recargar (`Peticion::Recargar`, que mandan `propia anadir`,
   `quitar`, etc.) una playlist que suena toma su lista nueva sin cambiar el fondo ni la hora del
   próximo (`Servicio::actualizar_fondos`). Antes seguía con la lista de cuando empezó.
