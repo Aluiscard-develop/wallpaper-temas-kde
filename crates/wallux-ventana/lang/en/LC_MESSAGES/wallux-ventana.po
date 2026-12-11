@@ -35,8 +35,8 @@ msgstr "Volume"
 msgid "Pantallas"
 msgstr "Screens"
 
-msgid "{} con el plugin · encaje, FPS, sonido"
-msgstr "{} with the plugin · scaling, FPS, sound"
+msgid "{} pantallas · encaje, FPS, sonido"
+msgstr "{} screens · scaling, FPS, sound"
 
 msgid "Encaje, FPS, sonido"
 msgstr "Scaling, FPS, sound"

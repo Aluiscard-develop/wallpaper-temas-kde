@@ -505,7 +505,7 @@ fn previa_media(ruta: &std::path::Path) -> Option<Image> {
 }
 
 impl App {
-    /// Lee las pantallas del plugin y las pinta en la sección «Pantallas».
+    /// Lee las pantallas con un fondo nuestro y las pinta en la sección «Pantallas».
     fn pintar_pantallas(&mut self, ui: &Ventana) -> Resultado<()> {
         let escritorios: Vec<_> = plasma(&self.rutas, &self.shell)
             .escritorios()?
@@ -1006,7 +1006,7 @@ pub fn montar(opciones: Opciones) -> Result<(Ventana, slint::Timer), slint::Plat
         .map(|lista| {
             lista
                 .iter()
-                .filter(|e| kde::es_nuestro(&e.plugin))
+                .filter(|e| e.pantalla >= 0)
                 .map(|e| e.pantalla)
                 .collect()
         })

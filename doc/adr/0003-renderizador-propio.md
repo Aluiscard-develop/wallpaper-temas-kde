@@ -1,6 +1,6 @@
 # ADR 0003 — Renderizador propio con Vulkan, junto al plugin
 
-- **Estado:** aceptada
+- **Estado:** aceptada; el [ADR 0004](0004-sin-depender-del-plugin.md) quita la dependencia del plugin
 - **Fecha:** 2026-12-09
 
 ## Contexto

@@ -211,10 +211,10 @@ fn errores_de_usuario_claros() {
             .contains("999")
     );
     assert!(
-        s.atender(poner("111", Some(1)), 0)
+        s.atender(poner("111", Some(7)), 0)
             .unwrap_err()
             .texto()
-            .contains("pantalla 1")
+            .contains("pantalla 7")
     );
     assert!(
         s.atender(Peticion::Siguiente, 0)
@@ -548,6 +548,26 @@ fn ajustar_pantalla_y_restaurar() {
     s.atender(Peticion::Restaurar, 0).unwrap();
     assert_eq!(e.plasma.clave_num(500, "fps"), 15);
     assert_eq!(e.plasma.clave_num(500, "modo"), 0);
+}
+
+#[test]
+fn poner_en_una_pantalla_con_otro_fondo_y_restaurar() {
+    let e = Entorno::nuevo();
+    let mut s = e.servicio();
+    s.atender(
+        Peticion::Poner {
+            fondo: "111".into(),
+            pantalla: Some(1),
+        },
+        0,
+    )
+    .unwrap();
+    assert_eq!(e.plasma.clave(501, "plugin"), kde::PLUGIN_WALLUX);
+    assert_eq!(e.plasma.clave(501, "workshop"), "111");
+    assert_eq!(e.plasma.clave(500, "workshop"), "1");
+    s.atender(Peticion::Restaurar, 0).unwrap();
+    assert_eq!(e.plasma.clave(501, "plugin"), "org.kde.image");
+    assert_eq!(e.plasma.clave(500, "plugin"), PLUGIN);
 }
 
 #[test]

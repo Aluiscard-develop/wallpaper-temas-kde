@@ -70,7 +70,7 @@ Se cambia con el scripting de Plasma (ADR 0001), por D-Bus:
                      wallux rotador (residente, sin GUI)
                               │ zbus: evaluateScript
                               ▼
-                 plasmashell → wallpaper-engine-kde-plugin
+                 plasmashell → fondo «Wallux» ◄─ wallux-render
 ```
 
 ### Crates (workspace de Cargo)
@@ -139,10 +139,12 @@ y `screenGeometry(i)` en el scripting de Plasma la de cada pantalla. Si falla, a
 El atajo es un servicio de kglobalaccel (`[services][wallux-selector.desktop] _launch`), que
 lanza el `.desktop` al pulsarlo.
 
-### Motor de cada pantalla (ADR 0003)
+### Motor de cada pantalla (ADR 0003 y 0004)
 
-El fondo de cada escritorio lo pinta el plugin de Wallpaper Engine o el fondo «Wallux»
-(`com.github.aluiscard.wallux`), que usa las mismas claves. Los scripts leen y escriben en el grupo
+El fondo de cada escritorio lo pinta el fondo «Wallux» (`com.github.aluiscard.wallux`) o, si ya lo
+tenía, el plugin de Wallpaper Engine, que usa las mismas claves. Poner un fondo en una pantalla con
+otro tipo de fondo la pasa al de Wallux; sin pedir pantalla solo se tocan las que ya son nuestras
+(si no hay ninguna, todas). Los scripts leen y escriben en el grupo
 del plugin de cada escritorio; la clave especial `_plugin` de `script_escribir` cambia de plugin
 antes de escribir (motor y restaurar). Las escenas del motor Wallux las pinta `wallux-render` y
 llegan por PipeWire (`NodeId`). Detalle en [`07-renderizador.md`](07-renderizador.md).

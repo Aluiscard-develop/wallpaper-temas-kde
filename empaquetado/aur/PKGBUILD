@@ -26,7 +26,7 @@ optdepends=(
   'ffmpeg: miniaturas y vídeos dentro de las escenas / thumbnails and videos inside scenes'
   'mpv: fondos de vídeo con el motor propio / video wallpapers with the built-in engine'
   'qt6-webengine: fondos web / web wallpapers'
-  'wallpaper-engine-kde-plugin: usar el plugin en vez del motor propio / use the plugin instead of the built-in engine'
+  'wallpaper-engine-kde-plugin: alternativa al motor propio / alternative to the built-in engine'
 )
 install=wallux.install
 # El LTO de makepkg compila QuickJS (C, de rquickjs) a código intermedio de GCC que el enlazado de

@@ -11,9 +11,8 @@
 > [`doc/estado-implementacion.md`](doc/estado-implementacion.md). Antes se llamaba `wegestor`: al
 > instalar Wallux se migran tus datos y se quita la versión anterior.
 
-Wallpaper Engine (Steam + Proton) no puede poner fondos en el escritorio de Linux; eso lo hace
-[wallpaper-engine-kde-plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin). `wallux`
-es la app para gestionarlos:
+Wallpaper Engine (Steam + Proton) no puede poner fondos en el escritorio de Linux. Wallux sí: los
+pinta con su propio renderizador (Vulkan) y los gestiona, sin instalar ningún otro plugin.
 
 - **Ventana** para ver los fondos instalados con miniatura, buscarlos por nombre, tipo y etiqueta,
   y ponerlos en una pantalla o en todas.
@@ -26,8 +25,7 @@ es la app para gestionarlos:
   elegido en todo Plasma (Mayús+T, en claro).
 - **Temas de color** sacados del fondo: `wallux tema <id> [--claro]`; `wallux tema --quitar` o
   `wallux restaurar` devuelven tu esquema de antes.
-- **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo** (el plugin solo las usa
-  como filtro al azar), y **playlists propias** creadas desde la ventana. Cuánto dura cada fondo
+- **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo**, y **playlists propias** creadas desde la ventana. Cuánto dura cada fondo
   se cambia en cualquiera de las dos (`wallux intervalo Fondoslinux 10`); en las de Wallpaper
   Engine se guarda en Wallux, sin tocar su `config.json`, y vale al momento si está sonando.
 - **Pantallas como en Wallpaper Engine:** cada monitor con su resolución y orientación, y cómo
@@ -38,7 +36,7 @@ es la app para gestionarlos:
   desuscribirte; tus proyectos propios van a la papelera; los que trae Wallpaper Engine se
   ocultan (`wallux mostrar <id>` los devuelve).
 - **Reversible**: «Restaurar escritorio» (o `wallux restaurar`) devuelve el fondo y los ajustes
-  del plugin que había antes de usarlo.
+  que había antes de usarlo, fuera cual fuera.
 
 Ligero: rotador de ~4 MB y 0 % de CPU en reposo; la ventana (~50 MB) y el selector (~65 MB) se
 cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de Wallpaper Engine.
@@ -48,8 +46,8 @@ si no. La CLI y sus mensajes, por ahora, solo en español.
 
 ## Requisitos
 
-- KDE Plasma 6 (probado en Wayland, CachyOS) con `wallpaper-engine-kde-plugin` como tipo de fondo,
-  **sin** su «modo global».
+- KDE Plasma 6 (probado en Wayland, CachyOS) y una gráfica con Vulkan. Si usabas
+  `wallpaper-engine-kde-plugin`, puedes conservarlo (`wallux motor plugin`) o quitarlo.
 - Wallpaper Engine de Steam (app 431960). Wallux lo encuentra solo en `~/.local/share/Steam`,
   `~/.steam`, Steam Flatpak o Snap, y en cualquier biblioteca de otro disco. Si aun así no lo ve,
   indica la carpeta en `~/.config/wallux/config.toml` (`steam = "~/ruta"`) o en `WALLUX_STEAM`.
@@ -74,7 +72,7 @@ empaquetado/desinstalar.sh          # restaura el escritorio y quita Wallux; con
 empaquetado/desinstalar.sh --todo   # además borra playlists propias, ocultos y ajustes
 ```
 
-No toca Wallpaper Engine ni el plugin.
+No toca Wallpaper Engine.
 
 ## Uso desde la terminal
 
@@ -116,8 +114,8 @@ prueban con parámetros, por ejemplo `index.html?paleta=rojo`.
 |---|---|
 | «no hay sesión de D-Bus» o «plasmashell no está en marcha» | Wallux habla con Plasma: ejecútalo dentro de tu sesión de KDE Plasma 6, no por SSH ni desde otra sesión. |
 | `wallux fondos` dice «0 de 0 fondos» | No encontró Wallpaper Engine: indica la carpeta de Steam con `WALLUX_STEAM` o `steam = "…"` en `~/.config/wallux/config.toml`. |
-| El fondo no cambia en el escritorio | En «Configurar fondo de escritorio» el tipo debe ser *Wallpaper Engine* y su «modo global» debe estar apagado. |
-| Un fondo web se ve en blanco | Fallo del plugin con Qt 6.14: aplica `sudo parches/plugin-web.sh` (`sudo parches/plugin-web.sh deshacer` lo revierte) y reinicia Plasma. |
+| El fondo no cambia en el escritorio | Comprueba que el renderizador está en marcha: `systemctl --user status wallux-render`. Con el plugin de Wallpaper Engine, su «modo global» debe estar apagado. |
+| Un fondo web se ve en blanco | Con Wallux hace falta `qt6-webengine`. Si usas el plugin de Wallpaper Engine, es un fallo suyo con Qt 6.14: aplica `sudo parches/plugin-web.sh` (`sudo parches/plugin-web.sh deshacer` lo revierte) y reinicia Plasma. |
 | La playlist no avanza sola | El rotador no está en marcha: `systemctl --user enable --now wallux`; `wallux estado` lo confirma. |
 | El atajo no abre el selector | Otra acción lo usa: elige otro con `wallux atajo Meta+F9` o en «Pantallas». |
 | Quiero dejarlo todo como antes | `wallux restaurar` (o «Restaurar escritorio» en la ventana). |

@@ -5,7 +5,8 @@
 
 ## Problema
 
-En Linux con KDE Plasma 6 los fondos de Wallpaper Engine se ven gracias a
+(Punto de partida; desde el [ADR 0004](adr/0004-sin-depender-del-plugin.md) Wallux no necesita el
+plugin.) En Linux con KDE Plasma 6 los fondos de Wallpaper Engine se veían gracias a
 `wallpaper-engine-kde-plugin`, pero Wallpaper Engine en sí (la app de Windows bajo Proton) no puede
 poner fondos en el escritorio, y el plugin se queda corto como gestor:
 
@@ -39,9 +40,10 @@ mínimo en segundo plano:
    desuscribirse (wallux solo abre su página y los oculta); un proyecto propio va a la
    **papelera** tras confirmarlo. Los que trae Wallpaper Engine solo se ocultan; sus
    archivos no se tocan.
-2. **El fondo lo pinta el plugin.** `wallux` solo cambia su configuración por la API de scripting
-   de Plasma; nada de parches al plugin.
-3. **Reversible.** Antes de tocar el plugin se guarda su configuración; `wallux restaurar` la
+2. **El fondo lo pinta Wallux** con su renderizador propio; no hace falta ningún otro plugin
+   ([ADR 0004](adr/0004-sin-depender-del-plugin.md)). Lo que cambia en Plasma va por su API de
+   scripting.
+3. **Reversible.** Antes de tocar el escritorio se guarda su configuración; `wallux restaurar` la
    devuelve tal cual (fondo, rotación al azar). `detener` solo para la playlist.
 4. **Consumo mínimo.** Sin red, sin telemetría. Objetivos medibles, cumplidos en R8 (ver
    `estado-implementacion.md`): rotador < 5 MB de RSS y ~0 % de CPU en reposo; ventana < 100 MB con
@@ -51,7 +53,7 @@ mínimo en segundo plano:
 
 ## Fuera de alcance
 
-- Pintar fondos (eso es del plugin) y otros escritorios distintos de KDE Plasma 6.
+- Otros escritorios distintos de KDE Plasma 6.
 - Descargar del Workshop o suscribirse (se hace en Steam).
 - Editar fondos o sus propiedades (`general.properties`).
 - Recoloreado del escritorio, widgets, integración con Open-LLM-VTuber.

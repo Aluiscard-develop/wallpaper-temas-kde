@@ -1,7 +1,8 @@
 # Renderizador propio (motor Wallux)
 
 Plan por hitos para pintar los fondos de Wallpaper Engine sin el plugin de KDE. Decisión y
-licencias en [ADR 0003](adr/0003-renderizador-propio.md).
+licencias en [ADR 0003](adr/0003-renderizador-propio.md); desde el
+[ADR 0004](adr/0004-sin-depender-del-plugin.md) Wallux no necesita el plugin.
 
 ## Cómo encaja
 
@@ -42,7 +43,7 @@ lista de `omitido` vacía.
 | V2 | Plugin puente, `wallux motor`, `wallux-render servir` por PipeWire, vídeo y web en el puente | hecho (PipeWire probado de punta a punta con GStreamer); falta probar en Plasma |
 | V3 | Tiempo real: bucle a los FPS de la pantalla, cuadros solo si hay animación, pausa sin consumidor, sprites animados (`TEXS`) | hecho (GIF animado probado por PipeWire); falta probar en Plasma |
 | V4 | **Efectos**: shaders de WE (`assets/shaders`, GLSL con su preprocesador y «combos») compilados a SPIR-V en la PC; pases, texturas de render (`_rt_*`), uniformes de tiempo, ratón y propiedades | en parte: pases, intermedias, combos, `g_Time`/`g_Daytime` y constantes de la escena; pases `command` de copia; `_rt_FullFrameBuffer`, composición, mezclas y vídeos dentro de la escena; falta el comando `swap` (efecto `fluidsimulation`) |
-| V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | en parte: mipmaps de las capas; no se pinta ni se envía nada si la escena no cambió (efectos sin tiempo, relojes entre minuto y minuto); pausa con una ventana a pantalla completa (el fondo deja de recibir y el renderizador para); texturas DXT subidas como BC1/2/3 con sus mipmaps; cuadros por dmabuf (anillo de 3 imágenes lineales exportadas con Vulkan, con vuelta a memoria compartida si el fondo no acepta dmabuf; `WALLUX_DMABUF=0` lo apaga). Falta medir contra skwd-wall en la PC |
+| V5 | Rendimiento: dmabuf (cero copias), texturas BC subidas comprimidas, mipmaps, pausa con ventana a pantalla completa (KWin) | en parte: mipmaps de las capas; no se pinta ni se envía nada si la escena no cambió (efectos sin tiempo, relojes entre minuto y minuto); pausa con una ventana a pantalla completa (el fondo deja de recibir y el renderizador para); texturas DXT subidas como BC1/2/3 con sus mipmaps; cuadros por dmabuf (anillo de 3 imágenes lineales exportadas con Vulkan, con vuelta a memoria compartida si el fondo no acepta dmabuf; `WALLUX_DMABUF=0` lo apaga). con los modificadores propios de la GPU (NVIDIA no acepta el lineal); vídeos de escena decodificados en la GPU (cuvid, NV12); efectos recortados a lo que se ve y cadenas quietas sin repetir. Medido contra skwd-wall el 2026-12-10 (`estado-implementacion.md`): en CPU gana o empata, en GPU pierde en Abyss Gaming |
 | V6 | Partículas: emisores, inicializadores, operadores y sprites/cuerdas | en parte: emisores caja/esfera, inicializadores comunes, 7 operadores, sprites con mezcla alfa/aditiva; estelas, hijos, puntos de control, remolinos y turbulencias; falta `boids` |
 | V7 | Marionetas (huesos y animaciones), modelos 3D, luces, paralaje con el ratón, cámara en perspectiva y bloom | en parte: parallax con el ratón (script de KWin `wallux-raton` → D-Bus `com.github.aluiscard.WalluxRender.Cursor`), `g_PointerPosition` en efectos e `input.cursor…` en guiones; marionetas (`.mdl` con huesos y capas de animación, deformadas en la CPU); temblor de cámara (`camerashake`); modelos 3D con cámara en perspectiva, luces y reflejos: los 9 fondos 3D que trae WE se ven |
 | V8 | Texto, propiedades de usuario en la ventana, audio de escena y visualizadores (captura de PipeWire + FFT) | en parte: capas de texto (fuente del fondo o del sistema) y resplandor (`bloom`); audio del equipo (monitor de la salida por `PipeWire`, 64 bandas por canal) para `g_AudioSpectrum…` y `engine.registerAudioBuffers`; sonido propio de la escena con mpv o ffplay, si la pantalla no está en silencio |
@@ -77,8 +78,7 @@ y (V5) dmabuf sin copias y texturas comprimidas en VRAM.
 ## Limitaciones conocidas hoy
 
 - Escala fraccionaria: se pinta al tamaño lógico de la pantalla (lo que da Plasma).
-- Cuadros: por dmabuf solo hay una copia GPU→GPU por cuadro. El modificador es lineal (el que
-  todos aceptan); si el fondo de Plasma no lo acepta (p. ej. renderizador por software), `PipeWire`
+- Cuadros: por dmabuf solo hay una copia GPU→GPU por cuadro. Los modificadores son los de la GPU; si el fondo de Plasma no lo acepta (p. ej. renderizador por software), `PipeWire`
   negocia memoria compartida y vuelve la copia GPU→CPU. `wallux-render informe` dice si la GPU
   exporta dmabuf y admite BC; el diario de `wallux-render servir` dice qué camino eligió cada
   pantalla. En el contenedor de pruebas (lavapipe) no se puede exportar: el protocolo se probó con

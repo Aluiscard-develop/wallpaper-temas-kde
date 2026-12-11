@@ -68,6 +68,30 @@ Con vídeo o web `wallux-render` queda en 9 MB si no pintó antes ninguna escena
 juego a pantalla completa en la otra pantalla el fondo se paraba en las dos, y el arreglo
 (`Tapado.qml`) no entra hasta reiniciar plasmashell.
 
+### Comparación con skwd-wall y el plugin de KDE (2026-12-10)
+
+En la PC (RTX 2060 Super, NVIDIA, Wayland), pantalla de 1080×1920 a 30 FPS, la otra con color liso.
+skwd-wall 1.0.0-beta.29. CPU en % de un núcleo; GPU y vatios, de toda la tarjeta (sin fondo: 1,8 %
+y 37 W). Wallux = kwin + plasmashell + wallux-render + ffmpeg.
+
+| Fondo | Wallux CPU / GPU / W | skwd-wall | Plugin de KDE |
+|---|---|---|---|
+| 3684018768 | 4,9 / 4,6 % / 37,1 | 3,0 / 4,7 % / 37,3 | 3,9 / 5,2 % / 36,9 |
+| 3787341007 (Lain) | 5,8 / 5,4 % / 38,0 | 5,8 / 7,0 % / 38,4 | sin medir |
+| 2967942442 | 5,1 / 4,7 % / sin medir | 4,9 / 5,3 % / sin medir | sin medir |
+| 2990901174 | 11,5 / 7,7 % / 38,0 | 3,8 / 5,6 % / 37,8 | sin medir |
+| 3784370784 (Miyabi) | 23,2 / 27,2 % / 47,6 | 9,7 / 33,6 % / 61,7 | no la muestra (199 % de CPU) |
+| 3675966045 (Abyss) | 10,6 / 39,1 % / **88,8** | 8,5 / 33,3 % / **49,6** | no la muestra (199 % de CPU) |
+| vídeo 886053580 | 10,1 / 10,3 % | 7,9 / 11,2 % | 10,4 / 10,5 % |
+
+En gráfica Wallux gasta menos o lo mismo en 5 de 7; en CPU skwd-wall suele gastar algo menos. Abyss
+es donde más se pierde: una marioneta de 4608×3200 con 14 pases a tamaño completo (skwd-wall no le
+pinta las partículas). Memoria de `wallux-render`: unos 236 MB, frente a 120–149 MB de skwd-wall.
+
+Cómo se ven: con las 51 escenas instaladas, contra la vista previa del autor. De ahí salieron los
+arreglos de los valores de `project.json`, el color de las partículas, los textos partidos o
+alineados a un lado y los fotogramas girados.
+
 ### Pruebas de concepto de R0
 
 - **zbus 6** ya no tiene API bloqueante: se usa `zbus::block_on` con una conexión por llamada. Sin

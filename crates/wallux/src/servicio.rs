@@ -256,7 +256,7 @@ impl<S: Shell> Servicio<S> {
         })
     }
 
-    /// Guarda la configuración del plugin antes del primer cambio, para poder volver a ella.
+    /// Guarda el fondo de cada pantalla antes del primer cambio, para poder volver a ella.
     fn respaldar(&mut self) -> Resultado<()> {
         if self.estado.respaldo.is_none() {
             let escritorios = self.plasma.escritorios()?;
@@ -305,7 +305,7 @@ impl<S: Shell> Servicio<S> {
 
     fn aplicar(&mut self, id: &str, pantalla: Option<i32>) -> Resultado<()> {
         let fondo = self.fondo(id)?;
-        let destinos = self.plasma.destinos(pantalla)?;
+        let destinos = self.plasma.destinos_para_poner(pantalla)?;
         self.respaldar()?;
         self.plasma.poner(&fondo, &destinos)?;
         self.ultimo = Some(fondo.id);
@@ -358,7 +358,7 @@ impl<S: Shell> Servicio<S> {
         pantalla: Option<i32>,
         ahora: u64,
     ) -> Resultado<()> {
-        self.plasma.destinos(pantalla)?;
+        self.plasma.destinos_para_poner(pantalla)?;
         let anterior = self.en_curso.take();
         if let Err(e) = self.preparar(nombre, origen, pantalla, Posicion::default(), ahora) {
             self.en_curso = anterior;

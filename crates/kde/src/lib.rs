@@ -46,11 +46,18 @@ pub fn motor_de(plugin: &str) -> Option<Motor> {
 /// Quien ejecuta los scripts. En producción, [`PlasmaDbus`]; en las pruebas, un doble.
 pub trait Shell {
     fn evaluar(&self, script: &str) -> Resultado<String>;
+
+    /// Deja en marcha el servicio que pinta las escenas, si está instalado.
+    fn arrancar_render(&self) {}
 }
 
 impl<T: Shell + ?Sized> Shell for Box<T> {
     fn evaluar(&self, script: &str) -> Resultado<String> {
         (**self).evaluar(script)
+    }
+
+    fn arrancar_render(&self) {
+        (**self).arrancar_render();
     }
 }
 
@@ -75,6 +82,21 @@ impl Shell for PlasmaDbus {
             respuesta.body().deserialize::<String>()
         })
         .map_err(|e| error_dbus("plasmashell", &e))
+    }
+
+    fn arrancar_render(&self) {
+        let hecho = std::process::Command::new("systemctl")
+            .args(["--user", "enable", "--now", "wallux-render.service"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !hecho {
+            eprintln!(
+                "wallux: aviso: no se pudo arrancar wallux-render.service; las escenas saldrán \
+                 en negro hasta que corra «wallux-render servir»"
+            );
+        }
     }
 }
 
@@ -209,7 +231,8 @@ pub fn script_leer() -> String {
     )
 }
 
-/// Clave especial de [`script_escribir`]: cambia el plugin del escritorio antes de escribir.
+/// Clave especial de [`script_escribir`]: cambia el plugin del escritorio antes de escribir. Se puede
+/// pasar a uno de los nuestros, o de uno de los nuestros al que hubiera antes.
 pub const CAMBIAR_PLUGIN: &str = "_plugin";
 
 /// Escribe claves solo en los escritorios indicados que usan uno de nuestros plugins (o que pasan
@@ -222,7 +245,8 @@ pub fn script_escribir(cambios: &BTreeMap<i64, Value>) -> String {
     format!(
         "var P={};var C={};var n=0;desktops().forEach(function(d){{var c=C[String(d.id)];\
          if(!c)return;var q=c[\"{CAMBIAR_PLUGIN}\"];\
-         if(q&&P.indexOf(q)>=0&&d.wallpaperPlugin!==q)d.wallpaperPlugin=q;\
+         if(q&&d.wallpaperPlugin!==q&&(P.indexOf(q)>=0||P.indexOf(d.wallpaperPlugin)>=0))\
+         d.wallpaperPlugin=q;\
          if(P.indexOf(d.wallpaperPlugin)<0)return;d.currentConfigGroup={GRUPO_JS};\
          for(var k in c){{if(k!==\"{CAMBIAR_PLUGIN}\")d.writeConfig(k,c[k]);}}n++;}});print(n);",
         json!(PLUGINS),
@@ -371,53 +395,100 @@ impl<S: Shell> Plasma<S> {
         interpretar_escritorios(&self.shell.evaluar(&script_leer())?)
     }
 
-    /// Escritorios con el plugin en la pantalla pedida (o en todas).
+    /// Escritorios con uno de nuestros fondos en la pantalla pedida (o en todas).
     pub fn destinos(&self, pantalla: Option<i32>) -> Resultado<Vec<Escritorio>> {
-        let con_plugin: Vec<Escritorio> = self
+        let nuestros: Vec<Escritorio> = self
             .escritorios()?
             .into_iter()
             .filter(|e| es_nuestro(&e.plugin))
             .collect();
-        if con_plugin.is_empty() {
+        if nuestros.is_empty() {
             return Err(Error::usuario(
-                "ningún escritorio usa el fondo «Wallpaper Engine for Kde» ni el de Wallux. \
-                 Actívalo en Configurar escritorio y fondo → Tipo de fondo, o usa \
-                 «wallux motor wallux».",
+                "ninguna pantalla tiene todavía un fondo de Wallux. Pon uno con \
+                 «wallux poner <id>» o desde la ventana.",
             ));
         }
-        if con_plugin.iter().any(|e| e.plugin == PLUGIN) && modo_global_activo(&self.global_json) {
-            return Err(Error::usuario(
-                "el «modo global» del plugin está activo y pisaría los cambios. Desactívalo \
-                 en los ajustes del plugin.",
-            ));
-        }
+        self.sin_modo_global(&nuestros)?;
         let Some(pantalla) = pantalla else {
-            return Ok(con_plugin);
+            return Ok(nuestros);
         };
-        let elegidos: Vec<Escritorio> = con_plugin
+        let elegidos: Vec<Escritorio> = nuestros
             .iter()
             .filter(|e| e.pantalla == pantalla)
             .cloned()
             .collect();
         if elegidos.is_empty() {
-            let hay: Vec<String> = con_plugin.iter().map(|e| e.pantalla.to_string()).collect();
+            let hay: Vec<String> = nuestros.iter().map(|e| e.pantalla.to_string()).collect();
             return Err(Error::usuario(format!(
-                "la pantalla {pantalla} no usa el plugin (pantallas con el plugin: {})",
+                "la pantalla {pantalla} no tiene un fondo de Wallux (lo tienen: {})",
                 hay.join(", ")
             )));
         }
         Ok(elegidos)
     }
 
-    /// Pone el fondo y apaga la rotación al azar del plugin, que si no lo cambiaría solo.
+    /// Dónde poner un fondo: la pantalla pedida, tenga el fondo que tenga. Sin pedir ninguna, las
+    /// que ya tienen uno nuestro; si no hay, todas.
+    pub fn destinos_para_poner(&self, pantalla: Option<i32>) -> Resultado<Vec<Escritorio>> {
+        let visibles: Vec<Escritorio> = self
+            .escritorios()?
+            .into_iter()
+            .filter(|e| e.pantalla >= 0)
+            .collect();
+        let hay_nuestros = visibles.iter().any(|e| es_nuestro(&e.plugin));
+        let elegidos: Vec<Escritorio> = visibles
+            .iter()
+            .filter(|e| match pantalla {
+                Some(p) => e.pantalla == p,
+                None => !hay_nuestros || es_nuestro(&e.plugin),
+            })
+            .cloned()
+            .collect();
+        if elegidos.is_empty() {
+            let hay: Vec<String> = visibles.iter().map(|e| e.pantalla.to_string()).collect();
+            let cual = pantalla.map_or_else(String::new, |p| format!(" {p}"));
+            return Err(Error::usuario(format!(
+                "no encuentro la pantalla{cual} (hay: {})",
+                hay.join(", ")
+            )));
+        }
+        self.sin_modo_global(&elegidos)?;
+        Ok(elegidos)
+    }
+
+    fn sin_modo_global(&self, escritorios: &[Escritorio]) -> Resultado<()> {
+        if escritorios.iter().any(|e| e.plugin == PLUGIN) && modo_global_activo(&self.global_json) {
+            return Err(Error::usuario(
+                "el «modo global» del plugin de Wallpaper Engine está activo y pisaría los \
+                 cambios. Desactívalo en sus ajustes.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Pone el fondo y apaga la rotación al azar del plugin, que si no lo cambiaría solo. Las
+    /// pantallas con un fondo que no es nuestro pasan al de Wallux.
     pub fn poner(&self, fondo: &Fondo, destinos: &[Escritorio]) -> Resultado<()> {
         let valores = json!({
             "WallpaperSource": fuente_para(fondo),
             "WallpaperWorkShopId": fondo.id,
             "RandomizeWallpaper": false,
         });
-        let cambios = destinos.iter().map(|e| (e.id, valores.clone())).collect();
-        self.shell.evaluar(&script_escribir(&cambios)).map(|_| ())
+        let cambios = destinos
+            .iter()
+            .map(|e| {
+                let mut v = valores.clone();
+                if !es_nuestro(&e.plugin) {
+                    v[CAMBIAR_PLUGIN] = PLUGIN_WALLUX.into();
+                }
+                (e.id, v)
+            })
+            .collect();
+        self.shell.evaluar(&script_escribir(&cambios))?;
+        if destinos.iter().any(|e| !es_nuestro(&e.plugin)) {
+            self.shell.arrancar_render();
+        }
+        Ok(())
     }
 
     /// Ids de los fondos que el plugin tiene puestos ahora.
@@ -480,6 +551,9 @@ impl<S: Shell> Plasma<S> {
         if !cambios.is_empty() {
             self.shell.evaluar(&script_escribir(&cambios))?;
         }
+        if motor == Motor::Wallux {
+            self.shell.arrancar_render();
+        }
         Ok(cambios.len())
     }
 
@@ -493,8 +567,12 @@ impl<S: Shell> Plasma<S> {
         let home = self.home.to_string_lossy();
         let cambios: BTreeMap<i64, Value> = escritorios
             .iter()
-            .filter(|e| es_nuestro(&e.plugin))
+            .filter(|e| !e.plugin.is_empty())
             .map(|e| {
+                // Un fondo que no es nuestro conserva su configuración en Plasma: basta con volver.
+                if !es_nuestro(&e.plugin) {
+                    return (e.id, json!({ CAMBIAR_PLUGIN: e.plugin }));
+                }
                 // KDE guarda «file:$HOME/…» con expansión; al reescribirla se perdería la marca
                 // [$e], así que se expande aquí.
                 let mut valores = json!({
@@ -581,7 +659,7 @@ mod pruebas {
     }
 
     #[test]
-    fn poner_solo_toca_pantallas_con_el_plugin() {
+    fn poner_toca_las_nuestras_o_la_que_se_pida() {
         let shell = ShellFalso {
             respuesta: SALIDA.into(),
             ..ShellFalso::default()
@@ -594,7 +672,7 @@ mod pruebas {
                 .destinos(Some(1))
                 .unwrap_err()
                 .texto()
-                .contains("pantallas con el plugin: 0")
+                .contains("lo tienen: 0")
         );
         plasma.poner(&fondo(), &destinos).unwrap();
         let script = plasma.shell.scripts.borrow().last().unwrap().clone();
@@ -603,6 +681,32 @@ mod pruebas {
             "{script}"
         );
         assert!(script.contains("mi%20v%C3%ADdeo"));
+        assert!(!script.contains(r#""_plugin":""#), "{script}");
+
+        // Una pantalla con otro fondo pasa al de Wallux si se pide.
+        let solo = |p| plasma.destinos_para_poner(p).map(|l| l[0].id);
+        assert_eq!(solo(None).unwrap(), 500);
+        assert!(solo(Some(7)).is_err());
+        plasma
+            .poner(&fondo(), &plasma.destinos_para_poner(Some(1)).unwrap())
+            .unwrap();
+        let script = plasma.shell.scripts.borrow().last().unwrap().clone();
+        assert!(
+            script.contains(r#""501":{"RandomizeWallpaper":false"#)
+                && script.contains(&format!(r#""_plugin":"{PLUGIN_WALLUX}""#)),
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn sin_ninguno_nuestro_se_pone_en_todas() {
+        let shell = ShellFalso {
+            respuesta: SALIDA.replace("com.github.catsout.wallpaperEngineKde", "org.kde.color"),
+            ..ShellFalso::default()
+        };
+        let plasma = Plasma::nuevo(shell, PathBuf::from("/no/existe"), PathBuf::from("/home/u"));
+        assert!(plasma.destinos(None).is_err());
+        assert_eq!(plasma.destinos_para_poner(None).unwrap().len(), 2);
     }
 
     #[test]
@@ -614,7 +718,8 @@ mod pruebas {
         let scripts = plasma.shell.scripts.borrow();
         assert_eq!(scripts.len(), 1);
         assert!(scripts[0].contains("file:/home/u/x/1/scene.json+scene"));
-        assert!(!scripts[0].contains("\"501\""));
+        // La que tenía otro fondo solo vuelve a él.
+        assert!(scripts[0].contains(r#""501":{"_plugin":"org.kde.image"}"#));
     }
 
     #[test]

@@ -356,7 +356,7 @@ export component Ventana inherits Window {
                 }
                 EntradaLateral {
                     titulo: @tr("Pantallas");
-                    detalle: root.pantallas.length > 1 ? @tr("{} con el plugin · encaje, FPS, sonido", root.pantallas.length - 1) : @tr("Encaje, FPS, sonido");
+                    detalle: root.pantallas.length > 1 ? @tr("{} pantallas · encaje, FPS, sonido", root.pantallas.length - 1) : @tr("Encaje, FPS, sonido");
                     activa: root.vista == -2;
                     pulsada => { root.abrir-pantallas(); }
                 }
