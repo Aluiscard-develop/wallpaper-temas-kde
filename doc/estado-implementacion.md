@@ -158,6 +158,12 @@ rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por
   un fondo puede abarcar todas (escenas repartidas en `wallux-render`, vídeo y web en el QML). Las
   escenas en perspectiva (con cámara 3D) no se reparten: cada pantalla ve la suya entera. RSS del
   rotador con dos playlists en marcha: 4,7 MB.
+- Audio en los fondos web (2026-12-11): el navegador de Plasma no ve los monitores de `PipeWire`,
+  así que `wallux-render` reparte su espectro (64 bandas por canal) por un servidor local en
+  `127.0.0.1` con clave (`$XDG_RUNTIME_DIR/wallux-audio.json`, 0600) y `wallpaper.js` lo entrega a
+  `wallpaperRegisterAudioListener`. La captura solo corre mientras una escena o una página escucha.
+  La música que suena (título, carátula, estado, tiempo) sale de MPRIS (`Musica.qml`). El rotador
+  no cambia; `wallux-render` suma un hilo que espera conexiones y uno por página que escucha.
 - Ratón en los fondos web (2026-12-11): el escritorio se queda con el ratón, así que `Web.qml` lo mira
   desde encima sin quitárselo y `raton.js` lo repite dentro de la página (mover, clic izquierdo,
   rueda). No pasa el teclado ni el clic derecho. El `HoverHandler` va en la raíz de la ventana: en un
