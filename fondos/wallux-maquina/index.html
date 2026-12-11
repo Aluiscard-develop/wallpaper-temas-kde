@@ -49,6 +49,13 @@ const VINETAS = [
   [4, 1, 1, 1, "ciguenal", "Hand Crank"], [5, 1, 1, 1, "ventilador", "Cooling"], [0, 2, 1, 1, "leds", "Matrix"],
   [1, 2, 2, 1, "barras", "Levels"], [3, 2, 1, 1, "contador", "Counter"], [4, 2, 2, 1, "onda", "Signal"],
 ];
+// en pantallas verticales las mismas viñetas van en 3 columnas x 6 filas
+const VERTICAL = {
+  radar: [0, 0, 2, 2], engranaje: [2, 0, 1, 1], aguja: [2, 1, 1, 1], cinta: [0, 2, 2, 1], visor: [2, 2, 1, 1],
+  cabezal: [0, 3, 1, 1], ciguenal: [1, 3, 1, 1], ventilador: [2, 3, 1, 1], leds: [0, 4, 1, 1],
+  contador: [1, 4, 1, 1], onda: [2, 4, 1, 2], barras: [0, 5, 2, 1],
+};
+let vertical = false;
 const etiquetas = VINETAS.map(() => ({ valor: Math.random() * 40, obj: Math.random() * 40 }));
 
 function medir() {
@@ -56,8 +63,10 @@ function medir() {
   W = lienzo.width = copia.width = Math.floor(innerWidth * dpr);
   H = lienzo.height = copia.height = Math.floor(innerHeight * dpr);
   barra = Math.round(H * 0.035);
-  celda = Math.min(W / 6, (H - barra) / 3);
-  ox = (W - celda * 6) / 2; oy = (H - barra - celda * 3) / 2;
+  vertical = H > W;
+  const [nc, nf] = vertical ? [3, 6] : [6, 3];
+  celda = Math.min(W / nc, (H - barra) / nf);
+  ox = (W - celda * nc) / 2; oy = (H - barra - celda * nf) / 2;
 }
 addEventListener("resize", medir);
 
@@ -259,7 +268,8 @@ const D = {
 function pintar(t) {
   ctx.fillStyle = conf.paleta === "noche" ? "#050508" : P[1]; ctx.fillRect(0, 0, W, H);
   const m = celda * 0.03;
-  VINETAS.forEach(([c, f, an, al, dib, rot], i) => {
+  VINETAS.forEach(([c0, f0, an0, al0, dib, rot], i) => {
+    const [c, f, an, al] = vertical ? VERTICAL[dib] : [c0, f0, an0, al0];
     const x = ox + c * celda + m, y = oy + f * celda + m, w = an * celda - m * 2, h = al * celda - m * 2;
     ctx.save(); ctx.translate(x, y);
     ctx.fillStyle = P[0]; ctx.fillRect(0, 0, w, h);
