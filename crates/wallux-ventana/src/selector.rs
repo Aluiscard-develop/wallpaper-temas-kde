@@ -752,7 +752,14 @@ fn conectar(ui: &Selector) {
                     e.anotar_puesto();
                     e.preferencias.al_poner.elegir(semilla())
                 })
-                .unwrap_or(0);
+                .flatten();
+                // Sin animación propia se cierra ya y se ve solo la transición del escritorio.
+                let Some(estilo) = estilo else {
+                    con_estado(|e| e.vivo = None);
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                    return;
+                };
                 // La animación y luego se cierra; la vista previa animada sigue mientras tanto.
                 ui.set_estilo_poner(i32::try_from(estilo).unwrap_or(0));
                 ui.invoke_animar_poner();

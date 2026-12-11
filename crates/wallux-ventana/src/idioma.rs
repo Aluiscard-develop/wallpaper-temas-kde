@@ -117,6 +117,10 @@ const INGLES_DE: &[(&str, &str)] = &[
     ("espiral", "spiral"),
     ("repartir", "deal"),
     ("acercar", "zoom in"),
+    (
+        "ninguna (solo la del escritorio)",
+        "none (only the desktop one)",
+    ),
     ("expandir", "expand"),
     ("destello", "flash"),
     ("cortina", "curtain"),

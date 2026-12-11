@@ -57,7 +57,7 @@ se puede borrar sin perder nada más.
 modo = "rejilla"        # "carrusel", "rejilla", "profundidad", "abanico", "rueda", "panal" o "pila"
 orden = "recientes"     # "lista", "nombre", "instalados" o "recientes"
 entrada = "azar"        # al abrir: "azar", "subir", "cascada", "barajar", "espiral", "repartir" o "acercar"
-al_poner = "azar"       # al poner: "azar", "expandir", "destello", "cortina", "circulo" o "persiana"
+al_poner = "ninguna"    # al poner: "ninguna" (solo la transición del escritorio), "azar", "expandir", "destello", "cortina", "circulo" o "persiana"
 favoritos = ["2799397646"]
 recientes = ["2799397646"]  # puestos desde el selector, el último primero (máximo 100)
 ```

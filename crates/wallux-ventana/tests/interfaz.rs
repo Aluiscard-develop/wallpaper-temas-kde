@@ -565,14 +565,10 @@ fn vista_del_selector(ui: &wallux_ventana::Selector, rutas: &Rutas) {
     teclear(ui, "a");
     assert!(ui.get_mensaje().contains("subir"), "{}", ui.get_mensaje());
     teclear(ui, "A");
-    assert!(
-        ui.get_mensaje().contains("expandir"),
-        "{}",
-        ui.get_mensaje()
-    );
+    assert!(ui.get_mensaje().contains("al azar"), "{}", ui.get_mensaje());
     let guardadas = nucleo::selector::Preferencias::leer(&rutas.selector()).unwrap();
     assert_eq!(guardadas.entrada, nucleo::selector::Entrada::Subir);
-    assert_eq!(guardadas.al_poner, nucleo::selector::AlPoner::Expandir);
+    assert_eq!(guardadas.al_poner, nucleo::selector::AlPoner::Azar);
     ui.set_mensaje("".into());
     tecla(ui, Key::RightArrow);
 }

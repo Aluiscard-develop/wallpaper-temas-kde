@@ -17,7 +17,7 @@ them with its own Vulkan renderer and manages them, with no other plugin to inst
   tag, and set them on one screen or on all of them.
 - **A full-screen picker** on **Ctrl+Alt+Shift+W** (or the shortcut you choose under "Screens" or
   with `wallux atajo Meta+F9`): ← → to choose, ↑ ↓ to switch lists, Enter sets it on the screen
-  you're on, Shift+Enter on all of them, Esc closes. M switches mode (carousel, grid, depth, fan, wheel, honeycomb and stack), A the opening animation and Shift+A the apply one (random unless you pick one); the chosen card plays a few seconds of its video (or animated GIF) when you stay on it. `/`
+  you're on, Shift+Enter on all of them, Esc closes. M switches mode (carousel, grid, depth, fan, wheel, honeycomb and stack), A the opening animation (random unless you pick one) and Shift+A an extra animation when applying (none by default: only the desktop transition plays); the chosen card plays a few seconds of its video (or animated GIF) when you stay on it. `/`
   searches (title or tag; `-word` excludes), Tab filters by type, Alt+← → changes the sort order,
   R jumps to a random one, F marks a favorite, Shift+F shows only favorites, Space flips the card
   to show its details, and T applies the wallpaper's colors to all of Plasma (Shift+T for a light
