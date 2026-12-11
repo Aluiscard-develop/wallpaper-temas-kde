@@ -552,20 +552,15 @@ impl Definicion {
             t.rapidez = t.rapidez.map(|v| v * rapidez);
         }
         self.material.brillo *= factor("brightness");
-        // `colorn` va de 0 a 1; `color`, de 0 a 255 en las escenas viejas.
-        let mut color = vector_n(a.get("colorn").or_else(|| a.get("color")), [1.0; 3]);
-        if color.iter().any(|c| *c > 1.0) {
-            color = color.map(|c| c / 255.0);
-        }
-        for ((min, max), f) in self
-            .color
-            .min
-            .iter_mut()
-            .zip(&mut self.color.max)
-            .zip(color)
-        {
-            *min *= f;
-            *max *= f;
+        // El color no se multiplica: sustituye al de la partícula. `colorn` va de 0 a 1; `color`,
+        // de 0 a 255 en las escenas viejas.
+        if let Some(v) = a.get("colorn").or_else(|| a.get("color")) {
+            let mut color = vector_n(Some(v), [1.0; 3]);
+            if color.iter().any(|c| *c > 1.0) {
+                color = color.map(|c| c / 255.0);
+            }
+            self.color.min = color;
+            self.color.max = color;
         }
         for h in &mut self.hijos {
             h.definicion = h.definicion.clone().con_ajustes(ajustes);
@@ -1088,7 +1083,11 @@ mod pruebas {
         assert_eq!(d.operadores.len(), 2);
         let omitido: Vec<_> = d.omitido.keys().map(String::as_str).collect();
         assert_eq!(omitido, ["inicializador inventado", "operador inventado"]);
-        let d = d.con_ajustes(Some(&json!({"count": 0.5, "size": 2})));
+        let d = d.con_ajustes(Some(&json!({"count": 0.5, "size": 2, "colorn": "0 0.5 1"})));
+        assert_eq!(
+            (d.color.min, d.color.max),
+            ([0.0, 0.5, 1.0], [0.0, 0.5, 1.0])
+        );
         assert_eq!(d.maximo, 25);
         assert_eq!(d.tam.max, [16.0]);
     }

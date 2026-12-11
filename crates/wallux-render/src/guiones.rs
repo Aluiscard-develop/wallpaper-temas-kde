@@ -362,6 +362,8 @@ mod pruebas {
                     vertical: Alineacion::Centro,
                     relleno: 0.0,
                     caja: None,
+                    ancho_maximo: None,
+                    lineas_maximas: None,
                 },
                 valor: "--:--".into(),
             }),

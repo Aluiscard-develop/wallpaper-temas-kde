@@ -49,6 +49,10 @@ pub struct Ajustes {
     pub relleno: f32,
     /// Tamaño fijo de la caja (`size`); `None` = lo que mida el texto.
     pub caja: Option<[f32; 2]>,
+    /// Ancho, en píxeles, a partir del que se pasa a otra línea (`maxwidth`).
+    pub ancho_maximo: Option<f32>,
+    /// Líneas que se pintan como mucho (`maxrows`).
+    pub lineas_maximas: Option<usize>,
 }
 
 impl Ajustes {
@@ -182,6 +186,41 @@ fn de_repuesto_desde(siguiente: &mut usize) -> Option<FontRef<'static>> {
     None
 }
 
+/// Si se puede pasar de línea entre dos letras seguidas: chinas, japonesas…, que no llevan espacios.
+fn sin_espacios(c: char) -> bool {
+    matches!(u32::from(c), 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
+}
+
+/// Parte una línea para que ninguna pase de `maximo`, sin cortar palabras si puede.
+fn partir(linea: &str, maximo: f32, mut ancho: impl FnMut(&str) -> f32) -> Vec<String> {
+    let mut lineas = Vec::new();
+    let mut actual = String::new();
+    let mut trozos: Vec<String> = Vec::new();
+    for c in linea.chars() {
+        match trozos.last_mut() {
+            Some(t) if !(sin_espacios(c) || t.ends_with(|u: char| u == ' ' || sin_espacios(u))) => {
+                t.push(c);
+            }
+            _ => trozos.push(c.to_string()),
+        }
+    }
+    for trozo in trozos {
+        let junto = format!("{actual}{trozo}");
+        if !actual.is_empty() && ancho(junto.trim_end()) > maximo {
+            lineas.push(actual.trim_end().to_owned());
+            trozo.trim_start().clone_into(&mut actual);
+        } else {
+            actual = junto;
+        }
+    }
+    lineas.push(actual.trim_end().to_owned());
+    lineas.retain(|l| !l.is_empty());
+    if lineas.is_empty() {
+        lineas.push(String::new());
+    }
+    lineas
+}
+
 /// Rasteriza `texto` (puede tener varias líneas) con la fuente `ttf`.
 pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
     let fuente =
@@ -189,7 +228,18 @@ pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
     // Puntos → píxeles a 300 ppp, como Wallpaper Engine.
     let em = a.puntos.max(1.0) * 300.0 / 72.0;
     let mut fuentes = Fuentes::nuevas(fuente, em);
-    let lineas: Vec<_> = texto.lines().map(|l| fuentes.componer(l)).collect();
+    let partidas: Vec<String> = match a.ancho_maximo {
+        Some(ancho) => texto
+            .lines()
+            .flat_map(|l| partir(l, ancho, |t| fuentes.componer(t).1))
+            .collect(),
+        None => texto.lines().map(str::to_owned).collect(),
+    };
+    let lineas: Vec<_> = partidas
+        .iter()
+        .take(a.lineas_maximas.unwrap_or(usize::MAX))
+        .map(|l| fuentes.componer(l))
+        .collect();
     let escalada = &fuentes.lista[0];
     let alto_linea = escalada.height() + escalada.line_gap();
     #[allow(clippy::cast_precision_loss)] // pocas líneas
@@ -205,11 +255,14 @@ pub fn rasterizar(ttf: &[u8], texto: &str, a: &Ajustes) -> Resultado<Textura> {
         alto.ceil().clamp(1.0, LADO_MAXIMO) as u32,
     );
     let mut rgba = [255u8, 255, 255, 0].repeat(ancho_px as usize * alto_px as usize);
-    let arriba = a.vertical.desplazamiento(alto - alto_texto);
+    // El margen se respeta también al alinear a un lado: si no, las letras se salen de su sitio.
+    let hueco =
+        |lado: Alineacion, libre: f32| a.relleno + lado.desplazamiento(libre - 2.0 * a.relleno);
+    let arriba = hueco(a.vertical, alto - alto_texto);
     for (n, (letras, ancho_linea)) in lineas.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let base = arriba + alto_linea * n as f32 + escalada.ascent();
-        let inicio = a.horizontal.desplazamiento(ancho - ancho_linea);
+        let inicio = hueco(a.horizontal, ancho - ancho_linea);
         for (i, id, x) in letras {
             let fuente = &fuentes.lista[*i];
             let sitio = ab_glyph::point(inicio + x, base);
@@ -252,6 +305,16 @@ mod pruebas {
     use super::*;
 
     #[test]
+    fn parte_las_lineas_largas() {
+        #[allow(clippy::cast_precision_loss)] // textos cortos
+        let p = |t: &str, n: f32| partir(t, n, |l| l.chars().count() as f32);
+        assert_eq!(p("hola qué tal", 8.0), ["hola qué", "tal"]);
+        assert_eq!(p("larguísima x", 4.0), ["larguísima", "x"]);
+        assert_eq!(p("彷徨え 苦", 1.5), ["彷", "徨", "え", "苦"]);
+        assert_eq!(p("", 4.0), [""]);
+    }
+
+    #[test]
     fn rasteriza_con_una_fuente_del_sistema() {
         let Some(ttf) = fuente_del_sistema() else {
             eprintln!("se omite: no hay fuentes del sistema");
@@ -263,6 +326,8 @@ mod pruebas {
             vertical: Alineacion::Centro,
             relleno: 4.0,
             caja: None,
+            ancho_maximo: None,
+            lineas_maximas: None,
         };
         let una = rasterizar(&ttf, "Hola", &ajustes).unwrap();
         let dos = rasterizar(&ttf, "Hola\nHola", &ajustes).unwrap();
@@ -285,5 +350,17 @@ mod pruebas {
         )
         .unwrap();
         assert_eq!((caja.ancho, caja.alto), (64, 32));
+        // Alineado a un lado, el margen sigue vacío.
+        let abajo = rasterizar(
+            &ttf,
+            "Hola",
+            &Ajustes {
+                vertical: Alineacion::Fin,
+                horizontal: Alineacion::Fin,
+                ..ajustes
+            },
+        )
+        .unwrap();
+        assert_eq!(abajo.rgba, una.rgba);
     }
 }

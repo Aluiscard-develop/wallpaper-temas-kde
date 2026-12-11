@@ -245,8 +245,7 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
     }
     let (ancho_mip, alto_mip) = (leidas[0].0, leidas[0].1);
     let fotogramas = if banderas & banderas::GIF != 0 {
-        let tamanos: Vec<[u32; 2]> = leidas.iter().map(|(w, h, _)| [*w, *h]).collect();
-        leer_fotogramas(&mut l, &tamanos)?
+        leer_fotogramas(&mut l, &mut leidas)?
     } else {
         Vec::new()
     };
@@ -387,8 +386,12 @@ fn leer_imagen(
     Ok((w, h, rgba, completos.then_some(crudos)))
 }
 
-/// Fotogramas de un GIF (`TEXS000N`): imagen, duración y rectángulo dentro de la textura.
-fn leer_fotogramas(l: &mut Lector, tamanos: &[[u32; 2]]) -> Resultado<Vec<Fotograma>> {
+/// Fotogramas de un GIF (`TEXS000N`): imagen, duración y rectángulo dentro de la textura. Los que
+/// van girados en la hoja (para aprovechar los huecos) se copian derechos a `imagenes`.
+fn leer_fotogramas(
+    l: &mut Lector,
+    imagenes: &mut Vec<(u32, u32, Vec<u8>)>,
+) -> Resultado<Vec<Fotograma>> {
     let version = etiqueta(l, "TEXS")?;
     if !(1..=3).contains(&version) {
         return Err(Error::formato(format!("TEXS{version:04}")));
@@ -413,12 +416,25 @@ fn leer_fotogramas(l: &mut Lector, tamanos: &[[u32; 2]]) -> Resultado<Vec<Fotogr
                 l.f32()?
             };
         }
-        // x, y, ancho, (ancho en y), (alto en x), alto: los cruzados indican giro; se ignoran.
-        let [x, y, ancho, _, _, alto] = valores;
+        // x, y, ancho, (ancho en y), (alto en x), alto: con los cruzados, el fotograma va girado.
+        let [x, y, ancho, ancho_y, alto_x, alto] = valores;
+        let hoja = imagenes.get(imagen).unwrap_or(&imagenes[0]);
+        if ancho == 0.0 && alto == 0.0 {
+            if let Some(derecho) = enderezar(hoja, [x, y], ancho_y, alto_x) {
+                let tam = [derecho.0, derecho.1];
+                imagenes.push(derecho);
+                lista.push(Fotograma {
+                    imagen: imagenes.len() - 1,
+                    duracion: duracion.max(0.001),
+                    uv: [0.0, 0.0, 1.0, 1.0],
+                    tam,
+                });
+            }
+            continue;
+        }
         let (ancho, alto) = (ancho.abs(), alto.abs());
-        let tam_textura = tamanos.get(imagen).unwrap_or(&tamanos[0]);
         #[allow(clippy::cast_precision_loss)]
-        let [tw, th] = [tam_textura[0] as f32, tam_textura[1] as f32];
+        let [tw, th] = [hoja.0 as f32, hoja.1 as f32];
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         lista.push(Fotograma {
             imagen,
@@ -428,6 +444,39 @@ fn leer_fotogramas(l: &mut Lector, tamanos: &[[u32; 2]]) -> Resultado<Vec<Fotogr
         });
     }
     Ok(lista)
+}
+
+/// Copia derecho un fotograma girado 90° en la hoja: su ancho va a lo largo de `ancho_y` y su alto
+/// a lo largo de `alto_x`. `None` si está vacío o es mayor que la hoja.
+fn enderezar(
+    hoja: &(u32, u32, Vec<u8>),
+    [x, y]: [f32; 2],
+    ancho_y: f32,
+    alto_x: f32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // satura
+    let (ancho, alto) = (ancho_y.abs().round() as u32, alto_x.abs().round() as u32);
+    if ancho == 0 || alto == 0 || ancho > hoja.1 || alto > hoja.0 {
+        return None;
+    }
+    let (w, h, rgba) = hoja;
+    let mut pixeles = Vec::with_capacity(ancho as usize * alto as usize * 4);
+    for j in 0..alto {
+        for i in 0..ancho {
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss
+            )] // coordenadas en píxeles, dentro de la hoja
+            let (px, py) = (
+                (x + (j as f32 + 0.5).copysign(alto_x)).max(0.0) as u32,
+                (y + (i as f32 + 0.5).copysign(ancho_y)).max(0.0) as u32,
+            );
+            let sitio = (py.min(h - 1) as usize * *w as usize + px.min(w - 1) as usize) * 4;
+            pixeles.extend_from_slice(rgba.get(sitio..sitio + 4)?);
+        }
+    }
+    Some((ancho, alto, pixeles))
 }
 
 fn a_rgba(formato: Formato, crudo: &[u8], ancho: u32, alto: u32) -> Resultado<Vec<u8>> {
@@ -578,6 +627,26 @@ mod pruebas {
             assert_eq!(t.rgba, pix, "TEXB{version} lz4={lz4}");
             assert_eq!(t.escala_uv(), [0.75, 0.5]);
         }
+    }
+
+    #[test]
+    fn endereza_los_fotogramas_girados() {
+        // Hoja de 3×2; el fotograma girado de 2×1 va en la última columna, de abajo arriba.
+        let pix = cuadro(3, 2);
+        let mut datos = construir_gif(
+            (3, 2),
+            &pix,
+            &[(0.1, 0.0, 0.0, 2.0, 2.0), (0.1, 2.0, 2.0, 0.0, 0.0)],
+        );
+        let n = datos.len();
+        datos[n - 16..n - 4].copy_from_slice(&[0.0f32, -2.0, 1.0].map(f32::to_le_bytes).concat());
+        let t = leer(&datos).unwrap();
+        assert_eq!(t.fotogramas[1].tam, [2, 1]);
+        assert_eq!(t.fotogramas[1].imagen, 1);
+        assert_eq!(
+            t.otras_imagenes[0],
+            ([2, 1], [&pix[20..24], &pix[8..12]].concat())
+        );
     }
 
     #[test]

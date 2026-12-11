@@ -20,7 +20,7 @@ use crate::modelo::{self, Camara, Luz, Mundo, Objeto, Pieza};
 use crate::particulas::{Definicion, Hijo, Material, TipoHijo};
 use crate::tex::{self, Textura};
 use crate::texto;
-use crate::valores::{booleano, crudo, numero, vector_n};
+use crate::valores::{booleano, crudo, numero, poner_propiedades, vector_n};
 use crate::{Error, Resultado};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -451,7 +451,8 @@ impl Cargador<'_> {
 
     #[allow(clippy::too_many_lines)] // los ajustes de la escena y luego sus objetos
     fn cargar(mut self, archivo: &str) -> Resultado<Escena> {
-        let json = self.fuente.leer_json(archivo)?;
+        let mut json = self.fuente.leer_json(archivo)?;
+        poner_propiedades(&mut json, &propiedades(self.fuente));
         let general = json.get("general").unwrap_or(&Value::Null);
         let proyeccion = general.get("orthogonalprojection");
         let (mut ancho, mut alto) = (
@@ -682,6 +683,12 @@ impl Cargador<'_> {
             relleno: numero(objeto.get("padding"), 0.0),
             // `size` es lo que medía el texto al guardar la escena: si cambia, no vale.
             caja: None,
+            ancho_maximo: booleano(objeto.get("limitwidth"), false)
+                .then(|| numero(objeto.get("maxwidth"), 0.0))
+                .filter(|&n| n > 0.0),
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // pocas líneas
+            lineas_maximas: booleano(objeto.get("limitrows"), false)
+                .then(|| numero(objeto.get("maxrows"), 1.0).max(1.0) as usize),
         };
         let textura = Arc::new(texto::rasterizar(&ttf, &texto, &ajustes)?);
         let vivo = TextoVivo {
