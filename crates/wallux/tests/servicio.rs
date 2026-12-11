@@ -133,6 +133,7 @@ impl Entorno {
     fn plugins(&self) -> PathBuf {
         let carpeta = self.rutas.estado.join("plugins");
         std::fs::create_dir_all(carpeta.join(kde::PLUGIN)).unwrap();
+        std::fs::write(carpeta.join(kde::PLUGIN).join("metadata.json"), "{}").unwrap();
         carpeta
     }
 

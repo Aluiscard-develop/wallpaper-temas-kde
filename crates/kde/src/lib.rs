@@ -404,14 +404,13 @@ impl<S: Shell> Plasma<S> {
         self
     }
 
-    /// Si Plasma tiene ese fondo (del sistema o del usuario).
+    /// Si Plasma tiene ese fondo (del sistema o del usuario). Mira su `metadata.json`: al
+    /// desinstalar un paquete puede quedar la carpeta con algún archivo suelto.
     pub fn plugin_instalado(&self, plugin: &str) -> bool {
-        self.plugins_sistema.join(plugin).is_dir()
-            || self
-                .home
-                .join(".local/share/plasma/wallpapers")
-                .join(plugin)
-                .is_dir()
+        let local = self.home.join(".local/share/plasma/wallpapers");
+        [&self.plugins_sistema, &local]
+            .iter()
+            .any(|base| base.join(plugin).join("metadata.json").is_file())
     }
 
     pub fn escritorios(&self) -> Resultado<Vec<Escritorio>> {
@@ -829,6 +828,7 @@ mod pruebas {
     fn motor_cambia_el_plugin_y_copia_fondo_y_ajustes() {
         let sistema = std::env::temp_dir().join(format!("wallux-plugins-{}", std::process::id()));
         std::fs::create_dir_all(sistema.join(PLUGIN)).unwrap();
+        std::fs::write(sistema.join(PLUGIN).join("metadata.json"), "{}").unwrap();
         let plasma = Plasma::nuevo(
             ShellFalso::default(),
             PathBuf::from("/no-existe"),
