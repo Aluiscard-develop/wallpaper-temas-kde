@@ -146,6 +146,11 @@ impl<S: Shell> Servidor<S> {
         // escena nueva puede salir con el mismo y el fondo no se enteraría del cambio (se quedaría
         // conectado a un nodo muerto). Pasando por 0 el fondo se reconecta y sabe cuándo destapar
         // la transición. Solo si la pantalla sigue con el fondo de Wallux: no se escribe en otro.
+        // Lo mismo con las pantallas nuevas: pueden traer anotado un nodo de antes (se puso otro
+        // plugin un rato, o el servicio acaba de arrancar) y que ahora le toque ese mismo número.
+        sin_nodo.extend(pedidos.keys().filter(|id| !self.pantallas.contains_key(id)));
+        sin_nodo.sort_unstable();
+        sin_nodo.dedup();
         for id in sin_nodo {
             let sigue_wallux = escritorios
                 .iter()
