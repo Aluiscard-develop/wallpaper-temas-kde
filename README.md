@@ -5,6 +5,8 @@
 **Tus fondos de Wallpaper Engine, en tu escritorio Linux.** Ligero, hecho en Rust, para KDE Plasma 6.
 *Your Wallpaper Engine wallpapers on your Linux desktop. Lightweight, written in Rust, for KDE Plasma 6.*
 
+[Read this in English](README.en.md)
+
 > Estado: **MVP terminado** (hitos R0–R13). Detalle y medidas en
 > [`doc/estado-implementacion.md`](doc/estado-implementacion.md). Antes se llamaba `wegestor`: al
 > instalar Wallux se migran tus datos y se quita la versión anterior.
@@ -40,6 +42,9 @@ es la app para gestionarlos:
 
 Ligero: rotador de ~4 MB y 0 % de CPU en reposo; la ventana (~50 MB) y el selector (~65 MB) se
 cierran del todo. Sin red, sin telemetría, y nunca escribe en los archivos de Wallpaper Engine.
+
+La ventana y el selector siguen el idioma del sistema: en español si está en español y en inglés
+si no. La CLI y sus mensajes, por ahora, solo en español.
 
 ## Requisitos
 

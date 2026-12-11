@@ -89,10 +89,17 @@ impl Pista {
         let s = &self.sonido;
         let volumen = s.volumen * volumen;
         let mut mpv = Command::new("mpv");
-        mpv.args(["--no-config", "--no-terminal", "--vid=no", "--really-quiet"])
-            // En mpv el volumen es cúbico.
-            .arg(format!("--volume={:.1}", volumen.cbrt() * 100.0))
-            .arg("--audio-client-name=Wallux");
+        // Sin configuración ni yt-dlp: el sonido viene del fondo y no debe llevar a mpv a la red.
+        mpv.args([
+            "--no-config",
+            "--no-terminal",
+            "--vid=no",
+            "--really-quiet",
+            "--ytdl=no",
+        ])
+        // En mpv el volumen es cúbico.
+        .arg(format!("--volume={:.1}", volumen.cbrt() * 100.0))
+        .arg("--audio-client-name=Wallux");
         if s.repetir {
             mpv.arg("--loop-playlist=inf");
         }

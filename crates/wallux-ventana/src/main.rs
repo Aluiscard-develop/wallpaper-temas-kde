@@ -19,6 +19,8 @@ wallux-ventana --version
 ";
 
 fn main() -> ExitCode {
+    // Español si el sistema está en español; si no, inglés.
+    wallux_ventana::idioma::fijar(wallux_ventana::idioma::del_sistema());
     match ejecutar() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

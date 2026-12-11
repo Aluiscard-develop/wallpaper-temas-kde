@@ -49,6 +49,9 @@ impl Video {
         let [w, h] = tam;
         let mut proceso = Command::new("ffmpeg")
             .args(["-nostdin", "-loglevel", "error", "-hwaccel", "auto"])
+            // El vídeo viene del fondo: si en vez de un MP4 trae una lista que apunta a la red,
+            // ffmpeg no la sigue.
+            .args(["-protocol_whitelist", "file"])
             .args(["-stream_loop", "-1", "-i"])
             .arg(ruta)
             .args(["-an", "-vf", &format!("fps={FPS},scale={w}:{h}")])

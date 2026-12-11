@@ -131,13 +131,29 @@ impl<S: Shell> Servidor<S> {
         let escritorios = self.plasma.escritorios().map_err(|e| e.to_string())?;
         let mut pedidos = pedidos(&escritorios);
         let hilo = &self.hilo;
+        let mut sin_nodo = Vec::new();
         self.pantallas.retain(|id, p| {
             let sigue = pedidos.get(id).is_some_and(|nuevo| *nuevo == p.pedido);
             if !sigue {
                 let _ = hilo.send(Orden::Quitar { id: *id });
+                if p.nodo_anotado.is_some() {
+                    sin_nodo.push(*id);
+                }
             }
             sigue
         });
+        // El nodo quitado se borra de la configuración: PipeWire reusa los números, así que la
+        // escena nueva puede salir con el mismo y el fondo no se enteraría del cambio (se quedaría
+        // conectado a un nodo muerto). Pasando por 0 el fondo se reconecta y sabe cuándo destapar
+        // la transición. Solo si la pantalla sigue con el fondo de Wallux: no se escribe en otro.
+        for id in sin_nodo {
+            let sigue_wallux = escritorios
+                .iter()
+                .any(|e| e.id == id && e.plugin == PLUGIN_WALLUX);
+            if sigue_wallux && let Err(e) = self.plasma.anotar_nodo(id, 0) {
+                eprintln!("wallux-render: {e}");
+            }
+        }
         pedidos.retain(|id, _| !self.pantallas.contains_key(id));
         for (id, pedido) in pedidos {
             let _ = self.hilo.send(Orden::Poner {

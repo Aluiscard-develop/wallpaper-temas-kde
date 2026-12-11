@@ -181,6 +181,23 @@ fn etiqueta(l: &mut Lector, prefijo: &str) -> Resultado<u32> {
         .ok_or_else(|| Error::formato(format!("se esperaba {prefijo}…, hay {texto:?}")))
 }
 
+/// Lo más que puede ocupar un bloque LZ4 descomprimido. Un RGBA de 16384×16384 son 1 GiB; un
+/// archivo que pide más viene roto (o hecho a mala fe) y no se le reserva memoria.
+const LIMITE_DESCOMPRIMIDO: usize = 1 << 30;
+
+/// Descomprime un bloque LZ4 sin fiarse del tamaño que declara el archivo: LZ4 no pasa de ~255
+/// veces lo comprimido, así que un tamaño mayor es falso y reservarlo podría agotar la memoria.
+fn descomprimir(crudo: &[u8], tam: usize) -> Resultado<Vec<u8>> {
+    let posible = crudo.len().saturating_mul(255).saturating_add(64);
+    if tam > LIMITE_DESCOMPRIMIDO || tam > posible {
+        return Err(Error::formato(format!(
+            "LZ4: dice que ocupa {tam} bytes con solo {} comprimidos",
+            crudo.len()
+        )));
+    }
+    lz4_flex::block::decompress(crudo, tam).map_err(|e| Error::formato(format!("LZ4: {e}")))
+}
+
 fn dimension(n: i32) -> Resultado<u32> {
     u32::try_from(n)
         .ok()
@@ -214,7 +231,8 @@ pub fn leer(datos: &[u8]) -> Resultado<Textura> {
     if es_video {
         return leer_video(&mut l, version, mp4, banderas, [ancho, alto]);
     }
-    let mut leidas = Vec::with_capacity(imagenes);
+    // El número de imágenes sale del archivo: se reserva poco y el bucle para al acabarse los datos.
+    let mut leidas = Vec::with_capacity(imagenes.min(64));
     let mut bloques = None;
     for i in 0..imagenes {
         let guardar = i == 0 && imagenes == 1 && formato.bytes_por_bloque().is_some();
@@ -285,15 +303,15 @@ fn leer_video(
     let tam = l.tam()?;
     let crudo = l.bytes(tam)?;
     let datos = if lz4 {
-        lz4_flex::block::decompress(crudo, descomprimido)
-            .map_err(|e| Error::formato(format!("LZ4: {e}")))?
+        descomprimir(crudo, descomprimido)?
     } else {
         crudo.to_vec()
     };
     let (w, h) = (w.min(ancho), h.min(alto));
     // Los de 4K se reducen al decodificar: mover esos cuadros cuesta más de lo que se nota.
     let divisor = w.max(h).div_ceil(1920);
-    let (w, h) = (w / divisor, h / divisor);
+    // Nunca 0: un vídeo de 1×16384 daría una textura vacía que la GPU no acepta.
+    let (w, h) = ((w / divisor).max(1), (h / divisor).max(1));
     Ok(Textura {
         banderas,
         ancho: w,
@@ -340,8 +358,7 @@ fn leer_imagen(
             continue;
         }
         let crudo = if lz4 {
-            lz4_flex::block::decompress(crudo, descomprimido)
-                .map_err(|e| Error::formato(format!("LZ4: {e}")))?
+            descomprimir(crudo, descomprimido)?
         } else {
             crudo.to_vec()
         };
@@ -636,5 +653,30 @@ mod pruebas {
         assert!(leer(&datos).is_err());
         // Formato desconocido.
         assert!(leer(&construir(2, 3, (1, 1), (1, 1), -1, false, &[0; 4])).is_err());
+    }
+
+    /// Escribe un `i32` en `pos` de un `.tex` hecho con [`construir`].
+    fn poner(datos: &mut [u8], pos: usize, v: i32) {
+        datos[pos..pos + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    #[test]
+    fn no_reserva_las_imagenes_que_dice_un_archivo_roto() {
+        // «TEXV0005\0TEXI0001\0» (18) + 7 enteros (28) + «TEXB0002\0» (9): imágenes en el 55.
+        let mut datos = construir(2, 0, (4, 4), (4, 4), -1, false, &cuadro(4, 4));
+        poner(&mut datos, 55, i32::MAX);
+        assert!(leer(&datos).is_err());
+    }
+
+    #[test]
+    fn no_se_fia_del_tamano_lz4_declarado() {
+        // Tras imágenes (55), mipmaps (59), ancho (63) y alto (67): lz4 en el 71 y tamaño en el 75.
+        let mut datos = construir(2, 0, (4, 4), (4, 4), -1, true, &cuadro(4, 4));
+        poner(&mut datos, 75, i32::MAX);
+        let error = leer(&datos).unwrap_err().to_string();
+        assert!(error.contains("LZ4"), "{error}");
+        // Un tamaño posible pero falso tampoco cuela.
+        poner(&mut datos, 75, 1 << 20);
+        assert!(leer(&datos).is_err());
     }
 }

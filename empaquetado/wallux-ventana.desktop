@@ -1,20 +1,25 @@
 [Desktop Entry]
 Type=Application
 Name=Wallux
-GenericName=Fondos animados para KDE
-Comment=Tus fondos de Wallpaper Engine en Linux: elige, filtra y reproduce playlists
+GenericName=Animated wallpapers for KDE
+GenericName[es]=Fondos animados para KDE
+Comment=Your Wallpaper Engine wallpapers on Linux: pick, filter and play playlists
+Comment[es]=Tus fondos de Wallpaper Engine en Linux: elige, filtra y reproduce playlists
 Exec=@BIN@/wallux-ventana
 Icon=@ICONO@
 Terminal=false
 Categories=Utility;Settings;DesktopSettings;
-Keywords=wallpaper;fondo;wallpaper engine;playlist;wallux;
+Keywords=wallpaper;wallpaper engine;playlist;wallux;
+Keywords[es]=wallpaper;fondo;wallpaper engine;playlist;wallux;
 StartupWMClass=wallux-ventana
 Actions=pantallas;selector;
 
 [Desktop Action pantallas]
-Name=Pantallas
+Name=Screens
+Name[es]=Pantallas
 Exec=@BIN@/wallux-ventana --pantallas
 
 [Desktop Action selector]
-Name=Selector de fondos
+Name=Wallpaper picker
+Name[es]=Selector de fondos
 Exec=@BIN@/wallux-ventana --selector

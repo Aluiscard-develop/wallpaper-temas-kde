@@ -9,8 +9,12 @@ ICONOS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 UNIDADES="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 PLUGIN=com.github.catsout.wallpaperEngineKde
 
+# Desde el archivo de una Release (trae bin/ con los programas ya compilados) no hace falta Rust.
+PRECOMPILADO=no
+[ -x "$RAIZ/bin/wallux" ] && [ -x "$RAIZ/bin/wallux-ventana" ] && PRECOMPILADO=si
+
 # Requisitos: sin Rust no se puede compilar; sin el plugin se instala, pero no se verá nada.
-if ! command -v cargo >/dev/null 2>&1; then
+if [ "$PRECOMPILADO" = no ] && ! command -v cargo >/dev/null 2>&1; then
   echo "Falta Rust (cargo). Instálalo con el gestor de paquetes (p. ej. «sudo pacman -S rust»)" >&2
   echo "o desde https://rustup.rs y vuelve a ejecutar este script." >&2
   exit 1
@@ -40,16 +44,27 @@ fi
 rm -f "$BIN/wegestor" "$BIN/wegestor-ventana" "$APPS/wegestor.desktop" "$APPS/wallux.desktop" \
   "$APPS/wegestor-selector.desktop" "$ICONOS/wegestor.svg"
 
-echo "Compilando Wallux (la primera vez tarda unos minutos)…"
-cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux"
-cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux-ventana"
-# Renderizador propio (Vulkan + PipeWire). Necesita las cabeceras de PipeWire y clang para compilar;
-# si falta algo, el resto de Wallux sigue funcionando con el plugin de Wallpaper Engine.
-if cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux-render"; then
-  RENDER=si
+if [ "$PRECOMPILADO" = si ]; then
+  echo "Copiando los programas ya compilados…"
+  mkdir -p "$BIN"
+  # Se copia a un temporal y se renombra: así no falla si el rotador está usando el binario viejo.
+  for p in wallux wallux-ventana wallux-render; do
+    [ -x "$RAIZ/bin/$p" ] || continue
+    cp "$RAIZ/bin/$p" "$BIN/.$p.nuevo" && mv -f "$BIN/.$p.nuevo" "$BIN/$p"
+  done
+  if [ -x "$RAIZ/bin/wallux-render" ]; then RENDER=si; else RENDER=no; fi
 else
-  RENDER=no
-  echo "Aviso: no se pudo compilar wallux-render (¿faltan pipewire, clang o vulkan-icd-loader?)." >&2
+  echo "Compilando Wallux (la primera vez tarda unos minutos)…"
+  cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux"
+  cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux-ventana"
+  # Renderizador propio (Vulkan + PipeWire). Necesita las cabeceras de PipeWire y clang para
+  # compilar; si falta algo, el resto de Wallux sigue funcionando con el plugin de Wallpaper Engine.
+  if cargo install --locked --quiet --root "$HOME/.local" --path "$RAIZ/crates/wallux-render"; then
+    RENDER=si
+  else
+    RENDER=no
+    echo "Aviso: no se pudo compilar wallux-render (¿faltan pipewire, clang o vulkan-icd-loader?)." >&2
+  fi
 fi
 
 mkdir -p "$APPS" "$ICONOS" "$UNIDADES"
@@ -105,3 +120,6 @@ echo "Para quitarlo: $RAIZ/empaquetado/desinstalar.sh"
 if [ "$RENDER" = si ]; then
   echo "Para usar el renderizador propio en vez del plugin: wallux motor wallux (y «wallux motor plugin» para volver)"
 fi
+echo "Transiciones al cambiar de fondo (motor Wallux): «Configurar escritorio y fondo…» → Transición."
+echo "Si ya tenías el fondo «Wallux» puesto, Plasma guarda su QML viejo: reinicia plasmashell con"
+echo "  systemctl --user restart plasma-plasmashell"

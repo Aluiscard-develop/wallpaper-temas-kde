@@ -8,6 +8,9 @@ Item {
     property var configuracion
     readonly property int modo: configuracion ? configuracion.DisplayMode : 1
 
+    // El vídeo nuevo ya pinta (para la transición de main.qml).
+    signal listo()
+
     MediaPlayer {
         id: reproductor
         source: raiz.archivo
@@ -19,6 +22,19 @@ Item {
         }
         onSourceChanged: play()
         Component.onCompleted: play()
+        onMediaStatusChanged: {
+            if (mediaStatus === MediaPlayer.BufferedMedia)
+                avisar.restart();
+            else if (mediaStatus === MediaPlayer.InvalidMedia)
+                raiz.listo();
+        }
+    }
+
+    // El primer cuadro decodificado tarda algo más que el aviso de «listo para reproducir».
+    Timer {
+        id: avisar
+        interval: 120
+        onTriggered: raiz.listo()
     }
 
     VideoOutput {
