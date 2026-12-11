@@ -383,6 +383,8 @@ pub struct Plasma<S: Shell> {
     shell: S,
     global_json: PathBuf,
     home: PathBuf,
+    /// Donde el sistema instala los fondos de Plasma (los paquetes).
+    plugins_sistema: PathBuf,
 }
 
 impl<S: Shell> Plasma<S> {
@@ -391,7 +393,25 @@ impl<S: Shell> Plasma<S> {
             shell,
             global_json,
             home,
+            plugins_sistema: PathBuf::from("/usr/share/plasma/wallpapers"),
         }
+    }
+
+    /// Otra carpeta de fondos del sistema (las pruebas no miran la del equipo).
+    #[must_use]
+    pub fn con_plugins_sistema(mut self, carpeta: PathBuf) -> Self {
+        self.plugins_sistema = carpeta;
+        self
+    }
+
+    /// Si Plasma tiene ese fondo (del sistema o del usuario).
+    pub fn plugin_instalado(&self, plugin: &str) -> bool {
+        self.plugins_sistema.join(plugin).is_dir()
+            || self
+                .home
+                .join(".local/share/plasma/wallpapers")
+                .join(plugin)
+                .is_dir()
     }
 
     pub fn escritorios(&self) -> Resultado<Vec<Escritorio>> {
@@ -532,6 +552,11 @@ impl<S: Shell> Plasma<S> {
     /// Pasa los destinos al motor pedido conservando su fondo y sus ajustes (cada plugin guarda
     /// los suyos en su propio grupo, así que se copian).
     pub fn cambiar_motor(&self, motor: Motor, destinos: &[Escritorio]) -> Resultado<usize> {
+        if !self.plugin_instalado(plugin_de(motor)) && motor == Motor::Plugin {
+            return Err(Error::usuario(
+                "el plugin de Wallpaper Engine para KDE no está instalado: sigue con Wallux",
+            ));
+        }
         let home = self.home.to_string_lossy();
         let cambios: BTreeMap<i64, Value> = destinos
             .iter()
@@ -576,13 +601,20 @@ impl<S: Shell> Plasma<S> {
                 if !es_nuestro(&e.plugin) {
                     return (e.id, json!({ CAMBIAR_PLUGIN: e.plugin }));
                 }
+                // Si ya desinstalaste el plugin de Wallpaper Engine, el mismo fondo vuelve con el de
+                // Wallux (usan las mismas claves) en vez de dejar el escritorio con un fondo roto.
+                let plugin = if self.plugin_instalado(&e.plugin) {
+                    e.plugin.as_str()
+                } else {
+                    PLUGIN_WALLUX
+                };
                 // KDE guarda «file:$HOME/…» con expansión; al reescribirla se perdería la marca
                 // [$e], así que se expande aquí.
                 let mut valores = json!({
                     "WallpaperSource": e.fuente.replace("$HOME", &home),
                     "WallpaperWorkShopId": e.workshop_id,
                     "RandomizeWallpaper": e.aleatorio,
-                    CAMBIAR_PLUGIN: e.plugin,
+                    CAMBIAR_PLUGIN: plugin,
                 });
                 if let (Some(a), Some(mapa)) = (&e.ajustes, valores.as_object_mut())
                     && let Some(claves) = claves_de_ajustes(a).as_object()
@@ -795,11 +827,14 @@ mod pruebas {
 
     #[test]
     fn motor_cambia_el_plugin_y_copia_fondo_y_ajustes() {
+        let sistema = std::env::temp_dir().join(format!("wallux-plugins-{}", std::process::id()));
+        std::fs::create_dir_all(sistema.join(PLUGIN)).unwrap();
         let plasma = Plasma::nuevo(
             ShellFalso::default(),
             PathBuf::from("/no-existe"),
             PathBuf::from("/home/u"),
-        );
+        )
+        .con_plugins_sistema(sistema.clone());
         let mut e = interpretar_escritorios(SALIDA).unwrap().remove(0);
         e.ajustes = Some(AjustesPantalla::default());
         assert_eq!(
@@ -829,6 +864,15 @@ mod pruebas {
         let ultimo = plasma.shell.scripts.borrow().last().unwrap().clone();
         assert!(
             ultimo.contains(&format!(r#""_plugin":"{PLUGIN}""#)),
+            "{ultimo}"
+        );
+        // Desinstalado el plugin de Wallpaper Engine, el mismo fondo vuelve con el de Wallux.
+        std::fs::remove_dir_all(&sistema).unwrap();
+        plasma.restaurar(std::slice::from_ref(&e)).unwrap();
+        let ultimo = plasma.shell.scripts.borrow().last().unwrap().clone();
+        assert!(
+            ultimo.contains(&format!(r#""_plugin":"{PLUGIN_WALLUX}""#))
+                && ultimo.contains("scene.json+scene"),
             "{ultimo}"
         );
         assert_eq!(motor_de(PLUGIN_WALLUX), Some(Motor::Wallux));

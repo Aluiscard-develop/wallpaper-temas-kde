@@ -130,12 +130,20 @@ impl Entorno {
         }
     }
 
+    fn plugins(&self) -> PathBuf {
+        let carpeta = self.rutas.estado.join("plugins");
+        std::fs::create_dir_all(carpeta.join(kde::PLUGIN)).unwrap();
+        carpeta
+    }
+
     fn servicio(&self) -> Servicio<PlasmaFalso> {
         let plasma = Plasma::nuevo(
             self.plasma.clone(),
             self.rutas.global_del_plugin(),
             PathBuf::from("/home/u"),
-        );
+        )
+        // Como si el plugin de Wallpaper Engine estuviera instalado, tenga o no el equipo.
+        .con_plugins_sistema(self.plugins());
         Servicio::nuevo(self.rutas.clone(), plasma, Box::new(Xorshift::nuevo(7)))
     }
 }
