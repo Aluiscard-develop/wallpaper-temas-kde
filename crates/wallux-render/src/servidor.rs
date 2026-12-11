@@ -294,6 +294,7 @@ pub fn servir<S: Shell + 'static>(
     plasma: Plasma<S>,
     assets: &Path,
     appletsrc: &Path,
+    anotacion_audio: &Path,
 ) -> Result<(), String> {
     pw::init();
     let error = |e: pw::Error| format!("PipeWire: {e}");
@@ -305,6 +306,10 @@ pub fn servir<S: Shell + 'static>(
     let (cuadros_tx, cuadros_rx) = pw::channel::channel::<Cuadro>();
     let assets = assets.to_path_buf();
     let audio = Arc::new(Audio::default());
+    // Sin él los fondos web no oyen la música, pero las escenas siguen igual.
+    if let Err(e) = crate::oyentes::servir(Arc::clone(&audio), anotacion_audio) {
+        eprintln!("wallux-render: sin audio para los fondos web: {e}");
+    }
     let audio_hilo = Arc::clone(&audio);
     let raton = Arc::new(Raton::nuevo());
     let raton_hilo = Arc::clone(&raton);

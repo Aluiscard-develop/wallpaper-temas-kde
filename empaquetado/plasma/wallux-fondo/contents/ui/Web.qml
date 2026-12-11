@@ -4,7 +4,11 @@
 // Ratón: la capa de iconos del escritorio tapa al fondo, así que la página no recibe nada por sí
 // sola. `capa` se pone encima de todo, mira el ratón sin quedárselo (los iconos, los widgets y el
 // menú siguen igual) y se lo cuenta a la página, donde raton.js lo convierte en eventos.
+//
+// Audio y música: wallpaper.js da a la página las funciones de Wallpaper Engine para oír el sonido
+// del equipo (lo manda wallux-render) y saber qué suena (Musica.qml, de MPRIS).
 import QtQuick
+import QtCore
 import QtWebEngine
 
 Item {
@@ -33,6 +37,17 @@ Item {
         settings.playbackRequiresUserGesture: false
         settings.showScrollBars: false
         userScripts.collection: [{
+            name: "wallux-carpeta",
+            sourceCode: "window.__walluxRuntime=" + JSON.stringify(
+                String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation))) + ";",
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld
+        }, {
+            name: "wallux-wallpaper",
+            sourceUrl: Qt.resolvedUrl("wallpaper.js"),
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld
+        }, {
             name: "wallux-raton",
             sourceUrl: Qt.resolvedUrl("raton.js"),
             injectionPoint: WebEngineScript.DocumentCreation,
@@ -41,6 +56,8 @@ Item {
         onLoadingChanged: function (carga) {
             if (carga.status !== WebEngineView.LoadStartedStatus)
                 avisar.restart();
+            if (carga.status === WebEngineView.LoadSucceededStatus && musica.item)
+                musica.item.todo();
         }
         // Un clic en un enlace no puede llevarse el fondo a otra página.
         onNavigationRequested: function (peticion) {
@@ -48,6 +65,23 @@ Item {
                     && peticion.navigationType === WebEngineNavigationRequest.LinkClickedNavigation)
                 peticion.reject();
         }
+    }
+
+    function medio(tipo, datos) {
+        pagina.runJavaScript("window.__walluxMedio&&__walluxMedio(" + JSON.stringify(tipo) + ","
+                             + JSON.stringify(datos) + ")");
+    }
+
+    Loader {
+        id: musica
+        source: "Musica.qml"
+        onStatusChanged: if (status === Loader.Error)
+            console.warn("wallux: los fondos web no sabrán qué música suena (falta el módulo MPRIS de Plasma)")
+    }
+
+    Connections {
+        target: musica.item
+        function onAviso(tipo, datos) { raiz.medio(tipo, datos); }
     }
 
     function contar(tipo, escena, dx, dy) {

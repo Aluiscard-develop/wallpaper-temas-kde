@@ -11,6 +11,7 @@ pub mod guiones;
 pub mod hilo;
 pub mod mips;
 pub mod mundo;
+pub mod oyentes;
 pub mod particulas;
 pub mod raton;
 pub mod salida;

@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pipewire as pw;
@@ -57,6 +57,8 @@ pub struct Audio {
     pub espectro: Mutex<Espectro>,
     /// Lo pone el hilo de pintado: hay una escena visible que usa el audio.
     pub quiere: AtomicBool,
+    /// Fondos web escuchando el espectro ([`crate::oyentes`]).
+    pub oyentes: AtomicUsize,
 }
 
 impl Audio {
@@ -71,7 +73,7 @@ impl Audio {
     }
 
     pub fn quiere(&self) -> bool {
-        self.quiere.load(Ordering::Relaxed)
+        self.quiere.load(Ordering::Relaxed) || self.oyentes.load(Ordering::Relaxed) > 0
     }
 }
 

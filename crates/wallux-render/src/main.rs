@@ -102,6 +102,7 @@ fn servir() -> Result<(), String> {
         plasma,
         &rutas.wallpaper_engine().join("assets"),
         &rutas.appletsrc(),
+        &rutas.runtime.join("wallux-audio.json"),
     )
 }
 
