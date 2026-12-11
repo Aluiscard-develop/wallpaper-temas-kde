@@ -27,7 +27,8 @@ them with its own Vulkan renderer and manages them, with no other plugin to inst
 - **Wallpaper Engine playlists** played **with their order and interval**, plus **your own playlists** made in the window. How long each
   wallpaper lasts can be changed in either kind (`wallux intervalo Fondoslinux 10`); for Wallpaper
   Engine playlists it's stored in Wallux, without touching its `config.json`, and applies right
-  away if the playlist is playing.
+  away if the playlist is playing. Each screen can play its own at the same time, or one can span
+  them all: `wallux propia ajustar Noches --pantalla 1` (or `todas` = all, `extendida` = spanned).
 - **Screens like in Wallpaper Engine:** each monitor with its resolution and orientation, and how
   the wallpaper fits (fit, fill or stretch, with a preview), FPS, sound and volume; or one
   wallpaper spanned across all of them. `wallux pantallas`,

@@ -9,6 +9,8 @@
 nombre = "Noches"
 intervalo_min = 30          # 1–1440
 orden = "aleatorio"         # aleatorio | secuencial
+pantalla = 1                # opcional: solo en esa pantalla (sin ella, en todas)
+# extender = true           # opcional: cada fondo abarca todas las pantallas (sin «pantalla»)
 fondos = ["2799397646", "1616446193", "3336571356"]   # ids del Workshop
 ```
 
@@ -90,7 +92,8 @@ Desinstalar uno lo manda a la papelera, como un proyecto propio.
 
 ## Estado del rotador
 
-`~/.local/state/wallux/estado.json`. Interno: playlist en curso, posición, historial y la copia de
+`~/.local/state/wallux/estado.json`. Interno: playlists en curso (una para
+todas las pantallas o una por pantalla), posición, historial y la copia de
 la configuración del plugin para restaurar. No se edita a mano.
 
 ## Protocolo del socket

@@ -30,7 +30,9 @@ pinta con su propio renderizador (Vulkan) y los gestiona, sin instalar ningún o
   `wallux restaurar` devuelven tu esquema de antes.
 - **Playlists** de Wallpaper Engine reproducidas **con su orden e intervalo**, y **playlists propias** creadas desde la ventana. Cuánto dura cada fondo
   se cambia en cualquiera de las dos (`wallux intervalo Fondoslinux 10`); en las de Wallpaper
-  Engine se guarda en Wallux, sin tocar su `config.json`, y vale al momento si está sonando.
+  Engine se guarda en Wallux, sin tocar su `config.json`, y vale al momento si está sonando. Cada
+  pantalla puede llevar la suya a la vez, o una extendida por todas:
+  `wallux propia ajustar Noches --pantalla 1` (o `todas`, `extendida`).
 - **Pantallas como en Wallpaper Engine:** cada monitor con su resolución y orientación, y cómo
   encaja el fondo (ajustar, rellenar o estirar, con vista previa), FPS, sonido y volumen; o un fondo
   extendido por todas. `wallux pantallas`, `wallux ajustar --pantalla 1 --encaje recortar --fps 30`.

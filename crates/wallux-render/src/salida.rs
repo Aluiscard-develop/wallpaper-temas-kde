@@ -95,15 +95,9 @@ fn formato(tam: [u32; 2]) -> Result<Vec<u8>, pw::Error> {
         spa::param::ParamType::EnumFormat,
         spa::pod::property!(FormatProperties::MediaType, Id, MediaType::Video),
         spa::pod::property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Raw),
-        spa::pod::property!(
-            FormatProperties::VideoFormat,
-            Choice,
-            Enum,
-            Id,
-            VideoFormat::RGBA,
-            VideoFormat::RGBA,
-            VideoFormat::RGBx
-        ),
+        // El mismo que por dmabuf, y ninguno más: Plasma ofrece los formatos en un orden que cambia
+        // cada vez que arranca, y con otro aquí a veces se elegía la memoria pudiendo ir por dmabuf.
+        spa::pod::property!(FormatProperties::VideoFormat, Id, VideoFormat::RGBA),
         spa::pod::property!(
             FormatProperties::VideoSize,
             Rectangle,

@@ -154,6 +154,12 @@ rotación al azar, BreezeDark, acento `61,212,37`). Lo que sigue se conserva por
 
 ## Hallazgos durante la implementación
 
+- Playlists por pantalla y fondos extendidos (2026-12-11): cada pantalla puede llevar su playlist y
+  un fondo puede abarcar todas (escenas repartidas en `wallux-render`, vídeo y web en el QML). Las
+  escenas en perspectiva (con cámara 3D) no se reparten: cada pantalla ve la suya entera. RSS del
+  rotador con dos playlists en marcha: 4,7 MB.
+- Plasma ofrece sus formatos de PipeWire en un orden que cambia en cada arranque: con RGBx entre los
+  de memoria a veces ganaba a dmabuf (plasmashell al 13 % de CPU en vez de 2,5 %). Solo se ofrece RGBA.
 - El plugin **sí lee las playlists de Wallpaper Engine** (`WallpaperListModel.qml`, `loadPlaylists`),
   pero solo como filtro de su rotación aleatoria.
 - `readConfig("WallpaperSource")` devuelve `file:$HOME/…` sin expandir; al restaurar hay que expandir
